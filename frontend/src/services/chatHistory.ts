@@ -1,30 +1,7 @@
-/**
- * chatHistory.ts · AI 陪伴对话的「本机聊天记录」持久化（L1 方案）
- *
- * 为什么需要：
- *   ChatPage 原先把消息放在 React state 里，离开页面（切路由 / 刷新 / 重进）
- *   组件卸载，`messages` 直接回到只剩一句欢迎语——用户回到该页面，聊天记录全没了。
- *   后端也只有对话**生成**能力（/chat/companion），没有任何持久化，请求-响应完即止。
- *
- * 存在哪：localStorage，键 `psych_chat:v1:<username>`，与既有的
- *   `psych_kg:v1:<username>`（对话抽取出的三元组）分开、互不影响。
- *   清空聊天记录只动这个键，**不会**动知识图谱与量表记录。
- *
- * 为什么是本机而不是服务端：
- *   8001 现已加鉴权（2026-11-08，见 personal-backend/app/core/auth.py），
- *   聊天原文落到服务端不再是"任何人凭 user_id 就能读走"。
- *   但仍保持本机存储，理由变为：
- *     · 本机存留离线可用，后端没起也能翻看历史对话；
- *     · 聊天原文是最敏感的一类数据，能不上传就不上传是更稳妥的默认。
- *   代价：换浏览器 / 清缓存即丢失。
- *
- * 只存不编：
- *   这里只做「用户自己说过的话 + 助手确实回过的内容」的搬运，不生成任何文案。
- *   离线兜底回复（offline）与演示模式标注（replyMock）一并保留，刷新后如实还原，
- *   不会把兜底文案伪装成大模型回复。
- */
-
+// Offline conversations are saved per thread. The legacy key is still read for
+// existing histories and for consented migration into the personal backend.
 import type { ExtractResult } from './api';
+import type { ChatThread } from './steward';
 
 /** 与 ChatPage 的 ChatMessage 同结构；单独定义一份，避免服务层反向依赖页面组件 */
 export interface StoredChatMessage {
@@ -60,8 +37,9 @@ const KEY_PREFIX = 'psych_chat:v1:';
 /** 只保留最近的消息条数：localStorage 有配额，长聊不该无限堆积 */
 const MAX_MESSAGES = 300;
 
-export function chatHistoryKey(username: string): string {
-  return `${KEY_PREFIX}${username || 'demo_user'}`;
+export function chatHistoryKey(username: string, threadId = 'legacy'): string {
+  const owner = username || 'demo_user';
+  return threadId === 'legacy' ? `${KEY_PREFIX}${owner}` : `psych_chat:v2:${owner}:${threadId}`;
 }
 
 /**
@@ -69,9 +47,9 @@ export function chatHistoryKey(username: string): string {
  * 读不到（首次 / 隐私模式 / 数据损坏）一律返回空数组，由调用方决定是否放欢迎语，
  * 不在这里造任何默认消息。
  */
-export function readChatHistory(username: string): StoredChatMessage[] {
+export function readChatHistory(username: string, threadId = 'legacy'): StoredChatMessage[] {
   try {
-    const raw = localStorage.getItem(chatHistoryKey(username));
+    const raw = localStorage.getItem(chatHistoryKey(username, threadId));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as ChatHistoryStore;
     const list = Array.isArray(parsed?.messages) ? parsed.messages : [];
@@ -99,26 +77,49 @@ export function readChatHistory(username: string): StoredChatMessage[] {
  * 写入失败（配额满 / 隐私模式）不抛错：本次会话仍可正常聊天，只是刷新后会丢，
  * 页面另有「本机聊天记录」说明。
  */
-export function saveChatHistory(username: string, messages: StoredChatMessage[]): void {
+export function saveChatHistory(username: string, messages: StoredChatMessage[], threadId: string): void {
   const clean = messages.filter((m) => m.text.trim() !== '');
   const trimmed = clean.length > MAX_MESSAGES ? clean.slice(-MAX_MESSAGES) : clean;
   const next: ChatHistoryStore = { messages: trimmed, updatedAt: new Date().toISOString() };
   try {
-    localStorage.setItem(chatHistoryKey(username), JSON.stringify(next));
+    localStorage.setItem(chatHistoryKey(username, threadId), JSON.stringify(next));
   } catch {
     /* 写不进去也不报错 */
   }
 }
 
-/**
- * 清空本机聊天记录。
- * 只删 `psych_chat:v1:<username>` 这一个键 —— 知识图谱三元组（psych_kg:v1:*）
- * 与量表记录完全不受影响。
- */
-export function clearChatHistory(username: string): void {
+export function clearChatHistory(username: string, threadId: string): void {
   try {
-    localStorage.removeItem(chatHistoryKey(username));
+    localStorage.removeItem(chatHistoryKey(username, threadId));
   } catch {
     /* 忽略 */
+  }
+}
+
+function threadListKey(username: string): string {
+  return `psych_chat_threads:v2:${username}`;
+}
+
+export function readLocalChatThreads(username: string): ChatThread[] {
+  let saved: ChatThread[] = [];
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(threadListKey(username)) ?? '[]');
+    if (Array.isArray(data)) saved = data.filter(item => item && typeof item.id === 'string' &&
+      typeof item.title === 'string' && typeof item.updated_at === 'string');
+  } catch {
+    // Keep legacy history available if the thread index cannot be read.
+  }
+  const old = readChatHistory(username);
+  if (!saved.some(thread => thread.id === 'legacy') && old.some(message => message.role === 'user')) {
+    saved.push({ id: 'legacy', title: '历史对话', updated_at: old.at(-1)?.at ?? '' });
+  }
+  return saved.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
+export function saveLocalChatThreads(username: string, threads: ChatThread[]): void {
+  try {
+    localStorage.setItem(threadListKey(username), JSON.stringify(threads));
+  } catch {
+    // The conversation remains available for the current page session.
   }
 }

@@ -42,6 +42,7 @@ export interface LocalTriple {
   at: string;
   /** 兴趣类别（LIKES/FOLLOWS 才有），图谱配色用 */
   category?: string | null;
+  chatSources?: Record<string, string>;
 }
 
 export interface LocalKgStore {
@@ -54,6 +55,21 @@ const EMPTY: LocalKgStore = { triples: [], updatedAt: '' };
 
 export function localKgKey(username: string): string {
   return `${KEY_PREFIX}${username || 'demo_user'}`;
+}
+
+export function removeChatTriples(username: string, threadId: string): void {
+  const store = readLocalKg(username);
+  const triples = store.triples.flatMap(triple => {
+    const sources = { ...(triple.chatSources ?? { legacy: triple.at }) };
+    if (!(threadId in sources)) return [triple];
+    delete sources[threadId];
+    const latest = Object.values(sources).sort().at(-1);
+    return latest ? [{ ...triple, at: latest, chatSources: sources }] : [];
+  });
+  try {
+    if (triples.length) localStorage.setItem(localKgKey(username), JSON.stringify({ triples, updatedAt: new Date().toISOString() }));
+    else localStorage.removeItem(localKgKey(username));
+  } catch { /* Storage can be unavailable in private browsing. */ }
 }
 
 export function readLocalKg(username: string): LocalKgStore {
@@ -88,6 +104,7 @@ export function appendLocalTriples(
   username: string,
   triples: ExtractedTriple[],
   at: string = new Date().toISOString(),
+  threadId = 'legacy',
 ): LocalKgStore {
   const store = readLocalKg(username);
   const merged = [...store.triples];
@@ -96,12 +113,14 @@ export function appendLocalTriples(
     const index = merged.findIndex(
       (t) => t.relation === item.relation && t.tail === item.object,
     );
+    const previous = merged[index];
     const entry: LocalTriple = {
       head: '我',
       relation: item.relation,
       tail: item.object,
       at,
       category: item.category ?? null,
+      chatSources: { ...(previous ? previous.chatSources ?? { legacy: previous.at } : {}), [threadId]: at },
     };
     if (index >= 0) merged[index] = { ...merged[index], ...entry };
     else merged.push(entry);

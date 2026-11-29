@@ -1033,6 +1033,7 @@ async def personal_rag_report(ctx: RequestContext):
     mock 标记如实返回，前端兜底显示规则分析并标注来源。
     """
     data = ctx.body or {}
+    personal_home = data.get("audience") == "personal_home"
     if data.get("analysisMode") == "retrieval":
         assessment, source, _, _ = await _retrieval_context(ctx)
         include_original = data.get("includeOriginalInput", True)
@@ -1043,7 +1044,7 @@ async def personal_rag_report(ctx: RequestContext):
         engine = get_rag_engine()
         await engine.initialize()
         from app.services.steward_context import personal_context
-        context = await personal_context(ctx.user['sub'])
+        context = await personal_context(ctx.user['sub']) if include_original or not personal_home else ""
         reference_texts = []
         if any(ref["usage"] == "screening" and ref["modality"] in ("text", "audio") for ref in assessment["references"]):
             hashing = get_hashing_engine()
@@ -1052,6 +1053,7 @@ async def personal_rag_report(ctx: RequestContext):
                 reference_texts = retrieval_service.reference_texts(assessment, hashing.units)
         report = await engine.generate_report({"name": "多模态检索初筛", "screening_assessment": assessment,
              "personal_context": context,
+             "personal_home": personal_home,
             "original_input": {"enabled": include_original, "text": original_text, "modality": source["modality"]},
              "reference_texts": reference_texts,
             "alert_level": assessment["level"] or "unknown"})
@@ -1087,6 +1089,7 @@ async def personal_rag_report(ctx: RequestContext):
     await rag_engine.initialize()
 
     screening_data = {"name": "本次筛查", "screening_assessment": assessment,
+        "personal_home": personal_home,
         "questionnaire": (assessment.get("scaleResult") or {}).get("code") or "尚未完成量表",
         "score": (assessment.get("scaleResult") or {}).get("score"),
         "max_score": (assessment.get("scaleResult") or {}).get("maxScore"),

@@ -997,6 +997,7 @@ export async function fetchRetrievalMedia(unitId: string): Promise<RetrievalMedi
 
 /** RAG 深度报告请求体：带上检索命中的精简信息，供大模型做检索增强分析 */
 export interface RagReportRequest {
+  audience?: 'personal_home';
   analysisMode?: 'retrieval';
   includeOriginalInput?: boolean;
   retrievalToken?: string;
@@ -1026,7 +1027,7 @@ export async function fetchRagReport<T>(payload: RagReportRequest): Promise<{ re
   }
   return request.post<{ report: T | null; mock: boolean }>(
     '/api/personal/rag-report',
-    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput },
+    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput, audience: payload.audience },
     { timeout: 90_000 },
   );
 }

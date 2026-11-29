@@ -1,79 +1,100 @@
-import { test, expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ChatRun, ChatThread } from '../src/services/steward';
 
-/**
- * AI 陪伴对话真实链路回归（2026-10-14 修复）：
- *   此前 ChatPage 的回复永远是前端本地随机兜底文案，从不经过大模型——
- *   即使配置了 LLM API 也"无法实现 AI 对话"。修复后回复来自
- *   POST /api/v1/chat/companion（后端拼装人设 + 个人 KG 上下文 + 最近
- *   对话历史，调 OpenAI 兼容接口），仅在后端不可达 / Mock 模式 /
- *   LLM 调用失败时才回退本地文案并如实标注来源。
- *
- * 本用例用 alg=none 演示 token 直入个人端聊天页：
- *   1. 发送一条包含症状的消息；
- *   2. 必须等到一条新的 assistant 回复（对话链路通）；
- *   3. 不得出现「离线模式」标注（服务端必须可达）；
- *   4. 回复若是四条本地兜底文案之一（说明后端处于 Mock / LLM 失败），
- *      必须带「本机文案 · 未走大模型」标注，如实告知来源；
- *   5. 三元组抽取卡片照常出现（抽取与对话并行，互不阻塞）。
- * LLM 真实模式下回复由大模型生成，不会恰好等于兜底文案 → 走真实断言。
- */
-
-function mockToken(role: 'user' | 'admin', username: string): string {
-  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'none' })}.${b64({ username, role, exp: 9999999999 })}.sig`;
-}
-
-async function loginAs(page: Page, username: string) {
-  await page.addInitScript(
-    (t) => window.localStorage.setItem('psych_token_persistent', t as string),
-    mockToken('user', username),
-  );
-}
-
-const FALLBACK_REPLIES = [
-  '谢谢您愿意分享这些。我在认真听，也想多了解一点——能具体说说这件事带给您的感受吗？',
-  '我能感受到这句话背后的分量。这样的时刻确实不容易，您已经在尽力面对了。',
-  '收到。我把您提到的内容记下来了。如果愿意，可以再多聊一点，比如它对您的睡眠或心情有什么影响？',
-  '我在。您说的这些对我很重要，我会一直在这里陪着您梳理。',
-];
-
-test('AI 陪伴对话走后端 LLM，兜底文案必须如实标注', async ({ page }) => {
-  test.setTimeout(120_000);
+test('creates, switches and deletes conversations on desktop and mobile', async ({ page }, testInfo) => {
+  const threads = new Map<string, ChatThread>();
+  const runs = new Map<string, ChatRun[]>();
   const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', error => errors.push(error.message));
+  const claims = Buffer.from(JSON.stringify({ sub: '901', username: 'chat-fixture', role: 'user' })).toString('base64url');
+  await page.addInitScript(token => localStorage.setItem('psych_token_persistent', token), 'e30.' + claims + '.test');
 
-  await loginAs(page, 'xiaoyu');
-  const APP = process.env.E2E_APP_URL || 'http://localhost:5173';
-  await page.goto(`${APP}/#/personal/me/chat`);
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const root = '/api/v1/steward';
+    let data: object = {};
+    if (path === root) data = { settings: { enabled: true, chat: true }, evidence_count: 0 };
+    else if (path === root + '/safety') data = { crisis_hits: [] };
+    else if (path.endsWith('/checkin/present')) data = { checkin: null };
+    else if (path.endsWith('/checkin/pending')) data = { pending: [] };
+    else if (path === '/api/v1/chat/companion/stream') {
+      expect(request.postDataJSON().temporary).toBe(true);
+      await route.fulfill({ contentType: 'text/event-stream', body: 'data: {"delta":"这是临时回复。"}\n\ndata: [DONE]\n\n' });
+      return;
+    }
+    else if (path === root + '/chat/threads') {
+      if (request.method() === 'POST') {
+        const { id } = request.postDataJSON();
+        const newThread = { id, title: '', updated_at: new Date().toISOString() };
+        threads.set(id, newThread);
+        runs.set(id, []);
+        data = newThread;
+      } else data = Array.from(threads.values()).reverse();
+    } else if (path.startsWith(root + '/chat/threads/')) {
+      const id = path.split('/').at(-1)!;
+      threads.delete(id);
+      runs.delete(id);
+      data = { deleted: true };
+    } else if (path === root + '/chat/history') {
+      data = runs.get(url.searchParams.get('thread_id') ?? '') ?? [];
+    } else if (path === root + '/chat/runs') {
+      const { thread_id, message, id } = request.postDataJSON();
+      const target = threads.get(thread_id)!;
+      const run = { id, message, reply: '已收到这条对话的测试消息。', status: 'done', error: '', created_at: new Date().toISOString() };
+      target.title ||= message;
+      target.updated_at = run.created_at;
+      runs.get(thread_id)!.push(run);
+      data = { id };
+    } else if (path.startsWith(root + '/chat/runs/')) {
+      const id = path.split('/').at(-1);
+      data = Array.from(runs.values()).flat().find(run => run.id === id) ?? {};
+    }
+    await route.fulfill({ json: data });
+  });
 
-  const welcome = page.getByText('您好，我是您的 AI 心理陪伴助手', { exact: false });
-  await expect(welcome).toBeVisible();
-
-  const input = page.getByPlaceholder('聊聊您的状态、兴趣或烦恼…（Enter 发送，Shift+Enter 换行）');
-  await input.fill('最近总是失眠，晚上躺在床上翻来覆去，压力有点大。');
-  await page.getByRole('button', { name: '发送', exact: true }).click();
-
-  // assistant 气泡 = justify-start 容器的直接子元素（用户气泡在 justify-end，头部卡片不是 justify-start）
-  const assistantBubbles = page.locator('div.flex.justify-start > div');
-  await expect
-    .poll(async () => assistantBubbles.count(), { timeout: 90_000 })
-    .toBeGreaterThanOrEqual(2);
-
-  const replyBubble = assistantBubbles.nth(1);
-  const replyText = (await replyBubble.textContent()) ?? '';
-
-  // 服务端必须可达：不允许离线模式
-  await expect(page.getByText('离线模式')).toHaveCount(0);
-
-  if (FALLBACK_REPLIES.some((r) => replyText.includes(r))) {
-    // 兜底文案必须如实标注来源，不许冒充大模型
-    await expect(page.getByText('本机文案 · 未走大模型')).toBeVisible();
-  } else {
-    // 真实 LLM 回复：不带本机文案标注
-    await expect(page.getByText('本机文案 · 未走大模型')).toHaveCount(0);
-    expect(replyText.trim().length).toBeGreaterThan(10);
+  await page.goto('/#/personal/me/chat');
+  const list = page.getByRole('complementary', { name: '对话列表' });
+  const composer = page.getByRole('textbox', { name: '输入消息' });
+  const transcript = page.locator('.chat-transcript');
+  async function send(text: string) {
+    await composer.fill(text);
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(page.getByText('已收到这条对话的测试消息。', { exact: true })).toBeVisible();
   }
 
+  await send('第一段合成对话');
+  await list.getByRole('button', { name: '新建对话' }).click();
+  await expect(transcript.getByText('第一段合成对话', { exact: true })).toHaveCount(0);
+  await send('第二段合成对话');
+  await list.getByRole('button', { name: '临时对话', exact: true }).click();
+  await composer.fill('本页临时消息');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(transcript.getByText('这是临时回复。', { exact: true })).toBeVisible();
+  expect(threads.size).toBe(2);
+  await page.goto('/#/personal/records');
+  await expect(transcript).toBeHidden();
+  await page.goto('/#/personal/me/chat');
+  await expect(transcript).toBeVisible();
+  await expect(transcript.getByText('本页临时消息', { exact: true })).toHaveCount(0);
+  await list.getByRole('button', { name: '第一段合成对话', exact: true }).click();
+  await expect(transcript.getByText('第一段合成对话', { exact: true })).toBeVisible();
+  await expect(transcript.getByText('第二段合成对话', { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('desktop.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '对话列表', exact: true }).click();
+  await list.getByRole('button', { name: '删除对话：第一段合成对话' }).click();
+  const dialog = page.getByRole('dialog', { name: '删除这段对话？' });
+  await expect(dialog.getByText(/长期记忆/)).toBeVisible();
+  await dialog.getByRole('button', { name: '确认删除' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.chat-transcript').getByText('第二段合成对话', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '对话列表', exact: true }).click();
+  await expect(list.getByRole('button', { name: '第一段合成对话', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({ path: testInfo.outputPath('mobile.png') });
   expect(errors).toEqual([]);
 });

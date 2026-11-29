@@ -2,7 +2,8 @@ import ScreeningHistory from './ScreeningHistory';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getCurrentSession } from '../auth/session';
-import { readChatHistory } from '../services/chatHistory';
+import { clearChatHistory, readChatHistory } from '../services/chatHistory';
+import { removeChatTriples } from '../services/localKg';
 import { getToken } from '../services/http';
 import { stewardApi, useSteward, type Evidence, type StewardSettings } from '../services/steward';
 import { usePageActive } from '../services/pageActivity';
@@ -52,7 +53,17 @@ function PersonalSteward({ mode }: { mode: string }) {
     const next = draft ?? data?.settings ?? defaults;
     await stewardApi.settings(next);
     if (getToken() !== authorizedToken) return;
-    if (next.enabled && next.chat && next.history) await stewardApi.importHistory(readChatHistory(getCurrentSession()?.username ?? ''));
+    if (next.enabled && next.chat && next.history) {
+      const userId = getCurrentSession()?.username ?? '';
+      const history = readChatHistory(userId);
+      if (history.some(message => message.role === 'user')) {
+        const imported = await stewardApi.importHistory(history);
+        if (imported.legacy_deleted) {
+          clearChatHistory(userId, 'legacy');
+          removeChatTriples(userId, 'legacy');
+        }
+      }
+    }
     setDraft(null); setEditing(false);
   }, '设置已保存，正在后台整理档案。');
   const source = draft ?? data?.settings ?? defaults;

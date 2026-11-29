@@ -87,6 +87,19 @@ def timestamp(raw):
         return ''
 
 
+def matches_legacy_reply(item, messages):
+    replied_at = timestamp(item['replied_at'])
+    if not replied_at:
+        return False
+    reply_time = datetime.fromisoformat(replied_at)
+    for body, at in messages:
+        if item['reply'] == body:
+            sent_at = timestamp(at)
+            if sent_at and abs((datetime.fromisoformat(sent_at) - reply_time).total_seconds()) <= 60:
+                return True
+    return False
+
+
 def analysis_payload(payload):
     # Display-only filenames must not invalidate an existing psychological analysis.
     value = dict(db.load(payload))
@@ -166,44 +179,42 @@ def reconcile(uid):
             db.execute(c, 'UPDATE steward_accounts SET sync_version=:v,sync_error=\'\' WHERE user_id=:u', {'v': result['version'], 'u': uid})
             db.execute(c,"INSERT INTO steward_imports(user_id,kind) VALUES (:u,'multimodal-metadata-v1') ON CONFLICT DO NOTHING",{'u':uid})
             db.dirty(uid, c)
-    # Check-in originals live in this service; support the historical username alias.
-    if settings['checkin']:
-        from sqlalchemy import select
-        from ..db.models import DailyCheckin
-        from ..db.database import SessionLocal
-        with SessionLocal() as session:
-            items = session.scalars(select(DailyCheckin).where(DailyCheckin.user_id.in_([uid, a['username']]), DailyCheckin.status == 'replied')).all()
-            with db.transaction() as c:
-                current = db.one(c, 'SELECT * FROM steward_accounts WHERE user_id=:u', {'u': uid})
-                if current['epoch'] != a['epoch'] and current['sync_version'] != result['version']:
-                    return
-                if not db.enabled(current, 'checkin'):
-                    return
-                for item in items:
-                    at = item.replied_at or item.created_at
-                    if settings['history'] or timestamp(at) >= a['since']:
-                        put_evidence(c, uid, 'checkin', item.id, at, item.reply, {'question': item.message})
-    if settings['chat']:
+    # Read chat and check-in originals under the same lock used by conversation deletion.
+    if settings['checkin'] or settings['chat']:
         with db.transaction() as c:
+            db.lock_account(c, uid)
             current = db.one(c, 'SELECT * FROM steward_accounts WHERE user_id=:u', {'u': uid})
-            if not db.enabled(current, 'chat'):
-                return
-            for row in db.rows(c, 'SELECT * FROM steward_chat_runs WHERE user_id=:u ORDER BY created_at', {'u': uid}):
-                if settings['history'] or row['created_at'] >= a['since']:
-                    put_evidence(c, uid, 'chat', row['id'], row['created_at'], row['message'], {})
+            include_history = db.load(current['settings'])['history']
+            if db.enabled(current, 'checkin'):
+                items = db.rows(c, """SELECT id,message,reply,created_at,replied_at FROM daily_checkins
+                    WHERE user_id IN (:u,:n) AND status='replied' AND reply<>''""",
+                    {'u': uid, 'n': current['username']})
+                for item in items:
+                    at = item['replied_at'] or item['created_at']
+                    if include_history or timestamp(at) >= current['since']:
+                        put_evidence(c, uid, 'checkin', item['id'], at, item['reply'], {'question': item['message']})
+            if db.enabled(current, 'chat'):
+                for row in db.rows(c, 'SELECT id,message,created_at FROM steward_chat_runs WHERE user_id=:u ORDER BY created_at', {'u': uid}):
+                    if include_history or row['created_at'] >= current['since']:
+                        put_evidence(c, uid, 'chat', row['id'], row['created_at'], row['message'], {})
 
 
 def import_legacy_graph(uid, username):
+    def legacy_deleted(c):
+        return db.one(c, """SELECT 1 FROM steward_chat_threads
+            WHERE user_id=:u AND id='legacy' AND deleted_at IS NOT NULL""", {'u': uid})
+
     with db.transaction() as c:
-        if db.one(c,"SELECT 1 FROM steward_imports WHERE user_id=:u AND kind='graph'",{'u':uid}):
+        if legacy_deleted(c) or db.one(c,"SELECT 1 FROM steward_imports WHERE user_id=:u AND kind='graph'",{'u':uid}):
             return
     from . import kg_service
     graph=kg_service.get_subgraph(username)
     if not graph.get('neo4j_connected'):
         return
     with db.transaction() as c:
+        db.lock_account(c, uid)
         current=db.one(c,'SELECT * FROM steward_accounts WHERE user_id=:u',{'u':uid})
-        if not current or not db.enabled(current,'chat') or not db.load(current['settings'])['history']:
+        if not current or not db.enabled(current,'chat') or not db.load(current['settings'])['history'] or legacy_deleted(c):
             return
         for link in graph.get('links',[]):
             relation=link.get('relation')
@@ -355,6 +366,7 @@ def refresh(uid):
         analysis['changes']=[x for x in analysis['changes'] if len({lookup[e]['occurred_at'][:10] for e in x['evidence_ids']}) >= 2 and any(lookup[e]['occurred_at'][:10] >= prompt['last_week_start'] for e in x['evidence_ids']) and len({(db.load(lookup[e]['payload']).get('scale'), str(db.load(db.load(lookup[e]['payload']).get('answers')).get('_meta',{}).get('questionnaireVersion'))) for e in x['evidence_ids'] if db.load(lookup[e]['payload']).get('scale')}) <= 1]
         analysis['summary'] = summarize(analysis['observations'],'近30天记录不足，暂时无法判断当前状态。')
     with db.transaction() as c:
+        db.lock_account(c, uid)
         current = db.one(c, 'SELECT * FROM steward_accounts WHERE user_id=:u', {'u': uid})
         if not current or not db.enabled(current) or current['epoch'] != a['epoch']:
             return  # consent change/deletion while model was running wins
@@ -443,9 +455,10 @@ def context(uid, query=''):
 def process_chat(run_id):
     from ..api.v1.chat import COMPANION_SYSTEM_PROMPT
     with db.transaction() as c:
-        row = db.one(c, 'SELECT * FROM steward_chat_runs WHERE id=:id', {'id': run_id})
-        claimed = db.execute(c, "UPDATE steward_chat_runs SET status='running',lease=:lease,reply='',error='' WHERE id=:id AND (status='queued' OR (status='running' AND lease<:now))", {'id': run_id, 'lease': time.time()+300, 'now': time.time()}).rowcount
-    if not claimed:
+        row = db.one(c, """UPDATE steward_chat_runs SET status='running',lease=:lease,reply='',error=''
+            WHERE id=:id AND (status='queued' OR (status='running' AND lease<:now)) RETURNING *""",
+            {'id': run_id, 'lease': time.time()+300, 'now': time.time()})
+    if not row:
         return
     messages = [{'role': 'system', 'content': COMPANION_SYSTEM_PROMPT + '\n' + context(row['user_id'], row['message'])}]
     messages.extend(db.load(row['history'], [])[-12:])
@@ -461,8 +474,10 @@ def process_chat(run_id):
         if not reply.strip():
             raise RuntimeError('model unavailable')
         with db.transaction() as c:
-            db.execute(c, "UPDATE steward_chat_runs SET status='done',lease=0 WHERE id=:id", {'id':run_id})
-            db.dirty(row['user_id'], c)
+            db.lock_account(c, row['user_id'])
+            completed = db.execute(c, "UPDATE steward_chat_runs SET status='done',lease=0 WHERE id=:id", {'id':run_id})
+            if completed.rowcount:
+                db.dirty(row['user_id'], c)
     except Exception:
         with db.transaction() as c:
             db.execute(c, "UPDATE steward_chat_runs SET status='failed',error='回复生成中断或模型暂不可用，可重试',lease=0 WHERE id=:id", {'id': run_id})
