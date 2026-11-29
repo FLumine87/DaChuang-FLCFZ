@@ -77,6 +77,22 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(latest["ai_summary"]["summary"]["overview"], "总体平稳")
         self.assertEqual(latest["trace"][-1]["tool"], "llm_group_summary")
         self.assertEqual(latest["trace"][-1]["summary"], "AI 已生成群体总结")
+        self.assertIn("覆盖 24 人", latest["rule_summary"]["screening_profile"])
+
+    async def test_saved_run_has_rule_report_when_model_unavailable(self):
+        with patch("app.services.agent_ai.group_analysis",
+                   AsyncMock(return_value={"status": "unavailable"})):
+            await service.run("demo", 90, "all", "tester")
+        status, payload = await dispatch("GET", "/api/agent-workspace", "scope=demo",
+                                         headers=self.headers())
+        self.assertEqual(status, 200)
+        run = payload["data"]["latest_run"]
+        self.assertEqual(run["ai_summary"]["status"], "unavailable")
+        report = run["rule_summary"]
+        self.assertIn("24 人、72 条", report["overview"])
+        self.assertIn("红色 2 人、橙色 4 人、黄色 6 人、绿色 12 人", report["screening_profile"])
+        self.assertIn("分数升高 8 人、持平 16 人、下降 0 人", report["screening_profile"])
+        self.assertTrue(report["anomalies"] and report["suggested_actions"] and report["limits"])
 
     async def test_filters_and_latest_run(self):
         await service.run("demo", 30, "all", "tester")
@@ -86,6 +102,8 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         empty = await service.run("demo", 7, "不存在", "tester")
         self.assertEqual(empty["latest_run"]["total"], 0)
         self.assertEqual(empty["latest_run"]["distribution"], {})
+        self.assertEqual(empty["latest_run"]["ai_summary"]["status"], "no_data")
+        self.assertNotIn("rule_summary", empty["latest_run"])
 
     async def test_task_lifecycle_persisted_to_disk(self):
         task = (await service.run("demo", 30, "all", "tester"))["tasks"][0]

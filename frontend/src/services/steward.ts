@@ -18,6 +18,7 @@ export interface StewardState {
   multimodal_history?: MultimodalHistoryItem[];
 }
 export interface ChatRun { id: string; message: string; reply: string; status: string; error: string; created_at: string }
+export interface ChatThread { id: string; title: string; updated_at: string }
 const root = '/api/v1/steward';
 export const stewardApi = {
   state: () => personalRequest<StewardState>(root),
@@ -29,16 +30,26 @@ export const stewardApi = {
   memory: (id: string, action: string, content = '') => mutate(`/memories/${id}`, 'PUT', { action, content }),
   clear: () => mutate('/memory', 'DELETE'),
   suggestion: (id: string, action: string, title = '') => mutate(`/suggestions/${id}`, 'POST', { action, title }),
-  history: () => personalRequest<ChatRun[]>(`${root}/chat/history`),
-  clearHistory: () => mutate('/chat/history', 'DELETE'),
-  importHistory: (messages: unknown[]) => mutate('/chat/import', 'POST', { messages: messages.slice(-200) }),
-  chat: (id: string, message: string, history: unknown[]) => personalRequest<{ id: string }>(`${root}/chat/runs`, { method: 'POST', body: JSON.stringify({ id, message, history }) }),
-  run: (id: string) => personalRequest<ChatRun>(`${root}/chat/runs/${id}`),
+  threads: (includeLegacy: boolean) => personalRequest<ChatThread[]>(`${root}/chat/threads?include_legacy=${includeLegacy}`),
+  createThread: (id: string, signal?: AbortSignal) => personalRequest<ChatThread>(`${root}/chat/threads`, {
+    method: 'POST', body: JSON.stringify({ id }), signal,
+  }),
+  deleteThread: (id: string) => mutate(`/chat/threads/${encodeURIComponent(id)}`, 'DELETE'),
+  history: (threadId: string, signal?: AbortSignal) => personalRequest<ChatRun[]>(
+    `${root}/chat/history?thread_id=${encodeURIComponent(threadId)}`, { signal },
+  ),
+  importHistory: (messages: unknown[]) =>
+    mutate<{ imported: boolean; legacy_deleted?: boolean }>('/chat/import', 'POST', { messages: messages.slice(-200) }),
+  chat: (threadId: string, id: string, message: string, history: unknown[], checkinId?: number, signal?: AbortSignal) =>
+    personalRequest<{ id: string }>(`${root}/chat/runs`, {
+      method: 'POST', body: JSON.stringify({ id, message, history, thread_id: threadId, checkin_id: checkinId }), signal,
+    }),
+  run: (id: string, signal?: AbortSignal) => personalRequest<ChatRun>(`${root}/chat/runs/${id}`, { signal }),
   retry: (id: string) => personalRequest(`${root}/chat/runs/${id}/retry`, { method:'POST' }),
   safety: (message: string) => personalRequest<{ crisis_hits: string[] }>(`${root}/safety`, { method:'POST', body:JSON.stringify({ message }) }),
 };
-async function mutate(path: string, method: string, body?: unknown) {
-  const result = await personalRequest(root + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+async function mutate<T = unknown>(path: string, method: string, body?: unknown) {
+  const result = await personalRequest<T>(root + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   sequence++; request = undefined;
   await reloadSteward();
   if (path.startsWith('/suggestions/')) window.dispatchEvent(new Event('steward-plans-changed'));
@@ -78,14 +89,15 @@ export function useSteward() {
   return identity === token ? state : {};
 }
 
-export async function* streamSteward(id: string, message: string, history: unknown[]): AsyncGenerator<{ delta?: string; error?: string; run_id?: string }> {
-  const run = await stewardApi.chat(id, message, history);
+export async function* streamSteward(threadId: string, id: string, message: string, history: unknown[],
+                                    checkinId?: number, signal?: AbortSignal): AsyncGenerator<{ delta?: string; replace?: string; error?: string; run_id?: string }> {
+  const run = await stewardApi.chat(threadId, id, message, history, checkinId, signal);
   yield { run_id:run.id };
   let previous = '';
-  while (true) {
-    const next = await stewardApi.run(run.id);
-    if (!next.reply.startsWith(previous)) previous = '';
-    if (next.reply !== previous) yield { delta: next.reply.slice(previous.length) };
+  while (!signal?.aborted) {
+    const next = await stewardApi.run(run.id, signal);
+    if (!next.reply.startsWith(previous)) yield { replace: next.reply };
+    else if (next.reply !== previous) yield { delta: next.reply.slice(previous.length) };
     previous = next.reply;
     if (next.status === 'done') { void reloadSteward(); return; }
     if (next.status === 'failed') throw new Error(next.error);

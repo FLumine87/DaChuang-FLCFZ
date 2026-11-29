@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { stewardApi, streamSteward, useSteward } from '../../services/steward';
+import { stewardApi, streamSteward, useSteward, type ChatRun, type ChatThread } from '../../services/steward';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Send, Sparkles, RefreshCw, AlertTriangle, MessageCircleHeart, HardDrive, BellRing, Trash2 } from 'lucide-react';
+import { Send, Sparkles, RefreshCw, AlertTriangle, MessageCircle, MessageCircleHeart, BellRing, Trash2, Plus, PanelLeft, Clock } from 'lucide-react';
 import { api, type ChatTurn, type InferenceRunResult, type DailyCheckinItem } from '../../services/api';
 import { getCurrentSession } from '../../auth/session';
-import { briefErrorMessage } from '../../services/http';
+import { briefErrorMessage, USE_MOCK } from '../../services/http';
 import {
   buildLocalReport,
   collectLocalSignals,
-  readLocalKg,
+  removeChatTriples,
 } from '../../services/localKg';
 import {
   clearChatHistory,
   readChatHistory,
+  readLocalChatThreads,
   saveChatHistory,
+  saveLocalChatThreads,
   type StoredChatMessage,
 } from '../../services/chatHistory';
 import { withTimeDividers } from '../../services/chatTime';
@@ -25,7 +27,7 @@ import { usePageActive } from '../../services/pageActivity';
 /** 消息结构与本机存储层一致（StoredChatMessage），避免两边各定义一份走样 */
 type ChatMessage = StoredChatMessage;
 
-const WELCOME = '您好，我是您的 AI 心理陪伴助手。愿意的话，我们可以聊聊近况。我只会在您允许时将聊天用于长期记忆；您可以随时查看或纠正我的理解，也可以选择临时对话。';
+const WELCOME = '您好，我是您的 AI 心理陪伴助手。愿意的话，我们可以聊聊近况。';
 
 /**
  * 新一条欢迎语（带当前时间）。
@@ -41,42 +43,214 @@ function welcomeMessage(): ChatMessage {
 const FALLBACK_REPLIES = [
   '谢谢您愿意分享这些。我在认真听，也想多了解一点——能具体说说这件事带给您的感受吗？',
   '我能感受到这句话背后的分量。这样的时刻确实不容易，您已经在尽力面对了。',
-  '收到。我把您提到的内容记下来了。如果愿意，可以再多聊一点，比如它对您的睡眠或心情有什么影响？',
+  '收到。如果愿意，可以再聊一点，比如它对您的睡眠或心情有什么影响？',
   '我在。您说的这些对我很重要，我会一直在这里陪着您梳理。',
 ];
 
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function newDraft() {
+  return { id: randomId(), draft: true };
+}
+
+function updatedThread(threadId: string, text: string, at: string): ChatThread {
+  return { id: threadId, title: text.trim().replace(/\s+/g, ' ').slice(0, 40), updated_at: at };
+}
+
 export default function ChatPage() {
-  const pageActive = usePageActive();
   const session = getCurrentSession();
   const userId = session?.username ?? 'demo_user';
-  const workspaceOwner=useRef(userId);
-  const [temporary, setTemporary] = useState(false);
+  return <ChatWorkspace key={userId} userId={userId} remote={!USE_MOCK && session?.role === 'user'} />;
+}
+
+function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) {
+  const pageActive = usePageActive();
+  const [threads, setThreads] = useState(() => remote ? [] : readLocalChatThreads(userId));
+  const [selected, setSelected] = useState<{ id: string; draft: boolean } | null>(() => {
+    if (remote) return null;
+    const first = readLocalChatThreads(userId)[0];
+    return first ? { id: first.id, draft: false } : newDraft();
+  });
+  const [loaded, setLoaded] = useState(!remote);
+  const [revision, setRevision] = useState(0);
+  const [listError, setListError] = useState('');
+  const [temporaryId, setTemporaryId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [deleting, setDeleting] = useState<ChatThread | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!remote || !pageActive) return;
+    let alive = true;
+    const includeLegacy = readChatHistory(userId).some(message => message.role === 'user');
+    void stewardApi.threads(includeLegacy).then(next => {
+      if (!alive) return;
+      if (includeLegacy && !next.some(thread => thread.id === 'legacy')) {
+        clearChatHistory(userId, 'legacy');
+        removeChatTriples(userId, 'legacy');
+      }
+      setThreads(next);
+      setSelected(current => {
+        if (current?.draft || next.some(thread => thread.id === current?.id)) return current;
+        return next[0] ? { id: next[0].id, draft: false } : newDraft();
+      });
+      setLoaded(true);
+      setListError('');
+    }).catch(() => {
+      if (alive) setListError('对话列表暂未加载。您可以重试，或开始临时对话。');
+    });
+    return () => { alive = false; };
+  }, [pageActive, remote, revision, userId]);
+
+  useEffect(() => {
+    if (!remote) saveLocalChatThreads(userId, threads);
+  }, [remote, threads, userId]);
+
+  useEffect(() => {
+    if (!pageActive && temporaryId) setTemporaryId(null);
+  }, [pageActive, temporaryId]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (deleting && dialog && !dialog.open) dialog.showModal();
+  }, [deleting]);
+
+  function choose(thread: { id: string; draft: boolean }) {
+    setSelected(thread);
+    setTemporaryId(null);
+    setShowHistory(false);
+  }
+
+  function recordThread(thread: ChatThread) {
+    setThreads(previous => {
+      const existing = previous.find(item => item.id === thread.id);
+      const title = existing?.title || (thread.id === 'legacy' ? '历史对话' : thread.title);
+      return [{ ...thread, title }, ...previous.filter(item => item.id !== thread.id)];
+    });
+    setSelected(current => current?.id === thread.id ? { id: thread.id, draft: false } : current);
+  }
+
+  async function removeThread() {
+    if (!deleting || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError('');
+    try {
+      if (remote) await stewardApi.deleteThread(deleting.id);
+      clearChatHistory(userId, deleting.id);
+      removeChatTriples(userId, deleting.id);
+      const remaining = threads.filter(thread => thread.id !== deleting.id);
+      setThreads(current => current.filter(thread => thread.id !== deleting.id));
+      setSelected(current => current?.id === deleting.id
+        ? remaining[0] ? { id: remaining[0].id, draft: false } : newDraft()
+        : current);
+      setDeleting(null);
+      if (remote) setRevision(value => value + 1);
+    } catch {
+      setDeleteError('删除尚未确认，请检查连接后重试。');
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  const activeId = temporaryId ?? selected?.id;
+  const title = temporaryId ? '临时对话' : threads.find(thread => thread.id === activeId)?.title || '新对话';
+
+  return <div className="chat-fullheight relative mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-3 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-5">
+    <div className="flex items-center justify-between gap-2 lg:hidden">
+      <button type="button" className="ui-button ui-button-secondary" aria-expanded={showHistory} aria-controls="chat-thread-list"
+        onClick={() => setShowHistory(open => !open)}><PanelLeft size={16} /> 对话列表</button>
+      <button type="button" className="ui-button ui-button-primary" disabled={!loaded} onClick={() => choose(newDraft())}><Plus size={16} /> 新建对话</button>
+    </div>
+    <aside id="chat-thread-list" aria-label="对话列表" className={`ui-card min-h-0 shrink-0 flex-col gap-3 p-3 lg:flex ${showHistory ? 'flex' : 'hidden'}`}>
+      <button type="button" className="ui-button ui-button-primary hidden justify-center lg:inline-flex" disabled={!loaded}
+        onClick={() => choose(newDraft())}><Plus size={17} /> 新建对话</button>
+      <button type="button" className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-primary-50 ${temporaryId ? 'bg-primary-50 text-primary-700' : 'text-slate-600'}`}
+        aria-current={temporaryId ? 'page' : undefined} onClick={() => { setTemporaryId(current => current ?? randomId()); setShowHistory(false); }}>
+        <Clock size={16} /> 临时对话
+      </button>
+      <div className="border-t border-slate-200 pt-3">
+        <p className="px-2 text-xs font-medium text-slate-500">最近对话</p>
+      </div>
+      <ul className="app-scrollbar m-0 max-h-52 min-h-0 space-y-1 overflow-y-auto p-0 lg:max-h-none">
+        {threads.map(thread => {
+          const name = thread.title || '新对话';
+          const active = thread.id === activeId;
+          return <li key={thread.id} className={`flex min-w-0 items-center gap-0.5 rounded-xl pr-1 ${active ? 'bg-primary-50 text-primary-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+            <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-2.5 text-left text-sm"
+              aria-current={active ? 'page' : undefined} title={name} onClick={() => choose({ id: thread.id, draft: false })}>
+              <MessageCircle size={15} className="shrink-0" /><span className="truncate">{name}</span>
+            </button>
+            <button type="button" className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-700"
+              aria-label={`删除对话：${name}`} onClick={() => { setDeleteError(''); setDeleting(thread); }}><Trash2 size={15} /></button>
+          </li>;
+        })}
+        {!threads.length && <li className="px-2 py-2 text-xs text-slate-500">{loaded ? '还没有保存的对话' : listError ? '暂未读取对话' : '正在读取…'}</li>}
+      </ul>
+    </aside>
+    {activeId && (loaded || temporaryId) ?
+      <ChatConversation key={activeId} threadId={activeId} title={title} userId={userId} remote={remote}
+        draft={Boolean(temporaryId || selected?.draft)} temporary={Boolean(temporaryId)} onSent={recordThread} /> :
+      <div className="ui-card flex min-h-52 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-600">
+        <p role="status">{listError || '正在读取对话…'}</p>
+        {listError && <div className="flex flex-wrap justify-center gap-2">
+          <button type="button" className="ui-button ui-button-secondary" onClick={() => { setListError(''); setRevision(value => value + 1); }}>重试</button>
+          <button type="button" className="ui-button ui-button-secondary" onClick={() => setTemporaryId(randomId())}>临时对话</button>
+        </div>}
+      </div>}
+    {deleting && <dialog ref={dialogRef} aria-labelledby="chat-delete-title" className="ui-card m-auto w-[calc(100%-2rem)] max-w-md p-6 backdrop:bg-black/30"
+      onCancel={event => { event.preventDefault(); if (!deleteBusy) setDeleting(null); }}>
+      <h3 id="chat-delete-title" className="text-base font-semibold text-slate-800">删除这段对话？</h3>
+      <p className="mt-3 text-sm leading-relaxed text-slate-600">将移除「{deleting.title || '新对话'}」及由这段对话形成的长期记忆。删除后无法恢复。</p>
+      {deleteError && <p role="alert" className="mt-2 text-sm text-red-700">{deleteError}</p>}
+      <div className="mt-5 flex justify-end gap-2">
+        <button type="button" autoFocus className="ui-button ui-button-secondary" disabled={deleteBusy} onClick={() => setDeleting(null)}>取消</button>
+        <button type="button" className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+          disabled={deleteBusy} onClick={() => void removeThread()}>{deleteBusy ? '正在删除…' : '确认删除'}</button>
+      </div>
+    </dialog>}
+  </div>;
+}
+
+function restoredMessages(runs: ChatRun[]): ChatMessage[] {
+  return runs.flatMap(run => {
+    const id = Number.parseInt(run.id.slice(0, 12), 16) * 2;
+    return [
+      { id, role: 'user', text: run.message, at: run.created_at },
+      { id: id + 1, role: 'assistant', text: run.reply || (run.status === 'failed' ? run.error : '正在生成回复…'),
+        at: run.created_at, runId: run.id, generationStatus: run.status },
+    ];
+  });
+}
+
+function ChatConversation({ threadId, title, userId, remote, draft, temporary, onSent }: {
+  threadId: string; title: string; userId: string; remote: boolean; draft: boolean; temporary: boolean;
+  onSent: (thread: ChatThread) => void;
+}) {
+  const pageActive = usePageActive();
   const { data: stewardState } = useSteward();
-  const generationVersion = useRef(0);
-  const savedRegular = useRef<ChatMessage[]>([]);
-  const [recovering, setRecovering] = useState(session?.role === 'user');
+  const [readHistory] = useState(remote && !draft && !temporary);
+  const [recovering, setRecovering] = useState(readHistory);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const controllerRef = useRef<AbortController | null>(null);
+  const sending = useRef(false);
+  const unconfirmed = useRef<{ id: string; text: string; checkinId?: number } | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
 
-  /* 消息从**本机聊天记录**载入（惰性初始化，同步读取，不会闪一下空页面）。
-     此前是写死的单条欢迎语 —— 离开页面即清空，用户回到这里聊天记录全丢。
-     读不到（首次进来 / 清空过）才放欢迎语。 */
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    const stored = readChatHistory(userId);
+    const stored = !temporary && (!remote || threadId === 'legacy') ? readChatHistory(userId, threadId) : [];
     return stored.length ? stored : [welcomeMessage()];
   });
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checkinError, setCheckinError] = useState('');
-  /** 清空确认弹窗 */
-  const [confirmClear, setConfirmClear] = useState(false);
-  /** 是否还有历史可清（只有欢迎语时不必给清空入口） */
-  const canClear = messages.some((m) => m.role === 'user');
-  /** 本机（localStorage）已记录的三元组条数：L1 方案下这是"越聊越有"的唯一凭据 */
-  const [localCount] = useState(() => readLocalKg(userId).triples.length);
-  /** 服务端是否处于演示（mock）模式：右上角如实标注，不把演示抽取说成真实抽取 */
-  const [mockServer] = useState<boolean | null>(null);
   /** 今日问询由服务端统一分配展示资格，卡片只呈现允许的这一轮。 */
   const [flowCheckin, setFlowCheckin] = useState<{
     item: DailyCheckinItem;
@@ -107,32 +281,40 @@ export default function ChatPage() {
   /** 渲染序列：给消息插时间分隔线（跨天 / 长间隔 / 首条） */
   const rows = useMemo(() => withTimeDividers(messages), [messages]);
 
-  /* 消息一变就写回本机：用户消息、流式回复的增量文本、后到的抽取结果、离线兜底，
-     全部自动落盘。写空消息由 saveChatHistory 内部滤掉（流式占位气泡不算）。 */
   useEffect(() => {
-    if (!temporary && workspaceOwner.current === userId) saveChatHistory(userId, messages);
-  }, [userId, messages, temporary]);
+    if (!remote && !temporary && messages.some(message => message.role === 'user')) {
+      saveChatHistory(userId, messages, threadId);
+    }
+  }, [userId, messages, remote, temporary, threadId]);
 
   useEffect(() => {
-    if (session?.role !== 'user' || workspaceOwner.current !== userId) return;
-    let alive = true;
-    const revision = generationVersion.current;
-    const recover = async () => {
-      const runs = await stewardApi.history();
-      if (!alive || generationVersion.current !== revision) return;
-      if (runs.length) {
-        setMessages(runs.flatMap(r => {
-          const id = Number.parseInt(r.id.slice(0, 12), 16);
-          return [{ id, role:'user' as const, text:r.message, at:r.created_at }, { id:id+1, role:'assistant' as const, text:r.reply || (r.status === 'failed' ? r.error : '回复仍在后台生成…'), at:r.created_at, runId:r.id, generationStatus:r.status }];
-        }));
-      }
-      setRecovering(false);
-      if (runs.some(r => r.status === 'queued' || r.status === 'running')) timeout = setTimeout(() => void recover().catch(() => setRecovering(false)), 1000);
-    };
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!readHistory) return;
+    const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout>;
-    void recover().catch(() => { if (alive) setRecovering(false); });
-    return () => { alive = false; clearTimeout(timeout); };
-  }, [userId, session?.role]);
+    const recover = async () => {
+      try {
+        const runs = await stewardApi.history(threadId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (runs.length) setMessages(restoredMessages(runs));
+        setHistoryFailed(false);
+        const unfinished = runs.some(run => run.status === 'queued' || run.status === 'running');
+        setRecovering(unfinished);
+        if (unfinished) timeout = setTimeout(() => void recover(), 1000);
+      } catch {
+        if (controller.signal.aborted) return;
+        setRecovering(false);
+        setHistoryFailed(true);
+      }
+    };
+    void recover();
+    return () => { controller.abort(); clearTimeout(timeout); };
+  }, [readHistory, threadId, historyRevision]);
 
   /** 正在回复的每日问询：用户点"回复"或从弹窗跳来后置位，下一条发出的消息即作为它的答复 */
   const [answering, setAnswering] = useState<DailyCheckinItem | null>(null);
@@ -225,30 +407,12 @@ export default function ChatPage() {
     setFlowCheckin(null);
   };
 
-  /**
-   * 清空本机聊天记录：删掉 `psych_chat:v1:<user>` 这个键，消息回到初始欢迎语。
-   *
-   * 边界说明（弹窗里也照实写）：只清**对话原文**，不动知识图谱三元组
-   * （psych_kg:v1:*）与量表记录 —— 图谱是你长期积累的画像，不该因为
-   * "清个聊天框"就一起没了。要清图谱请到「我的知识图谱」页。
-   */
-  const doClear = async () => {
-    if (workspaceOwner.current !== getCurrentSession()?.username) return;
-    if (!temporary && session?.role === 'user') {
-      try { await stewardApi.clearHistory(); }
-      catch { setError('服务端聊天记录暂未清空，请稍后重试。'); return; }
-    }
-    generationVersion.current += 1;
-    if (!temporary) clearChatHistory(userId);
-    setConfirmClear(false);
-    setError('');
-    setMessages([welcomeMessage()]);
-  };
-
   const send = async (suggestion?: string, checkin?: DailyCheckinItem) => {
     const text = (suggestion ?? input).trim();
-    if (!text || busy || recovering || workspaceOwner.current !== getCurrentSession()?.username) return;
-    generationVersion.current += 1;
+    const signal = controllerRef.current?.signal;
+    if (!text || !signal || signal.aborted || sending.current || recovering || historyFailed ||
+        userId !== getCurrentSession()?.username) return;
+    sending.current = true;
     if (!suggestion) setInput('');
     setError('');
     setCheckinError('');
@@ -257,7 +421,7 @@ export default function ChatPage() {
     /* 一条消息一个时间戳：用户消息与它的回复同刻创建，共用同一个 at，
        这样"你问 → 我答"会被划在同一段时间节点里，而不是被分隔线切开。 */
     const at = new Date().toISOString();
-    const userMsg: ChatMessage = { id: Date.now(), role: 'user', text, at };
+    const userMsg: ChatMessage = { id: Date.now() * 2, role: 'user', text, at };
     /* 历史取"当前列表"的最近 6 轮（此时还没把本轮 user 消息放进去），
        供后端 LLM 保持上下文；离线兜底消息不进历史，避免污染语境。 */
     const history: ChatTurn[] = messages
@@ -265,180 +429,131 @@ export default function ChatPage() {
       .slice(-6)
       .map((m) => ({ role: m.role, text: m.text }));
 
-    /* 若本条是每日问询的答复：只向后端提交"已回复"状态流转。
-       三元组抽取不在这里做——回复内容会照常走下面的 /kg/extract，
-       统一一条入图路径，避免同一条文本被抽取两次、图谱 cnt 翻倍。 */
-    if (checkin ?? answering) {
-      const target = (checkin ?? answering)!;
-      if (target.id > 0) {
-        try {
-          await api.replyCheckin(target.id, userId, text);
-        } catch (e) {
-          setCheckinError(`问询回复未保存，请重试：${briefErrorMessage(e, '请求失败')}`);
-          if (!suggestion) setInput(text);
-          setBusy(false);
-          return;
-        }
-      }
-      markCheckinReplied(userId);
-      setAnswering(null);
-      setFlowCheckin(null);
-    }
-
-    if (workspaceOwner.current !== getCurrentSession()?.username) { setBusy(false); return; }
-
-    /* 先把 user 消息插进去，再插一条**空的** assistant 消息占位。
-       大模型改成流式返回后，增量文本会逐段追加到这条占位上 —— 用户几秒内
-       就能看到开头，不必干等整段生成完（2026-10-15）。 */
-    const replyId = Date.now() + 1;
+    const target = temporary ? null : checkin ?? answering;
+    const durable = remote && !temporary;
+    const checkinId = target && target.id > 0 ? target.id : undefined;
+    const outstanding = unconfirmed.current;
+    const requestId = outstanding?.text === text && outstanding.checkinId === checkinId ? outstanding.id : randomId();
+    if (durable) unconfirmed.current = { id: requestId, text, checkinId };
+    const replyId = userMsg.id + 1;
     setMessages((prev) => [
       ...prev,
       userMsg,
       { id: replyId, role: 'assistant', text: '', at },
     ]);
 
-    if (session?.role === 'user') void stewardApi.safety(text).then(result => {
-      setMessages(prev => prev.map(m => m.id === replyId ? { ...m,crisisHits:result.crisis_hits } : m));
-    }).catch(() => { /* Safety scanning does not gate or store temporary chat. */ });
+    if (remote) void stewardApi.safety(text).then(result => {
+      if (!signal.aborted) setMessages(prev => prev.map(m => m.id === replyId ? { ...m, crisisHits: result.crisis_hits } : m));
+    }).catch(() => {});
 
-    // Memory extraction now belongs to the consent-aware durable worker.
-    // Temporary messages never enter the legacy graph or local memory store.
-
-    let acc = '';
-    let offline = false;
-    let replyMock = true;
-    let streamBroken = false;
+    const updateReply = (patch: Partial<ChatMessage>) =>
+      setMessages(previous => previous.map(message => message.id === replyId ? { ...message, ...patch } : message));
+    const saved = () => {
+      if (!temporary) onSent(updatedThread(threadId, text, at));
+      if (target) {
+        markCheckinReplied(userId);
+        setAnswering(null);
+        setFlowCheckin(null);
+      }
+    };
+    let reply = '';
+    let accepted = false;
     try {
-      const stream = session?.role === 'user' && !temporary
-        ? streamSteward(`message_${userMsg.id}`, text, history)
-        : api.streamChatCompanion(userId, text, history, undefined, temporary);
+      if (durable && draft) await stewardApi.createThread(threadId, signal);
+      if (!durable && target && target.id > 0) await api.replyCheckin(target.id, userId, text);
+      if (signal.aborted) return;
+      if (!durable) saved();
+      const stream = durable
+        ? streamSteward(threadId, requestId, text, threadId === 'legacy' ? history : [], checkinId, signal)
+        : api.streamChatCompanion(userId, text, history, signal, temporary, threadId);
       for await (const chunk of stream) {
-        if ('run_id' in chunk && chunk.run_id) setMessages(prev => prev.map(m => m.id === replyId ? { ...m,runId:chunk.run_id as string,generationStatus:'running' } : m));
-        if (chunk?.error) {
-          // 上游流中断：不再把半截话当完整回复，转非流式重新生成
-          streamBroken = true;
-          break;
+        if (signal.aborted) return;
+        if ('run_id' in chunk && typeof chunk.run_id === 'string') {
+          accepted = true;
+          unconfirmed.current = null;
+          updateReply({ runId: chunk.run_id, generationStatus: 'running' });
+          saved();
         }
-        const delta = chunk?.delta;
-        if (!delta) continue;
-        acc += delta;
-        const text = acc.trimStart();
-        setMessages((prev) =>
-          prev.map((m) => (m.id === replyId ? { ...m, text } : m)),
-        );
+        if (chunk.error) throw new Error(chunk.error);
+        if ('replace' in chunk && typeof chunk.replace === 'string') {
+          reply = chunk.replace;
+          updateReply({ text: reply.trimStart() });
+        }
+        if (!chunk.delta) continue;
+        reply += chunk.delta;
+        updateReply({ text: reply.trimStart(), ...('offline' in chunk && chunk.offline ? { offline: true } : {}) });
       }
+      if (signal.aborted) return;
+      if (!reply.trim()) throw new Error('回复为空');
+      updateReply({ generationStatus: 'done' });
     } catch {
-      streamBroken = true;
-    }
-
-    if (streamBroken && !offline && session?.role !== 'user') {
-      /* 流式中断：自动改走非流式接口重新生成一份完整回复替换半截文本 */
-      try {
-        const full = await api.chatCompanion(userId, text, history);
-        if (full.reply) {
-          acc = full.reply;
-          replyMock = Boolean(full.mock);
-          setMessages((prev) =>
-            prev.map((m) => (m.id === replyId ? { ...m, text: acc, replyMock } : m)),
-          );
-        } else {
-          replyMock = true;
-        }
-      } catch {
-        replyMock = true;
+      if (signal.aborted) return;
+      if (durable && accepted) {
+        updateReply({ text: reply || '回复暂未生成，可以重试。', generationStatus: 'failed' });
+        setError('回复暂未完成，请重试或切换对话后查看进度。');
+      } else if (durable || target) {
+        setMessages(previous => previous.filter(message => message.id !== userMsg.id && message.id !== replyId));
+        if (!suggestion) setInput(text);
+        if (target) setCheckinError('问询回复暂未确认，请检查连接后重试。');
+        else setError('消息暂未确认。请检查连接后重试，或开始临时对话。');
+      } else {
+        const fallback = FALLBACK_REPLIES[Math.floor(Math.random() * FALLBACK_REPLIES.length)];
+        updateReply({ text: fallback, offline: true, generationStatus: 'done' });
       }
+    } finally {
+      sending.current = false;
+      if (!signal.aborted) setBusy(false);
     }
-
-    if (!acc.trim()) {
-      /* 大模型完全不可用（Mock / 断流且重试失败）→ 本地兜底文案 */
-      const fallback = FALLBACK_REPLIES[Math.floor(Math.random() * FALLBACK_REPLIES.length)];
-      acc = `${fallback}\n（离线模式：本条由本机规则整理，暂未连到服务端）`;
-      offline = true;
-      replyMock = true;
-      setError(briefErrorMessage('未连接到服务端', '未连接到服务端'));
-      setMessages((prev) => prev.map((m) => (m.id === replyId ? { ...m, text: acc } : m)));
-    }
-
-    if (streamBroken && acc.trim() && !offline) {
-      setError('本条回复未完整生成，已保留进度。刷新后可查看后台状态，或重试本条消息。');
-    }
-    setMessages(prev => prev.map(m => m.id === replyId ? { ...m,generationStatus:streamBroken ? 'failed' : 'done' } : m));
-
-    setBusy(false);
   };
 
   const retryReply = async (message: ChatMessage) => {
-    if (!message.runId || busy) return;
+    const signal = controllerRef.current?.signal;
+    if (!message.runId || !signal || signal.aborted || sending.current) return;
+    sending.current = true;
     setBusy(true); setError('');
     try {
       await stewardApi.retry(message.runId);
-      while (true) {
-        const run = await stewardApi.run(message.runId);
+      while (!signal.aborted) {
+        const run = await stewardApi.run(message.runId, signal);
         setMessages(prev => prev.map(m => m.id === message.id ? { ...m,text:run.reply || '正在重新生成…',generationStatus:run.status } : m));
         if (run.status === 'failed') throw new Error(run.error);
         if (run.status === 'done') break;
         await new Promise(resolve => setTimeout(resolve,250));
       }
-    } catch { setError('本条回复暂未生成成功，进度已保留，可稍后重试。'); }
-    finally { setBusy(false); }
+    } catch {
+      if (!signal.aborted) setError('本条回复暂未生成成功，进度已保留，可稍后重试。');
+    } finally {
+      sending.current = false;
+      if (!signal.aborted) setBusy(false);
+    }
   };
 
-  if (workspaceOwner.current !== userId) return <div className="p-4 text-sm text-slate-500">正在切换账号…</div>;
-
   return (
-    /* chat-fullheight：配合 index.css 的 :has 规则把高度链打通到视口，
-       消息少时输入框也贴在底部（主流对话软件的布局） */
-    <div ref={panelRef} className="chat-fullheight relative flex flex-col flex-1 min-h-0 w-full max-w-3xl mx-auto">
-      {/* 头部：不再放静态小头像 —— 机器人已经"活"在页面里走动（见文件末尾的
-          RoamingBot），页头再钉一个不动的头像是同一形象出现两次，反而乱。 */}
-      <div className="ui-card p-4 shrink-0">
-        {session?.role === 'user' && <label className="mb-3 flex items-center gap-2 text-xs text-slate-500"><input type="checkbox" checked={temporary} disabled={busy || recovering} onChange={e => { generationVersion.current += 1; if (e.target.checked) { savedRegular.current=messages; setMessages([welcomeMessage()]); } else { setMessages(savedRegular.current.length ? savedRegular.current : [welcomeMessage()]); } setTemporary(e.target.checked); }} />临时对话：不保存本次消息，不形成长期记忆</label>}
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-slate-800 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-primary-600 shrink-0" /> AI 心理陪伴对话
-            </h2>
-            <p className="mt-0.5 truncate text-xs text-slate-500">
-              说出来，我陪您一起理一理 —— 它会在页面里陪着您走动
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {canClear && (
-              <button
-                onClick={() => setConfirmClear(true)}
-                title="清空聊天记录"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-100 text-slate-600 text-sm font-medium hover:bg-slate-200 whitespace-nowrap cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4 shrink-0" /> 清空记录
-              </button>
-            )}
-            <DailyCheckinButton
-              userId={userId}
-              onMessage={(payload) => setFlowCheckin(payload)}
-            />
-            {session?.role === 'user' ? <button className="rounded-xl bg-primary-50 px-3 py-2 text-sm text-primary-600" onClick={() => navigate('/personal/me/kg')}>我的心理档案</button> : <RunInferenceButton userId={userId} />}
-          </div>
+    <div ref={panelRef} className="relative mx-auto flex min-h-0 min-w-0 w-full max-w-4xl flex-1 flex-col">
+      <header className="ui-card flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+        <div className="min-w-0">
+          <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-slate-800">
+            <Sparkles className="h-4 w-4 shrink-0 text-primary-600" /><span className="truncate">{title}</span>
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-slate-500">
+            {temporary ? '消息只保留在本页，离开后自动清除。' : !remote ? '对话保存在此浏览器。' :
+              stewardState?.settings.chat && stewardState.settings.enabled ? '聊天已获准用于个人记忆。' : '可在心理档案中管理聊天记忆。'}
+          </p>
         </div>
+        {!temporary && <div className="flex flex-wrap items-center gap-2">
+          {remote && <DailyCheckinButton userId={userId} onMessage={setFlowCheckin} />}
+          {getCurrentSession()?.role === 'user' ?
+            <button type="button" className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-700 hover:bg-primary-100"
+              onClick={() => navigate('/personal/me/kg')}>我的心理档案</button> : <RunInferenceButton userId={userId} />}
+        </div>}
+      </header>
 
-        {/* 状态徽标行：说明数据存在哪，避免被当成已写入图数据库 */}
-        <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-slate-100 pt-3 text-xs text-slate-500">
-          <span>{temporary ? '临时内容不保存、不写入记忆' : stewardState?.settings.chat && stewardState.settings.enabled ? '已允许聊天参与个人记忆' : '聊天不参与长期记忆，可在心理档案中开启'}</span>
-          {/* 聊天原文同样只存本机：说清它不会跑到服务端，也不跨设备 */}
-          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
-            <HardDrive className="w-3 h-3" /> {temporary ? '本次仅保留在页面' : '聊天与生成进度存服务端'}
-          </span>
-          {/* L1：抽取结果存在本机，说清存在哪 */}
-          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
-            <HardDrive className="w-3 h-3" /> 本机已记录 {localCount} 条
-          </span>
-          {mockServer && (
-            <span className="rounded-full bg-primary-50 px-2 py-0.5 text-[11px] text-primary-600">
-              演示模式抽取
-            </span>
-          )}
-        </p>
-      </div>
-
+      {(recovering || historyFailed) && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-500" role="status">
+        {historyFailed ? <>暂时无法读取这段对话。
+          <button type="button" className="font-medium text-primary-700 hover:underline"
+            onClick={() => { setHistoryFailed(false); setRecovering(true); setHistoryRevision(value => value + 1); }}>重试</button>
+        </> : '正在同步这段对话…'}
+      </div>}
       {error && (
         <div className="mt-3 flex items-center gap-2 text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-warning-500" />
@@ -457,7 +572,7 @@ export default function ChatPage() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto mt-4 space-y-4 pr-1 app-scrollbar">
+      <div className="chat-transcript flex-1 min-h-0 overflow-y-auto mt-4 space-y-4 pr-1 app-scrollbar">
         {rows.map(({ message: m, divider, title }) => (
           <div key={m.id}>
             {/* 时间节点：跨天 / 间隔较久 / 首条时插一条居中分隔线。
@@ -496,7 +611,7 @@ export default function ChatPage() {
                     </span>
                   </span>
                 )}
-                {m.runId && m.generationStatus === 'failed' && <button className="mt-2 block text-xs text-primary-600" disabled={busy} onClick={() => void retryReply(m)}>重新生成此回复</button>}
+                {m.runId && m.generationStatus === 'failed' && <button className="mt-2 block text-xs text-primary-600" disabled={busy || recovering || historyFailed} onClick={() => void retryReply(m)}>重新生成此回复</button>}
                 {m.offline && (
                   <span className="mt-2 inline-block rounded-full bg-warning-50 px-2 py-0.5 text-[11px] text-warning-600">
                     离线模式
@@ -608,18 +723,21 @@ export default function ChatPage() {
           onFocus={() => setInputFocused(true)}
           onBlur={() => setInputFocused(false)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               send();
             }
           }}
-          placeholder="聊聊您的状态、兴趣或烦恼…（Enter 发送，Shift+Enter 换行）"
+          aria-label="输入消息"
+          maxLength={4000}
+          placeholder="聊聊您此刻的感受…"
           rows={2}
-          className="flex-1 resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-300"
+          className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-300"
         />
         <button
+          type="button"
           onClick={() => void send()}
-          disabled={busy}
+          disabled={busy || recovering || historyFailed || !input.trim()}
           className="self-end inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-primary-500 text-white text-sm font-medium hover:bg-primary-600 disabled:opacity-50 cursor-pointer"
         >
           {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -641,8 +759,8 @@ export default function ChatPage() {
       />}
 
       {/* 每日最多三轮提醒；卡片可见或正在手动回复时暂停领取下一轮。 */}
-      <DailyCheckinDialog
-        active={Boolean(flowCheckin) || Boolean(answering)}
+      {remote && !temporary && <DailyCheckinDialog
+        active={recovering || Boolean(flowCheckin) || Boolean(answering)}
         onEnsure={(item) => {
           if (item.status !== 'pending') return;
           setFlowCheckin({
@@ -651,47 +769,9 @@ export default function ChatPage() {
             note: '每天最多提醒三次，回复后今天不再出现；仅在您允许时用于个人记忆',
           });
         }}
-      />
+      />}
 
-      {/* 清空确认：心理对话属敏感内容，给用户自主删除入口，但删除前必须确认；
-          并明确写出"只清对话、不动图谱"，避免用户以为图谱会一起消失 */}
-      {confirmClear && (
-        <div
-          className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4"
-          onClick={() => setConfirmClear(false)}
-        >
-          <div
-            className="ui-card max-w-md w-full p-6 shadow-[0_24px_70px_-36px_rgba(16,24,40,0.45)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2">
-              <Trash2 className="w-4 h-4 text-danger-500" /> 清空聊天记录？
-            </h3>
-            <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-              将删除服务端和本机保存的聊天记录，删除后无法恢复。临时对话只清除当前页面内容。
-            </p>
-            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-              只清对话原文 —— 已抽取的知识图谱条目（本机已记录 {localCount} 条）与量表记录
-              <span className="text-slate-500 font-medium">不受影响</span>。
-              若要让管家忘记相关内容，请到「我的心理档案」中删除记忆或排除来源。
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                onClick={() => setConfirmClear(false)}
-                className="px-4 py-2 rounded-lg bg-slate-100 text-slate-600 text-sm font-medium hover:bg-slate-200 cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                onClick={doClear}
-                className="px-4 py-2 rounded-lg bg-danger-500 text-white text-sm font-medium hover:bg-danger-600 cursor-pointer"
-              >
-                确认清空
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+
     </div>
   );
 }

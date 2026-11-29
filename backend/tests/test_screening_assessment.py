@@ -110,6 +110,17 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(report["risk_level"], "unknown")
         self.assertEqual(report["summary"], assessment["conclusion"])
 
+    def test_personal_home_keeps_personal_narrative_and_suggestions_with_fixed_level(self):
+        assessment = service.build_assessment("我连续几天睡不好")
+        suggestions = ["今晚睡前留出一段安静时间，观察入睡感受。", "记下这周白天精力是否受影响。"]
+        model = {"summary": "您提到这几天入睡不顺，可以留意白天精力的变化。", "risk_level": "high",
+                 "recommendations": [assessment["nextAction"]["label"], *suggestions]}
+        report = service.lock_report(model, assessment, personal_home=True)
+        self.assertEqual(report["risk_level"], service.assessment_report(assessment)["riskLevel"])
+        self.assertIn("您提到", report["summary"])
+        self.assertEqual(report["recommendations"], suggestions)
+        self.assertIn("为个人首页", service.assessment_prompt(assessment, "", personal_home=True))
+
     def test_significant_impact_and_scale_contradiction_require_review(self):
         scale = {"status": "completed", "questionnaire_code": "PHQ-9", "answers": {str(i): 0 for i in range(1, 10)}}
         result = service.build_assessment("我连续三周每天失眠，无法工作", screening=scale)

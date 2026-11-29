@@ -1,4 +1,4 @@
-"""Persistent, deterministic agent workflow preview; no model/network calls.
+"""Persistent group assessment, follow-up tasks and optional AI reporting.
 
 Demo and operational data occupy distinct namespaces. Media availability is
 recorded as evidence coverage, never converted into a mental-health inference.
@@ -203,6 +203,10 @@ async def overview(scope):
         "SELECT payload FROM agent_workspace_runs WHERE scope=? ORDER BY created_at DESC,id DESC LIMIT 1",
         (scope,))
     report=json.loads(latest['payload']) if latest else None
+    if report and report.get("total"):
+        ai = report.get("ai_summary") or {}
+        if ai.get("status") != "generated" or not (ai.get("summary") or {}).get("screening_profile"):
+            report["rule_summary"] = agent_ai.rule_group_summary(report)
     if scope=='live' and report:
         report['subjects']=await current_subjects(report.get('subjects',[]),scope)
         report['distribution']=dict(Counter(s['alert_level'] for s in report['subjects']))
@@ -272,10 +276,10 @@ async def run(scope, days, department, actor):
         "at": now(),
         "summary": {
             "generated": "AI 已生成群体总结",
-            "disabled": "模型未开启，仅规则统计",
-            "not_configured": "未配置模型密钥，仅规则统计",
+            "disabled": "模型未开启，使用规则报告",
+            "not_configured": "未配置模型密钥，使用规则报告",
             "no_data": "当前窗口无数据，未调用 AI",
-        }.get(ai_status, "AI 暂不可用，仅规则统计"),
+        }.get(ai_status, "AI 暂不可用，使用规则报告"),
         "count": payload["total"],
     })
     await db.execute_a("INSERT INTO agent_workspace_runs VALUES (?,?,?,?,?)",
