@@ -254,6 +254,111 @@ def deidentify(text, extra_terms=None):
     return s.strip().lstrip("。，,、;； ").strip()
 
 
+# ── 查询侧情绪识别词表 ────────────────────────────────────────────────
+# 只用于「查询意图识别」，**不参与语料构建的监督相似度矩阵 S**，
+# 因此不会改变已有索引、不需要重建语料、随时可回滚。
+#
+# 为什么需要它：语料侧的主题标签来自各数据集自带的标注（CSEMOTIONS 七类情绪、
+# EATD 的 SDS 二分），而真实用户输入是自由长句。实测「最近心情很糟糕…想哭」
+# 这类输入抽不出任何主题 → 检索退化为纯 bge 语义匹配 → bge 把所有负面情绪
+# 拉近 → 悲伤的查询命中恐惧的样本（top-1 错误，正确的排在第 2~4 位）。
+# 补上情绪词表后，查询侧能识别意图，再对同类候选加权即可消除这类串扰。
+QUERY_EMOTION_KEYWORDS = {
+    "情绪-高兴": ["开心", "高兴", "愉快", "快乐", "兴奋", "喜悦", "心情好",
+                   "心情不错", "高兴极了", "好开心", "太开心", "爽", "满足",
+                   "happy", "great", "joy", "delight"],
+    "情绪-悲伤": ["难过", "伤心", "悲伤", "低落", "郁闷", "沮丧", "失落",
+                   "想哭", "哭了", "流泪", "痛苦", "糟糕", "难受", "不开心",
+                   "好累", "疲惫", "绝望", "emo", "sad", "depressed", "unhappy"],
+    "情绪-愤怒": ["生气", "愤怒", "气愤", "恼火", "发火", "火大", "很不爽",
+                   "气死", "讨厌", "angry", "mad", "annoyed", "furious"],
+    "情绪-恐惧": ["害怕", "恐惧", "惊恐", "不敢", "发抖", "吓", "畏惧",
+                   "恐慌", "afraid", "scared", "fear", "terrified"],
+    "情绪-惊讶": ["惊讶", "吃惊", "意外", "没想到", "震惊", "惊呆",
+                   "不可思议", "surprised", "shock", "wow"],
+    "情绪-中性": ["平淡", "一般", "无所谓", "普通", "就那样", "还好吧",
+                   "放松", "平静", "安心", "舒服", "安心了",
+                   "neutral", "normal", "relax"],
+    "情绪-调皮": ["调皮", "嬉皮", "玩闹", "逗", "古灵精怪", "顽皮",
+                   "naughty", "playful"],
+}
+
+# 同义组：查询识别到组内任一主题时，组内全部主题的候选都算「同类」
+# （例如「难过」→ EATD 语料标的是「情绪-消极」而非「情绪-悲伤」，两者同义）
+# 分组要**尽量严**：宁可漏召回，也不能把「焦虑」和「恐惧」混成一类 ——
+# 混了之后「我很焦虑」的查询会把恐惧样本提到前面，正是要避免的串扰。
+EMOTION_SYNONYM_GROUPS = [
+    {"情绪-高兴", "情绪-积极", "精力良好", "积极活动", "社交活跃"},
+    {"情绪-悲伤", "情绪-消极", "SDS-筛查阳性", "抑郁", "睡眠障碍"},
+    {"情绪-愤怒"},
+    {"情绪-恐惧"},
+    {"情绪-惊讶"},
+    {"情绪-中性", "情绪稳定", "睡眠充足", "精力良好"},
+    {"情绪-调皮"},
+    {"焦虑"},
+    {"应激创伤", "创伤"},
+    {"学业压力"},
+    {"社交回避", "人际"},
+    {"家庭冲突"},
+    {"网络成瘾"},
+    {"进食困扰"},
+    {"自我认同"},
+    {"情感"},
+    {"适应"},
+]
+
+
+from typing import Tuple, List
+
+
+def extract_emotion_tags(text) -> List[str]:
+    """从自由文本识别情绪意图（查询侧专用）。
+
+    返回命中的情绪主题名（可能为空）。与 extract_themes 的区别：
+    extract_themes 用的是语料构建词表（19 个心理主题，不含七类情绪），
+    本函数用查询侧情绪词表，两者互补。
+    """
+    if not text:
+        return []
+    s = str(text).lower()
+    out = []
+    for theme, kws in QUERY_EMOTION_KEYWORDS.items():
+        if any(kw in s for kw in kws):
+            out.append(theme)
+    return out
+
+
+# 七类情绪是**强信号**（命中即优先）；其余心理维度（MHT 十个维度、SDS 二分）
+# 是**弱信号**（只参与加权，不抢位）—— 否则「抑郁/焦虑」这类词会把
+# 维度标签的候选顶到 CSEMOTIONS 情绪候选前面，反而拉低命中率。
+_STRONG_EMOTION_ROOTS = {"情绪-高兴", "情绪-悲伤", "情绪-愤怒",
+                          "情绪-恐惧", "情绪-惊讶", "情绪-中性", "情绪-调皮"}
+
+
+def emotion_target_groups(text) -> Tuple[List[set], List[set]]:
+    """把识别到的情绪/主题展开成同义主题组。
+
+    返回 (strong_groups, weak_groups)：
+      · strong —— 七类情绪的同义组，检索时**提到最前**
+      · weak   —— MHT 维度 / SDS 二分等，只做相似度加权
+
+    合并两套词表的命中：
+      · extract_emotion_tags —— 查询侧情绪词表（七类情绪，用于「开心/难过/害怕」）
+      · extract_themes       —— 语料侧主题词表（MHT 维度 + SDS 二分，
+                                用于「焦虑/抑郁/学业压力/睡眠障碍」这类词）
+    两者互补：情绪词表管 CSEMOTIONS 的七类，主题词表管 EATD/MHT 的维度标签。
+    """
+    tags = set(extract_emotion_tags(text)) | set(extract_themes(text))
+    if not tags:
+        return [], []
+    strong, weak = [], []
+    for g in EMOTION_SYNONYM_GROUPS:
+        if not (tags & g):
+            continue
+        (strong if (g & _STRONG_EMOTION_ROOTS) else weak).append(set(g))
+    return strong, weak
+
+
 def extract_themes(text):
     """从自由文本中抽取命中的心理主题列表（基于 THEME_KEYWORDS）。
 

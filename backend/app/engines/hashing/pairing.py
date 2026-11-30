@@ -33,6 +33,17 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+try:
+    import numpy as np
+    _NP = True
+except Exception:                                   # pragma: no cover
+    np = None
+    _NP = False
+
+# 分块大小：Jaccard 矩阵乘法的临时矩阵是 BLOCK × n，
+# BLOCK=1024 时 n=1.4 万约 57 MB，峰值内存可控。
+_JACCARD_BLOCK = 1024
+
 # 同源关系的强度档位
 LAMBDA_STRONG = 1.0    # 同源：视图来自同一次采集/同一个人/同一句话
 # 异源对：不要额外缩放 —— CMFH 内部已经有一个 lambda_s 乘在 S 上，
@@ -130,6 +141,42 @@ class PairingRegistry:
 
 
 # ----------------------------------------------------------------------
+def _jaccard_matrix_numpy(tags: Sequence[Sequence[str]], n: int,
+                          lambda_weak: float):
+    """用指示矩阵乘法算全量 Jaccard 相似度矩阵（分块，控峰值内存）。
+
+    与逐对调用 Jaccard 的定义完全等价：
+        |Ti ∩ Tj| = (T·Tᵀ)[i][j]      T 为「标签→列」0/1 指示矩阵
+        |Ti ∪ Tj| = |Ti| + |Tj| − |Ti ∩ Tj|
+
+    返回 n×n 的 float64 矩阵。
+    """
+    vocab: Dict[str, int] = {}
+    row_idx: List[int] = []
+    col_idx: List[int] = []
+    for i, t in enumerate(tags):
+        for x in set(t or []):
+            j = vocab.setdefault(x, len(vocab))
+            row_idx.append(i)
+            col_idx.append(j)
+    width = max(1, len(vocab))
+    T = np.zeros((n, width), dtype=np.float32)
+    if row_idx:
+        T[np.asarray(row_idx, dtype=np.int64),
+          np.asarray(col_idx, dtype=np.int64)] = 1.0
+    sizes = T.sum(axis=1).astype(np.float64)
+
+    S = np.zeros((n, n), dtype=np.float64)
+    for start in range(0, n, _JACCARD_BLOCK):
+        stop = min(n, start + _JACCARD_BLOCK)
+        inter = T[start:stop] @ T.T                      # (stop-start) × n
+        union = (sizes[start:stop, None] + sizes[None, :]) - inter
+        with np.errstate(divide="ignore", invalid="ignore"):
+            jacc = np.where(union > 0, inter / np.where(union > 0, union, 1.0), 0.0)
+        S[start:stop] = lambda_weak * jacc
+    return S
+
+
 def build_supervision(
     records: Sequence[Dict],
     units: Sequence[Dict],
@@ -162,26 +209,40 @@ def build_supervision(
         if rid in idx and mod:
             view_at[(rid, mod)] = idx[rid]
 
-    if base_similarity is None:
-        def base_similarity(tags_a, tags_b):
-            a, b = set(tags_a or []), set(tags_b or [])
-            union = a | b
-            return len(a & b) / len(union) if union else 0.0
-
-    S = [[0.0] * n for _ in range(n)]
-    for i in range(n):
-        S[i][i] = 1.0
-
-    # 1) 基础弱监督：主题相似
-    #    字段名兼容：训练记录里是 tags，语料记录里是 themes
+    # 字段名兼容：训练记录里是 tags，语料记录里是 themes
     tags = [(r.get("themes") or r.get("tags") or []) for r in records]
-    for i in range(n):
-        ti = tags[i]
-        row = S[i]
-        for j in range(i + 1, n):
-            v = lambda_weak * float(base_similarity(ti, tags[j]))
-            row[j] = v
-            S[j][i] = v
+
+    # ★ 默认 Jaccard 走 numpy 快路径。
+    #   原实现是 n²/2 次 Python 层 base_similarity 调用（n=14063 时约 9900 万次），
+    #   单次调用虽便宜但 Python 开销主导，十几分钟起步。
+    #   改用「标签→列」的指示矩阵做一次矩阵乘法求交集：
+    #       |Ti ∩ Tj| = (T·Tᵀ)[i][j]
+    #       |Ti ∪ Tj| = |Ti| + |Tj| − |Ti ∩ Tj|
+    #   Jaccard 定义完全等价；交集是整数计数（float32 在 1.4 万行下精确）。
+    #   分块计算以控制峰值内存（BLOCK × n 的临时矩阵）。
+    if base_similarity is None and _NP:
+        S = _jaccard_matrix_numpy(tags, n, lambda_weak)
+    else:
+        if base_similarity is None:
+            def base_similarity(tags_a, tags_b):
+                a, b = set(tags_a or []), set(tags_b or [])
+                union = a | b
+                return len(a & b) / len(union) if union else 0.0
+        S = [[0.0] * n for _ in range(n)]
+        for i in range(n):
+            ti = tags[i]
+            row = S[i]
+            for j in range(i + 1, n):
+                v = lambda_weak * float(base_similarity(ti, tags[j]))
+                row[j] = v
+                S[j][i] = v
+
+    # 对角线恒为 1
+    if isinstance(S, np.ndarray):
+        np.fill_diagonal(S, 1.0)
+    else:
+        for i in range(n):
+            S[i][i] = 1.0
 
     # 2) 同源对：提升到 λ_strong
     for (rid, a, b) in registry._pairs:

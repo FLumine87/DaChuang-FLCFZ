@@ -28,9 +28,13 @@ class WindowModelBank:
     # ------------------------- 训练 -------------------------
 
     def fit(self, window: int, features: Dict[str, List[List[float]]],
-            similarity: List[List[float]], n_samples: int = 0) -> bool:
+            similarity, n_samples: int = 0) -> bool:
         """为单个窗口训练一套投影矩阵。features 为 {modality: [vec, ...]}。"""
-        if not features or not similarity:
+        # similarity 可能是 numpy 矩阵（大规模语料时由 pairing 的快路径产出），
+        # numpy 数组不能直接做真值判断，故用形状/长度判断空非空。
+        if not features:
+            return False
+        if similarity is None or len(similarity) == 0:
             return False
         model = OnlineSupervisedCMFH(code_length=self.code_length,
                                      lambda_s=self.lambda_s)

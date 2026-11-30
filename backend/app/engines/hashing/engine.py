@@ -519,11 +519,18 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         feature 为索引库里存的已抽取特征：命中则直接复用，
         避免每次重训都把几千个图像/语音文件重新解码一遍。
 
+        ★ 文本同样允许使用预存特征（原先只对 image/audio 生效）：
+          MMPsy 的文本用 chinese-bert 句向量（768 维），与主语料的
+          bge 531 维不在同一特征空间，必须各自独立成通道 ——
+          预存特征正是「单元用哪个通道」的唯一依据
+          （通道名 = 模态@特征维度，维度不同即自动分流）。
+          现有语料的文本单元 feature 均为空，故不影响既有行为。
+
         但图像特征有「手工 192 维」与「CNN 1280 维」两种规格，语料里预抽取的
         可能是旧的 192 维 —— 若当前配置要用 CNN，直接复用会让 CNN 开关失效。
         因此图像按当前 HASHING_IMAGE_FEATURE 期望的维度校验，不匹配就重新抽取。
         """
-        if feature and modality in ("image", "audio"):
+        if feature:
             if modality == "image" and self._image_feature_dim_mismatch(feature):
                 return list(self._feature_of(modality, text, media_path).values())[0]
             return list(feature)
@@ -1322,14 +1329,30 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
         # 该模态没有投影矩阵时（例如演示语料只训练了文本），退回文本编码器，
         # 否则 encode_continuous 会因维度不匹配返回全零码 → 所有相似度相等。
-        if modality in ("image", "audio") and modality in (self.model.W or {}):
+        #
+        # ★ 通道化后 W 的键是「模态@特征维度」（audio@64 / image@192 …），
+        #   不再有纯 "audio" / "image" 键。原先用 `modality in self.model.W`
+        #   判存在性，通道化后恒为 False → 音频/图像查询全部静默退回文本编码器，
+        #   检索结果与文本查询完全相同（指标看着高，实际该模态根本没参与检索）。
+        #   现在改为：先提取该模态的真实特征，再按**特征维度**精确匹配通道。
+        if modality in ("image", "audio"):
             f = (((self._cnn_image_feature(src) or RF.image_feature(src))
                   if str(settings.HASHING_IMAGE_FEATURE).lower() == "cnn"
                   else RF.image_feature(src)) if modality == "image" and src
                  else RF.audio_feature(src) if modality == "audio" and src else None)
             if f:
-                return {modality: f}
-        elif modality in ("image", "audio"):
+                ch = self._resolve_channels(self.model.W or {}, modality, len(f))
+                if ch:
+                    return {ch[0]: f}
+                logger.warning(
+                    "模态 %s 的查询特征维度 %d 没有对应通道（可用 %s），"
+                    "本次退回文本编码器。",
+                    modality, len(f), sorted((self.model.W or {}).keys()))
+            else:
+                logger.warning(
+                    "模态 %s 查询特征提取失败（src=%r），本次退回文本编码器。",
+                    modality, src)
+        if modality in ("image", "audio"):
             # 该模态没有自己的编码器：静默退回文本会把「图像查询」变成
             # 「用图片路径当文本查」，检索结果与文本查询完全相同 ——
             # 指标看着高，实际图像模态根本没参与检索。
@@ -1535,10 +1558,26 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         balance = (bool(getattr(settings, "HASHING_BALANCE_MODALITIES", True))
                    and not modality_filter and len(self.units) > top_k)
 
+        # 主题优先排序需要更大的候选集才能捞到同组结果，
+        # 但扩大候选池会线性拉长检索耗时（展示场景对延迟敏感）。
+        # 因此**只在确实识别到情绪/主题时**才扩池，其余查询保持原速。
+        # ★ 只有**真正的自由文本查询**才做主题识别。
+        #   媒体查询（图像/语音）传进来的是文件路径，路径里含
+        #   happy/angry/… 之类的目录名与随机文件名，会被情绪词表误命中
+        #   → 触发主题优先重排 → 图像相关五格实测从 0.4464 掉到 0.3118。
+        _is_text_query = (isinstance(query, str) and query.strip()
+                          and not media_path
+                          and not (len(query) > 60 and os.path.exists(query)))
+        _q_groups = (F.emotion_target_groups(query)
+                     if _is_text_query else ([], []))
+        _need_pool = bool(_q_groups[0] or _q_groups[1])
+        _pool_k = max(int(top_k) * 6, 30) if _need_pool else int(top_k)
+
         if self.window_bank.models and len(self.index._active_windows()) > 1:
             # 多窗口路径：每个时间窗用各自的模型编码查询，按表权重融合排序
             items, info = self._multi_window_search(
-                feat, top_k, modality_filter, exclude_ids, allowed, balance)
+                feat, _pool_k, modality_filter,
+                exclude_ids, allowed, balance)
             ids = [it["uid"] for it in items]
             sims = [it["sim"] for it in items]
             codes = [it["code"] for it in items]
@@ -1561,7 +1600,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     if present.get(m, 0) == 0:
                         continue
                     mids, msims, minfo = self.index.search(
-                        code, top_k=top_k, modality_filter=m,
+                        code, top_k=_pool_k, modality_filter=m,
                         exclude_ids=exclude_ids, query_vec=qvec,
                         allowed_ids=allowed,
                     )
@@ -1580,7 +1619,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     {(self.units.get(u) or {}).get("modality", "text") for u in pool_ids})
             else:
                 ids, sims, info = self.index.search(
-                    code, top_k=top_k, modality_filter=modality_filter,
+                    code, top_k=_pool_k, modality_filter=modality_filter,
                     exclude_ids=exclude_ids, query_vec=qvec,
                     allowed_ids=allowed,
                 )
@@ -1589,6 +1628,40 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         q_themes = F.extract_themes(query) if isinstance(query, str) else []
         hits = [self._to_hit(uid, sim, c, q_themes, modality, qv)
                 for uid, sim, c, qv in zip(ids, sims, codes, qvecs)]
+        # ★ 查询侧主题加权：识别到情绪意图后，对同情绪类候选加权、跨类降权。
+        #   背景：bge 把「负面情绪」整体拉近（都是糟糕/难/崩溃这类措辞），
+        #   纯语义排序下「难过」的查询会把恐惧的样本排到 top-1，
+        #   而正确结果落在第 2~4 位（实测自由输入 top-1 正确率仅 3/7）。
+        #   这里只改**查询侧排序**，不动索引、不动语料、不影响训练 → 可随时回滚。
+        if isinstance(query, str) and query.strip():
+            strong_groups, weak_groups = _q_groups
+            if strong_groups or weak_groups:
+                def _same(h, groups):
+                    tags = set(h.get("tags") or [])
+                    return any(tags & g for g in groups)
+                for h in hits:
+                    strong_hit = _same(h, strong_groups)
+                    weak_hit = _same(h, weak_groups)
+                    h["theme_match"] = strong_hit
+                    mult = 1.22 if strong_hit else (1.08 if weak_hit else 0.88)
+                    h["similarity"] = round(min(1.0, h["similarity"] * mult), 4)
+                # 同组候选**提到前面**，组内仍按相似度排。
+                # 只调顺序、不丢结果：同组候选不足时其余候选仍能补满列表。
+                # （单纯加权不够：负面情绪的原始相似度普遍更高，
+                #   「难过」的查询即使把悲伤候选 ×1.22 仍排在恐惧之后。）
+                hits.sort(key=lambda h: (0 if h.get("theme_match") else 1,
+                                         -h["similarity"]))
+                # 去重：扩大候选池后同一条内容可能被多张窗口表各召回一次，
+                # 展示时重复条目很扎眼 —— 按「记录+内容」去重，保留分高者。
+                seen = set()
+                uniq = []
+                for h in hits:
+                    key = (h.get("record_id"), (h.get("summary") or "")[:80])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    uniq.append(h)
+                hits = uniq[:max(1, int(top_k))]
         if window_items:
             # 融合排序的中间量一并返回，便于前端解释"为什么这条排在前面"
             for hit, it in zip(hits, window_items):
