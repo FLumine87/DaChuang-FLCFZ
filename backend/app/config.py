@@ -117,7 +117,12 @@ class Settings:
     # 因此主引擎默认保持 "hand"（队长原行为，跨模态可用），
     # 图像单模态检索走独立图像库（image_index.py，CNN + PCA + ITQ）。
     # 模型文件缺失或 onnxruntime 不可用时自动退回，不报错。
-    HASHING_IMAGE_FEATURE: str = "hand"
+    # 图像特征后端：hand = 手工 HOG 192 维；cnn = MobileNetV2-FER 微调 1280 维。
+    # 默认 cnn：HOG 抓不住表情细节，图像检索实测 图搜图 0.1455 / 图搜文 0.2521；
+    # 换成 CNN 后 图搜图 0.4521（3.1 倍）/ 图搜文 0.4295，图像五格均值 +12.8 点。
+    # ★ 切换后端必须重建索引（查询码与库码需同源），语料里的图像特征
+    #   也要用 scripts/refresh_corpus_media_features.py 刷新，否则不可复现。
+    HASHING_IMAGE_FEATURE: str = "cnn"
     # 无标签窗口的表权重下限：覆盖率 0 时打这个折扣，避免无监督模型与有监督同权
     HASHING_LABEL_COVERAGE_FLOOR: float = 0.55
     # 混合视图（未指定结果模态）是否按模态轮转交错排序：

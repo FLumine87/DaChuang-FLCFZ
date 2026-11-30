@@ -319,6 +319,11 @@ python scripts/build_real_corpus.py --dataset eatd   # 其他取值：csemotions
 python scripts/build_real_corpus.py --dataset all --with-avdd
 python scripts/download_datasets.py --dataset avdd    # 约 14.5 GB，走国内镜像
 
+# 语料已存在、但要把图像特征换成 CNN 1280 维时刷新（约 35 秒，GPU）
+# 图像特征后端默认 cnn；语料库不入版本库，首次拉取代码后必须刷一次，
+# 否则重建索引得到的是旧特征（HOG 192 维），结果与本文档不一致。
+python scripts/refresh_corpus_media_features.py --modality image
+
 # 跨模态桥（文-图 / 音-图）
 python scripts/build_bridges.py --pair text  --lambda-s 20
 python scripts/build_bridges.py --pair audio --lambda-s 50
