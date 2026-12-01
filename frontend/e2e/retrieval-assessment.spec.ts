@@ -4,6 +4,7 @@ import type { RetrievalAnalysisReport, RetrievalAssessment } from '../src/servic
 const hint = '例如：最近入睡困难、白天无力、对课程提不起兴趣...';
 const positive = '本次检索以积极情绪参考模式为主，暂未检出明显负性情绪匹配。';
 const negative = '本次检索以负性情绪参考模式为主，提示需要关注情绪困扰线索。';
+const archive = (page: Page) => page.getByRole('button', {name:'同意并保存', exact:true}).click();
 function assessment(kind = 'positive', token = 'snapshot-all', supplementId?: number): RetrievalAssessment {
   return { id: 'retrieval-result', analysisMode: 'retrieval', retrievalToken: token, supplementId,
     status: 'ready', level: kind === 'positive' ? 'green' : 'yellow', levelLabel: kind === 'positive' ? '积极情绪匹配' : '负性情绪线索 · 建议关注',
@@ -37,6 +38,10 @@ async function setup(page: Page, history = false, ragResponse: (body: Record<str
       data = { assessment: assessment(token.includes('text-text') ? 'negative' : 'positive', token, body.supplementId as number | undefined) };
     } else if (path === '/api/personal/rag-report') data = await ragResponse(body);
     else if (path === '/api/account/consent-prompt') data = {promptDisabled:false};
+    else if (path === '/api/v1/steward') {
+      await route.fulfill({json:{settings:{enabled:false}}});
+      return;
+    }
     else if (path === '/api/personal/supplements' && history) data = [{ id:41,kind:'text',text:'开心',analysis:{level:'green',hits:[],assessment:assessment('positive','snapshot-history',41)}}];
     await route.fulfill({ json:{ code:0,data } });
   });
@@ -50,6 +55,7 @@ test('检索结果直接形成置顶初筛结论，全程没有量表或追问�
   const calls = await setup(page);
   await page.getByPlaceholder(hint).fill('开心');
   await page.getByRole('button',{name:'开始检索'}).click();
+  await archive(page);
   const card=page.getByTestId('retrieval-assessment');
   await expect(card.getByText(positive)).toBeVisible();
   await expect(card.getByTestId('retrieval-analysis')).toContainText('3个单元 / 2条来源记录');
@@ -77,6 +83,7 @@ test('大模型生成状态及完成后的说明与建议都位于顶部筛查�
   try {
     await page.getByPlaceholder(hint).fill('开心');
     await page.getByRole('button',{name:'开始检索'}).click();
+    await archive(page);
     const card = page.getByTestId('retrieval-assessment');
     await expect(card.getByRole('heading',{name:'多模态心理筛查结论',exact:true})).toBeVisible();
     await expect(card.getByText(positive,{exact:true})).toBeVisible();
@@ -104,6 +111,7 @@ test('模型不可用时明确提示，心理建议不使用页面跳转文案�
   });
   await page.getByPlaceholder(hint).fill('开心');
   await page.getByRole('button',{name:'开始检索'}).click();
+  await archive(page);
   const card = page.getByTestId('retrieval-assessment');
   await expect(card.getByRole('alert')).toContainText('大模型分析未生成');
   await expect(card.getByTestId('psychological-advice')).toContainText('大模型尚未生成心理建议');
@@ -128,6 +136,7 @@ test('再次检索后旧大模型报告不会覆盖当前结论卡', async ({pag
   try {
     await page.getByPlaceholder(hint).fill('开心');
     await page.getByRole('button',{name:'开始检索'}).click();
+    await archive(page);
     const card = page.getByTestId('retrieval-assessment');
     await expect(card.getByRole('status')).toContainText('大模型思考中');
     await page.getByRole('button',{name:'仅文本',exact:true}).click();
@@ -145,6 +154,7 @@ test('切换检索范围后，结论采用本次结果而非旧记录缓存', as
   const calls=await setup(page);
   await page.getByPlaceholder(hint).fill('开心');
   await page.getByRole('button',{name:'开始检索'}).click();
+  await archive(page);
   await expect(page.getByTestId('retrieval-assessment').getByText(positive)).toBeVisible();
   await page.getByRole('button',{name:'仅文本',exact:true}).click();
   await expect(page.getByTestId('retrieval-assessment').getByText(negative)).toBeVisible();
@@ -154,17 +164,18 @@ test('切换检索范围后，结论采用本次结果而非旧记录缓存', as
 
 test('只上传图片且不保存，也能基于同次检索结果生成结论', async ({page}) => {
   const calls=await setup(page);
-  await page.getByRole('checkbox',{name:'送入检索数据',exact:true}).uncheck();
   await page.locator('input[type=file][accept^="image/"]').setInputFiles({name:'face.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX2sAAAAASUVORK5CYII=','base64')});
   await page.getByRole('button',{name:'开始检索'}).click();
+  await page.getByRole('button',{name:'仅检索',exact:true}).click();
   await expect(page.getByTestId('retrieval-assessment').getByText(positive)).toBeVisible();
   expect(calls.saved()).toBe(0);
+  expect(calls.requests.some(r=>r.path==='/api/upload')).toBe(false);
   await expect(page.getByTestId('retrieval-assessment').getByText('当前大模型不直接解读原始图片或语音，本次媒体线索依据检索结果分析。',{exact:true})).toBeVisible();
   expect(calls.requests.find(r=>r.path==='/api/personal/search')?.body.modality).toBe('image');
   expect(calls.requests.filter(r=>r.path==='/api/personal/retrieval-screening').at(-1)?.body.retrievalToken).toContain('image');
 });
 
-test('原始输入默认参与，关闭后只重新生成报告且过时的原文分析不再展示', async ({page}) => {
+test('在设置关闭原文和归档后，已打开的检索页下一次请求立即生效', async ({page}) => {
   let finish!: () => void;
   const waiting = new Promise<void>((resolve) => { finish = resolve; });
   const withOriginal = '结合本人文字的旧综合结论';
@@ -175,18 +186,22 @@ test('原始输入默认参与，关闭后只重新生成报告且过时的原�
     return {mock:false,report:{summary:enabled ? withOriginal : withoutOriginal,riskLevel:'积极情绪匹配',sections:[{title:'参考依据',content:'参考来自本次检索的已采用单元。'}],recommendations:['记录每日情绪变化。'],originalInput:{enabled,used:enabled,modality:'text',notice:enabled ? '已结合本次原始文字与检索筛查结果分析。' : '已关闭原始输入分析，仅依据检索筛查结果生成。'}}};
   });
   try {
-    const toggle = page.getByRole('checkbox',{name:'结合本次原始输入分析',exact:true});
-    await expect(toggle).toBeChecked();
     await page.getByPlaceholder(hint).fill('开心');
     await page.getByRole('button',{name:'开始检索'}).click();
+    await archive(page);
     const card = page.getByTestId('retrieval-assessment');
     await expect(card.getByRole('status')).toContainText('大模型思考中');
     expect(calls.requests.find(r=>r.path==='/api/personal/rag-report')?.body).toMatchObject({includeOriginalInput:true,query:'开心'});
-    await toggle.uncheck();
+    await page.goto('/#/personal/settings');
+    await page.getByRole('checkbox',{name:/结合本次原始输入分析/}).uncheck();
+    await page.getByRole('checkbox',{name:/送入检索数据/}).uncheck();
+    await page.goto('/#/personal/screening?tab=retrieval');
+    await page.getByPlaceholder(hint).fill('修改偏好后的新输入');
+    await page.getByRole('button',{name:'开始检索'}).click();
     await expect(card.getByText(withoutOriginal,{exact:true})).toBeVisible();
     await expect(card.getByText('已关闭原始输入分析，仅依据检索筛查结果生成。',{exact:true})).toBeVisible();
     expect(calls.requests.filter(r=>r.path==='/api/personal/rag-report').at(-1)?.body).toMatchObject({includeOriginalInput:false,query:''});
-    expect(calls.requests.filter(r=>r.path==='/api/personal/search')).toHaveLength(1);
+    expect(calls.requests.filter(r=>r.path==='/api/personal/search')).toHaveLength(2);
     expect(calls.saved()).toBe(1);
     const oldResponse = page.waitForResponse(async response => response.url().includes('/api/personal/rag-report') && (await response.json()).data.report.summary === withOriginal);
     finish(); await oldResponse;
@@ -194,8 +209,40 @@ test('原始输入默认参与，关闭后只重新生成报告且过时的原�
     await expect(card.getByText(withOriginal,{exact:true})).toHaveCount(0);
     await card.getByText('查看检索到结论的依据链',{exact:true}).click();
     await expect(card.getByText(positive,{exact:true})).toBeVisible();
-    await page.reload();
-    await expect(page.getByRole('checkbox',{name:'结合本次原始输入分析',exact:true})).not.toBeChecked();
+  } finally { finish(); }
+});
+
+test('慢上传和后续同模态检索分别保存对应的检索依据', async ({page}) => {
+  const calls = await setup(page);
+  let finish!: () => void;
+  const firstUpload = new Promise<void>(resolve => { finish = resolve; });
+  let uploadCount = 0;
+  await page.route('**/api/upload', async route => {
+    const first = ++uploadCount === 1;
+    if (first) await firstUpload;
+    const filename = first ? 'first.png' : 'second.png';
+    await route.fulfill({json:{code:0,data:{file_path:`/uploads/${filename}`,file_name:filename,analysis:''}}});
+  });
+  await page.route('**/api/personal/search', async route => {
+    const filename = route.request().postDataJSON().media_name;
+    await route.fulfill({json:{code:0,data:{results:[],assessment:assessment('positive',filename)}}});
+  });
+  const media = page.locator('input[type=file][accept^="image/"]');
+  const search = page.getByRole('button',{name:'开始检索'});
+  try {
+    for (const name of ['first.png','second.png']) {
+      await media.setInputFiles({name,mimeType:'image/png',buffer:Buffer.from('synthetic')});
+      await search.click();
+      await archive(page);
+      await expect.poll(()=>uploadCount).toBe(name === 'first.png' ? 1 : 2);
+    }
+    await expect.poll(()=>calls.saved()).toBe(1);
+    finish();
+    await expect.poll(()=>calls.saved()).toBe(2);
+    expect(calls.requests.filter(r=>r.path==='/api/personal/supplements' && r.body.filename).map(r=>r.body)).toMatchObject([
+      {filename:'second.png',retrievalToken:'second.png',consent:true},
+      {filename:'first.png',retrievalToken:'first.png',consent:true},
+    ]);
   } finally { finish(); }
 });
 

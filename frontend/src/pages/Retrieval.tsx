@@ -46,7 +46,8 @@ import {
   uploadFile,
   saveUserSupplement,
 } from '../services/mockApi';
-import { USE_MOCK } from '../services/http';
+import { getToken, USE_MOCK } from '../services/http';
+import { requestConsent } from '../services/consent';
 import { supplementModalityText } from '../services/localKg';
 import type { RetrievalResult, RetrievalIndexInfo } from '../data/mockData';
 import CameraCapture from '../components/CameraCapture';
@@ -152,8 +153,6 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     };
   }, [collectionReport]);
   const [report, setReport] = useState<RagReport | null>(null);
-  // 两项偏好在「账号设置」页调整，这里只读取（见 services/retrievalPreferences）
-  const includeOriginalInputRef = useRef(readIncludeOriginalInput());
   /** 结论先展示，RAG 分析异步补充到同一张结论卡中。 */
   const [reportPhase, setReportPhase] = useState<'idle' | 'thinking' | 'done'>('idle');
   /** 当前报告请求的序号：思考期间再次检索时，旧请求回来直接丢弃 */
@@ -255,70 +254,56 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
 
   const canSearch = queryModality === 'text' ? !!query.trim() : !!mediaFile;
 
-  /* ── 送入检索数据 ─────────────────────────────────────────────────────────
-     默认开启：检索页的每一次查询，都和「心理筛查」页的采集一样算一条数据记录，
-     存下来之后首页「最近一次输入」、我的档案和管理端都能看到。
-     开关已移到「账号设置 → 检索与分析偏好」，这里只读本机设置。 */
-  const saveToSystemRef = useRef(readSaveToSystem());
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState('');
-  /** 同一次输入点「检索范围」会反复触发检索（点范围即检索），但入库只该有一次：
-   *  按 模态 + 内容 + 文件 做指纹，存过就跳过；改字或换文件才算新的一条。 */
-  const persistedKeysRef = useRef<Map<string, CollectionAnalysis | null>>(new Map());
+  // 同一份输入切换检索范围时复用正在进行或已完成的保存。
+  const savesRef = useRef(new Map<string | File, Promise<CollectionAnalysis | null | undefined>>());
 
-  /** 把一次检索作为一条采集记录送入系统。
-   *
-   *  走的是「心理筛查」页采集落库的同一套接口：有已完成的筛查记录就挂在那条下，
-   *  一条都没有就挂到用户名下（首页同样读得到）。后端保存时会再跑一次哈希分析、
-   *  把内容写进待审核索引，所以首页「最近一次输入」、检索页「我的记录」、
-   *  管理端的数据审核与案例都能看到这条。
-   *
-   *  失败只报"没送进去"，不影响已经拿到的检索结果。 */
   const pushToSystem = async (input: {
     query: string;
     modality: QueryModality;
     file: File | null;
     sequence: number;
+    retrievalToken?: string;
+    automatic?: boolean;
   }) => {
     const text = input.query.trim();
-    if (input.modality === 'text' && !text) return;
-    if (input.modality !== 'text' && !input.file) return;
-
-    const key = `user|${input.modality}|${text}|${input.file ? `${input.file.name}:${input.file.size}:${input.file.lastModified}` : ''}`;
-    if (persistedKeysRef.current.has(key)) return persistedKeysRef.current.get(key);
+    const key = input.modality === 'text' ? text : input.file;
+    if (!key) return;
+    const session = getToken();
+    const canSave = () => getToken() === session && (!input.automatic || readSaveToSystem());
+    if (!canSave()) return;
 
     setSaveState('saving');
     setSaveMessage('正在送入系统…');
-    try {
-      /* 图像/语音要先落盘换成 url：后端按 uploads 路径再抽一次模态特征，
-         只给 base64 进不了索引，管理端也就看不到这条。 */
-      let payload: {
-        kind: 'text' | 'audio' | 'image';
-        text?: string;
-        filename?: string;
-        url?: string;
-        description?: string;
-      };
-      if (input.modality === 'text') {
-        payload = { kind: 'text', text };
-      } else {
-        const up = await uploadFile(input.file!);
-        payload = {
-          kind: input.modality,
-          filename: up.filename,
-          url: up.url,
-          description: up.analysis,
-        };
+    const save = async () => {
+      if (!(await requestConsent('archive')) || !canSave()) return;
+      const { modality: kind, retrievalToken, file } = input;
+      if (kind === 'text') {
+        return saveUserSupplement({ kind, text, retrievalToken, consent: true });
       }
-
-      const report = await saveUserSupplement({ ...payload, retrievalToken: retrievalTokenRef.current });
-
-      persistedKeysRef.current.set(key, report);
+      const { filename, url, analysis } = await uploadFile(file!);
+      if (!canSave()) return;
+      return saveUserSupplement({ kind, filename, url, description: analysis, retrievalToken, consent: true });
+    };
+    const saving = savesRef.current.get(key) ?? save();
+    savesRef.current.set(key, saving);
+    try {
+      const report = await saving;
+      if (report === undefined) {
+        if (savesRef.current.get(key) === saving) savesRef.current.delete(key);
+        if (input.sequence === searchSeqRef.current) {
+          setSaveState('idle');
+          setSaveMessage('');
+        }
+        return;
+      }
       if (input.sequence !== searchSeqRef.current) return report;
       setSaveState('saved');
       setSaveMessage('已作为一条记录存入系统，检索初筛依据已保存到您的档案');
       return report;
     } catch (e) {
+      if (savesRef.current.get(key) === saving) savesRef.current.delete(key);
       if (input.sequence !== searchSeqRef.current) return null;
       /* 图像/语音要先把文件传上去才能入库。本部署的文件上传后端未启用（固定 503），
          这种情况直接说清楚"只做了检索、没入库"，别把 axios 的英文错误抛给用户。 */
@@ -336,7 +321,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
   };
 
   const updateReport = (text: string, currentResults: RetrievalResult[], current: RetrievalAssessment) => {
-    const includeOriginal = includeOriginalInputRef.current;
+    const includeOriginal = readIncludeOriginalInput();
     const modality = current.queryModality ?? assessmentInputRef.current.modality;
     const fallback: RagReport = {
       summary: current.conclusion, riskLevel: current.levelLabel,
@@ -499,13 +484,15 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
 
   const saveAssessmentInput = async () => {
     const sequence = searchSeqRef.current;
+    const retrievalToken = retrievalTokenRef.current;
     setAssessmentLoading(true); setAssessmentError(null);
     try {
-      const saved = await pushToSystem({ ...assessmentInputRef.current, sequence });
+      const saved = await pushToSystem({ ...assessmentInputRef.current, sequence, retrievalToken });
       if (sequence !== searchSeqRef.current) return;
+      if (saved === undefined) return;
       const supplementId = saved?.supplementId ?? saved?.assessment?.supplementId;
       if (!supplementId) throw new Error('本次输入尚未完成保存与评估，请检查保存提示后重试。');
-      const current = await assessRetrieval({ query: assessmentQueryRef.current, supplementId, retrievalToken: retrievalTokenRef.current });
+      const current = await assessRetrieval({ query: assessmentQueryRef.current, supplementId, retrievalToken });
       if (sequence !== searchSeqRef.current) return;
       setAssessment(current);
       savedContextRef.current = { id: supplementId, query: assessmentQueryRef.current };
@@ -533,6 +520,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     if (!effCanSearch) return;
     const effScope = scopeOverride ?? scope;
     const effTopK = topKOverride ?? topK;
+    const autoSave = persistOverride ?? readSaveToSystem();
     const sequence = ++searchSeqRef.current;
     ++reportSeqRef.current;
     const returnSupplementId = queryModality === 'text'
@@ -570,17 +558,18 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
       if (sequence !== searchSeqRef.current) return;
       setResults((res.results ?? []) as RetrievalResult[]);
       setIndexInfo((res.index ?? null) as RetrievalIndexInfo | null);
-      retrievalTokenRef.current = res.assessment?.retrievalToken;
+      const retrievalToken = res.assessment?.retrievalToken;
+      retrievalTokenRef.current = retrievalToken;
       if (res.assessment) { setAssessment(res.assessment); setAssessmentLoading(false); }
       setLoading(false);
       /* 送入系统放在结果渲染之后：即使这一步失败，也不影响这一屏的检索结果。 */
       try {
-        const saved = !returnSupplementId && (persistOverride ?? saveToSystemRef.current)
-          ? await pushToSystem({ query: effQuery, modality: queryModality, file: mediaFile, sequence })
+        const saved = !returnSupplementId && autoSave
+          ? await pushToSystem({ query: effQuery, modality: queryModality, file: mediaFile, sequence, retrievalToken, automatic: true })
           : null;
         if (sequence !== searchSeqRef.current) return;
         const current = await assessRetrieval({
-          query: effQuery, modality: queryModality, retrievalToken: retrievalTokenRef.current,
+          query: effQuery, modality: queryModality, retrievalToken,
           supplementId: returnSupplementId ? Number(returnSupplementId) : saved?.supplementId ?? saved?.assessment?.supplementId,
         });
         if (sequence !== searchSeqRef.current) return;

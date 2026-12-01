@@ -16,6 +16,7 @@ export default function ConsentHost() {
 
   const state = getConsentState();
   if (!state.open) return null;
+  const archive = state.purpose === 'archive';
 
   return (
     <div
@@ -38,7 +39,7 @@ export default function ConsentHost() {
           </span>
           <div className="min-w-0">
             <h2 id="consent-title" className="text-[15px] font-semibold text-slate-900">
-              提交前请确认
+              {archive ? '保存本次检索？' : '提交前请确认'}
             </h2>
             <p className="mt-1 text-[12px] text-slate-400">个人信息的收集与使用</p>
           </div>
@@ -46,8 +47,8 @@ export default function ConsentHost() {
 
         <ul className="mt-4 space-y-1.5">
           {[
-            '本次提交的内容会保存到你自己的档案，用于生成筛查结论与后续回顾。',
-            '只有你同意后系统才会保存；不同意则本次内容不会上传。',
+            archive ? '同意后，系统会将本次输入和检索依据存入您的档案。' : '本次提交的内容会保存到你自己的档案，用于生成筛查结论与后续回顾。',
+            archive ? '选择仅检索，仍可查看本次筛查结论和建议。' : '只有你同意后系统才会保存；不同意则本次内容不会上传。',
             '需要更细的收集范围、可见范围与删除方式，可查看隐私政策。',
           ].map((line, index) => (
             <li key={index} className="flex gap-2 text-[13px] leading-6 text-slate-600">
@@ -79,14 +80,14 @@ export default function ConsentHost() {
             onClick={() => settleConsent(false)}
             className="rounded-lg border border-slate-200 px-4 py-2 text-[13px] text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50"
           >
-            不同意，不提交
+            {archive ? '仅检索' : '不同意，不提交'}
           </button>
           <button
             type="button"
             onClick={() => settleConsent(true)}
             className="rounded-lg bg-primary-500 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-primary-600"
           >
-            同意并提交
+            {archive ? '同意并保存' : '同意并提交'}
           </button>
         </div>
       </section>

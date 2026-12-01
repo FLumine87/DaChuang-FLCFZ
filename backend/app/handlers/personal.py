@@ -1497,8 +1497,8 @@ async def update_my_avatar(ctx: RequestContext):
 # 默认关闭；关闭时该用户的记录一律不进入共享训练集
 # （判定点在 engines/hashing/engine.py::_collect_db_rows → scope_for）。
 _TRAINING_CONSENT_NOTE = (
-    "关闭时，你的筛查与记录不会进入模型训练集；"
-    "开启后，只有经管理端审核通过的内容才可能被用作训练样本，且随时可以再次关闭。"
+    "同意后，您的记录才会进入数据审核，通过审核后可用于训练。"
+    "关闭后，您的记录会从待审核列表移除。"
 )
 
 
@@ -1520,9 +1520,9 @@ async def set_training_consent(ctx: RequestContext):
     """开启 / 关闭训练数据同意。只改同意状态，不追溯已发布的历史样本。"""
     user_id = int(ctx.user["sub"])
     data = ctx.body or {}
-    if "enabled" not in data:
-        raise HttpError(400, "缺少 enabled 参数")
-    enabled = 1 if data.get("enabled") else 0
+    if not isinstance(data.get("enabled"), bool):
+        raise HttpError(400, "enabled 必须为布尔值")
+    enabled = int(data["enabled"])
     await db.execute_a(
         "UPDATE users SET training_consent = ?, "
         "training_consent_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, "

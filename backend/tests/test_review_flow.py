@@ -10,11 +10,13 @@
 """
 import asyncio
 import base64
+from contextlib import closing
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -31,6 +33,7 @@ from app.engines.hashing.demo_data import build_demo_dataset  # noqa: E402
 from app.engines.hashing.engine import DynamicCrossModalHashingEngine  # noqa: E402
 from app.engines.hashing.store import HashingStore  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.db import database as db  # noqa: E402
 from app.handlers import personal, retrieval, upload  # noqa: E402
 from app.services import review_service  # noqa: E402
 
@@ -160,6 +163,31 @@ class ReviewFlowTest(unittest.TestCase):
         before = len(self.engine.units)
         self.engine.retrain()
         self.assertEqual(len(self.engine.units), before)
+
+    def test_review_list_updates_with_consent_and_rebuild_preserves_rejection(self):
+        with closing(sqlite3.connect(':memory:', check_same_thread=False)) as conn, patch.object(db, '_local_conn', conn):
+            conn.row_factory = sqlite3.Row
+            db.init_db_sync()
+            conn.execute("INSERT INTO users (id, username, password_hash, name, training_consent) "
+                         "VALUES (9005, 'review-test', '', '模拟账号', 0)")
+            conn.execute("INSERT INTO screening_supplements (id, user_id, kind, text, review_status) VALUES "
+                         "(9005, 9005, 'text', '本人的待审记录', 'pending'), "
+                         "(9006, 9005, 'text', '本人的拒绝记录', 'rejected')")
+            conn.commit()
+            rows = {row['id']: row for row in self.engine._collect_db_rows()}
+            self.assertEqual(rows['sup-9005']['scope'], 'reviewing')
+            self.assertEqual(rows['sup-9006']['scope'], 'rejected')
+            self.engine.index_case_sync(rows['sup-9005'])
+            self.engine.index_case_sync(rows['sup-9006'])
+            for enabled in (0, 1, 0):
+                db.execute("UPDATE users SET training_consent=? WHERE id=9005", (enabled,))
+                pending = asyncio.run(review_service.pending_list(keyword='sup-9005'))
+                stats = asyncio.run(review_service.review_stats())
+                self.assertEqual(pending['total'], enabled)
+                self.assertEqual(stats['pending'], enabled)
+                self.assertEqual(asyncio.run(review_service.pending_list(keyword='sup-9006'))['total'], 0)
+            self.assertEqual(asyncio.run(review_service.review(['sup-9005'], 'approve', 1))['updated'], 0)
+            self.assertFalse(asyncio.run(review_service.suggest_tags('sup-9005'))['ok'])
 
 
 class ReviewTrainingRegressionTests(unittest.TestCase):

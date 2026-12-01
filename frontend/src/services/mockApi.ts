@@ -624,6 +624,7 @@ export interface PersonalSupplement {
  * 与挂记录路径一样，返回哈希检索引擎的检索报告。
  */
 export async function saveUserSupplement(supplement: {
+  consent: true;
   analysisMode?: 'retrieval';
   retrievalToken?: string;
   kind: 'text' | 'audio' | 'image';
@@ -638,8 +639,7 @@ export async function saveUserSupplement(supplement: {
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     '/api/personal/supplements',
-    /* 上传同意在前端弹窗里问过了，到这里只可能带"同意"；后端仍会校验一次 */
-    { ...supplement, consent: true },
+    supplement,
   );
   return data?.report ?? null;
 }

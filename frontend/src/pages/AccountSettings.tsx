@@ -750,7 +750,7 @@ export default function AccountSettings() {
             </span>
             <span className="mt-1 block text-[12px] leading-5 text-slate-400">
               {consentNote ||
-                '关闭时，你的筛查与记录不会进入模型训练集；开启后，只有经管理端审核通过的内容才可能被用作训练样本。'}
+                '同意后，您的记录才会进入数据审核，通过审核后可用于训练。'}
             </span>
             <span className="mt-1 block text-[11.5px] leading-5 text-slate-400">
               默认关闭，随时可以再次关闭；关闭后不影响你已经生成的档案与预警。
@@ -852,8 +852,7 @@ export default function AccountSettings() {
             <span>
               <span className="block text-[13.5px] font-medium text-slate-700">送入检索数据</span>
               <span className="mt-1 block text-[12px] leading-5 text-slate-400">
-                默认开启。本次检索会作为一条记录存入系统，首页「最近一次输入」、我的档案与管理端都能看到；
-                不想留痕就取消勾选。
+                默认开启。检索时询问是否保存本次输入和依据，确认后可在首页和档案里查看。
               </span>
             </span>
           </label>

@@ -28,7 +28,7 @@ async function persistCollection(
   payload: { text?: string; filename?: string; url?: string; description?: string },
 ): Promise<PersistResult> {
   try {
-    const report = await saveUserSupplement({ kind, ...payload, analysisMode: 'retrieval' });
+    const report = await saveUserSupplement({ kind, ...payload, analysisMode: 'retrieval', consent: true });
     return { ok: true, report };
   } catch {
     /* 落库失败不阻塞用户 —— 文件已经传上去了，页面照常提示成功 */

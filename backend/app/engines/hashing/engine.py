@@ -1101,14 +1101,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             return []
         rows: List[Dict] = []
         scopes = {"approved": "public", "rejected": "rejected"}
-        # 训练数据同意闸门：没同意 users.training_consent 的用户，记录永远停在
-        # reviewing —— 仍然出现在「数据审核」待审队列里（管理员看得见、可以拒绝），
-        # 但不会被放行到 public（可训练）。
-        #
-        # 早期实现这里返回 "private"，结果重建索引后这些记录直接从审核队列里消失了，
-        # 管理员以为"没有新数据"。真正拦住训练的是两处：
-        #   1) 这里不给 public
-        #   2) review_service.review() 批准前再查一次同意状态，不同意的直接跳过
+        # 作者未授权时保留本人可检索的索引。审核列表会另查当前授权状态。
         try:
             consented = {int(r["id"]) for r in db.query(
                 "SELECT id FROM users WHERE COALESCE(training_consent, 0) = 1")}
@@ -1116,6 +1109,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             consented = set()
 
         def scope_for(review_status, user_id):
+            if review_status == "rejected":
+                return "rejected"
             if user_id is not None and int(user_id) not in consented:
                 return "reviewing"
             return scopes.get(review_status, "reviewing")

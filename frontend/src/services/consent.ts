@@ -1,4 +1,4 @@
-import { request } from './http';
+import { getToken, request } from './http';
 
 /*
  * 提交时的「上传同意」
@@ -17,40 +17,35 @@ export interface ConsentPromptPref {
 }
 
 const FALLBACK: ConsentPromptPref = { promptDisabled: false };
-let cached: ConsentPromptPref | null = null;
 
 export async function loadConsentPrompt(): Promise<ConsentPromptPref> {
-  if (cached) return cached;
   try {
     const data = await request.get<ConsentPromptPref>('/api/account/consent-prompt');
-    cached = data ?? FALLBACK;
+    return data ?? FALLBACK;
   } catch {
     /* 拿不到偏好就按默认处理：仍然询问（宁可多问，不可默认同意） */
-    cached = FALLBACK;
+    return FALLBACK;
   }
-  return cached;
 }
 
 export async function saveConsentPrompt(promptDisabled: boolean): Promise<ConsentPromptPref> {
   const data = await request.put<ConsentPromptPref>('/api/account/consent-prompt', {
     promptDisabled,
   });
-  cached = data ?? { promptDisabled };
-  return cached;
-}
-
-export function peekConsentPrompt(): ConsentPromptPref {
-  return cached ?? FALLBACK;
+  return data ?? { promptDisabled };
 }
 
 /* ---------------- 全局询问队列（同一时刻只可能有一个弹窗） ---------------- */
 
+type ConsentPurpose = 'submit' | 'archive';
+
 interface ConsentState {
   open: boolean;
+  purpose: ConsentPurpose;
   resolve: ((agree: boolean) => void) | null;
 }
 
-let state: ConsentState = { open: false, resolve: null };
+let state: ConsentState = { open: false, purpose: 'submit', resolve: null };
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -69,24 +64,12 @@ export function getConsentState(): ConsentState {
 }
 
 /** 请求一次同意。返回 true 表示可以提交；false 表示不要提交。 */
-export async function requestConsent(): Promise<boolean> {
+export async function requestConsent(purpose: ConsentPurpose = 'submit'): Promise<boolean> {
+  const token = getToken();
   const pref = await loadConsentPrompt();
-  if (pref.promptDisabled) return false; // 关掉询问 = 自动不提交
-  /* 已经有一个弹窗开着：复用同一次结果，避免叠出两个 */
-  if (state.open) {
-    return new Promise<boolean>((resolve) => {
-      const prev = state.resolve;
-      state = {
-        open: true,
-        resolve: (agree) => {
-          prev?.(agree);
-          resolve(agree);
-        },
-      };
-    });
-  }
+  if (pref.promptDisabled || getToken() !== token || state.open) return false;
   return new Promise<boolean>((resolve) => {
-    state = { open: true, resolve };
+    state = { open: true, purpose, resolve: (agree) => resolve(agree && getToken() === token) };
     emit();
   });
 }
@@ -94,7 +77,7 @@ export async function requestConsent(): Promise<boolean> {
 /** 弹窗按钮回调 */
 export function settleConsent(agree: boolean) {
   const resolve = state.resolve;
-  state = { open: false, resolve: null };
+  state = { open: false, purpose: 'submit', resolve: null };
   emit();
   resolve?.(agree);
 }
