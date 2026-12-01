@@ -31,6 +31,8 @@ import {
 import { getDraft } from "../services/firstRun";
 import { dashboardInputTime, latestDashboardInput } from "../services/dashboardInput";
 import { usePageActive } from "../services/pageActivity";
+import { riskLabels } from "../services/riskSummary";
+import { useSteward } from "../services/steward";
 import { getCurrentSession } from "../auth/session";
 import { USE_MOCK, clearToken } from "../services/http";
 import ActionPlanCard from "../components/ActionPlanCard";
@@ -40,6 +42,7 @@ import RiskSummaryCard from "../components/RiskSummaryCard";
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const INPUT_LABEL = { scale: "量表筛查", text: "文字筛查", audio: "语音筛查", image: "图像筛查" };
+const DEFAULT_HOME_OVERVIEW = "近期的检测结果、最近一段时间的记录，以及需要您留意的地方，都整理在这一页。";
 
 function greeting() {
   const h = new Date().getHours();
@@ -101,6 +104,14 @@ const LEVEL_DOT: Record<string, string> = {
 
 export default function Dashboard() {
   const pageActive = usePageActive();
+  const { data: steward, error: stewardError } = useSteward();
+  const risk = steward?.indicators?.risk;
+  const riskLabel = risk && risk.available !== false ? riskLabels[risk.level] : undefined;
+  const highlight = steward?.snapshot?.home_highlight;
+  const homeOverview = !stewardError && steward?.settings?.enabled && steward.status === "ready" &&
+    steward.snapshot?.source === "ai" && riskLabel && highlight?.recent && highlight.advice
+    ? `近期综合风险为「${riskLabel}」，${highlight.recent}，${highlight.advice}。`
+    : DEFAULT_HOME_OVERVIEW;
   /* 首屏排版参数（已在调参面板里定稿，面板已移除） */
   const tune = {
     line1: 20, line1Gap: 16,
@@ -419,9 +430,8 @@ export default function Dashboard() {
         <h1 className="dash-hero-title font-medium leading-[1.14] tracking-[0.25px] text-slate-900" style={{ marginTop: tune.line1Gap }}>
           您最近的状态，都在这里
         </h1>
-        {/* 灰体小字：一句话交代这一页有什么，避免标题后面直接跳到大卡片 */}
         <p className="mt-4 leading-8 text-slate-500" style={{ fontSize: tune.sub }}>
-          近期的检测结果、最近一段时间的记录，以及需要您留意的地方，都整理在这一页。
+          {homeOverview}
         </p>
       </header>
         {/* 两个动作：从「今日行动计划」卡里拿出来，放到标题灰字下面 */}

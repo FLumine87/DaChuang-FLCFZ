@@ -280,22 +280,24 @@ function RecordEntry({
             <span className="text-[12px] font-medium text-danger-700">
               删除后这条记录与它的便签都会消失，确定？
             </span>
-            <button
-              type="button"
-              onClick={() => void doDelete()}
-              disabled={deleting}
-              className="rounded bg-danger-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-danger-700 disabled:opacity-60"
-            >
-              {deleting ? '删除中…' : '确定删除'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDel(false)}
-              disabled={deleting}
-              className="rounded px-2 py-1 text-[11.5px] text-slate-500 hover:bg-white disabled:opacity-50"
-            >
-              取消
-            </button>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void doDelete()}
+                disabled={deleting}
+                className="rounded bg-danger-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-danger-700 disabled:opacity-60"
+              >
+                {deleting ? '删除中…' : '确定删除'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDel(false)}
+                disabled={deleting}
+                className="rounded px-2 py-1 text-[11.5px] text-slate-500 hover:bg-white disabled:opacity-50"
+              >
+                取消
+              </button>
+            </div>
           </div>
         )}
 

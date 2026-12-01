@@ -173,21 +173,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: ClipboardList,
       group: isAdmin ? "工作空间" : "智能分析",
     },
-    /* 管理端的「案例管理」放**工作空间**分组，紧跟「筛查管理」。
-       它原先只在右上角下拉里，藏在二级菜单里不好找；用户要求挪回侧栏。
-       用户端的「我的档案」留在「健康管理」不动 —— 两者的定位不同：
-       管理端是"看所有案例"，用户端是"回看自己的筛查记录"。 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/cases`,
-            label: "案例管理",
-            description: "汇集案例资料，持续跟踪干预与恢复进展。",
-            icon: FolderOpen,
-            group: "工作空间",
-          },
-        ]
-      : []),
     ...(isAdmin
       ? [
           {
@@ -195,6 +180,20 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             label: "多模态采集",
             description: "通过文字、语音与图像，记录更完整的状态。",
             icon: Database,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/review`,
+            label: "数据审核",
+            description: "新数据进公共池与训练池前的人工把关。",
+            icon: ShieldCheck,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/cases`,
+            label: "案例管理",
+            description: "汇集案例资料，持续跟踪干预与恢复进展。",
+            icon: FolderOpen,
             group: "工作空间",
           },
         ]
@@ -230,18 +229,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             group: "智能心理助手",
           },
         ]),
-    /* 数据审核只属于管理端：新数据进公共池与训练池前的人工闸门 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/review`,
-            label: "数据审核",
-            description: "新数据进公共池与训练池前的人工把关。",
-            icon: ShieldCheck,
-            group: "工作空间",
-          },
-        ]
-      : []),
       /* 个人端的「检索与分析」已合并进「心理筛查分析」的检索标签页，
          这里换成「筛查记录」——把提交过的记录与当时结论按时间沉淀下来。
          管理端语义不同（跨个案查找证据），仍保留独立检索入口。 */

@@ -872,7 +872,7 @@ h1.text-3xl {
 @media (min-width: 1180px) {
   .dashboard-hero {
     grid-template-columns: minmax(0, 1fr) clamp(20rem, 26vw, 26.875rem);
-    height: clamp(28rem, 59svh, 36rem);
+    height: max(36rem, calc(100svh - var(--topbar-height, 4rem) - 8rem));
   }
   .dashboard-hero > .action-plan-card {
     align-self: stretch;

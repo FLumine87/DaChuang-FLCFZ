@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { personalRequest } from './api';
 import { getToken } from './http';
 import { usePageActive } from './pageActivity';
+import type { RiskLevel } from './riskSummary';
 
 export interface StewardSettings { enabled: boolean; screening: boolean; chat: boolean; checkin: boolean; feedback: boolean; history: boolean; risk_ai?: boolean }
 export interface Evidence { id: string; source: string; source_key: string; occurred_at: string; body: string; payload: Record<string, unknown> }
@@ -10,9 +11,9 @@ export interface Memory { id: string; content: string; status: string; evidence_
 export interface Suggestion { id: string; title: string; detail: string; reason: string; evidence_ids: string[]; state: string; plan_id?: number }
 export interface MultimodalHistoryItem { id: string; at: string; kind: 'text' | 'audio' | 'image'; summary: string; filename?: string; conclusion: string; level?: string | null; analysis_mode?: string | null; metadata_only?: boolean }
 export interface StewardState {
-  indicators?: { risk: { level: string; at?: string; evidence_id?: string }; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] } | null };
+  indicators?: { risk: { level: RiskLevel; at?: string; evidence_id?: string; available?: boolean }; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] } | null };
   settings: StewardSettings; version: number; updated_at: string; status: string; error: string; evidence_count: number;
-  snapshot: { summary?: string; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
+  snapshot: { summary?: string; home_highlight?: { recent: string; advice: string; evidence_ids: string[] }; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
   memories: Memory[]; suggestions: Suggestion[];
   series: Record<string, { at: string; score: number; max: number; id: string; version?: string }[]>;
   multimodal_history?: MultimodalHistoryItem[];
