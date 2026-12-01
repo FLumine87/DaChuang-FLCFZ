@@ -1,0 +1,468 @@
+{
+  "text_cases": [
+    {
+      "kind": "text",
+      "query": "我今天特别开心，和朋友一起出去玩，玩了一整天",
+      "expect": "开心 / 积极",
+      "results": [
+        {
+          "tags": [
+            "精力良好",
+            "SDS-筛查阴性",
+            "情绪-积极"
+          ],
+          "similarity": 0.9749,
+          "summary": "真实语音 positive.wav（3.18s · 16000Hz）",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "audio",
+          "dataset": "EATD-Corpus",
+          "record_id": "EATD-0253"
+        },
+        {
+          "tags": [
+            "精力良好",
+            "社交活跃",
+            "情绪-高兴"
+          ],
+          "similarity": 0.9927,
+          "summary": "听到好朋友的笑声，心情立刻变得愉快无比！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-02587"
+        },
+        {
+          "tags": [
+            "精力良好",
+            "社交活跃",
+            "情绪-高兴"
+          ],
+          "similarity": 0.9905,
+          "summary": "今天和朋友一起去游乐园，开心得像个小孩子！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-03468"
+        },
+        {
+          "tags": [
+            "精力良好",
+            "社交活跃",
+            "情绪-高兴"
+          ],
+          "similarity": 0.982,
+          "summary": "今天和朋友一起去游乐园，开心得像个小孩子！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01358"
+        },
+        {
+          "tags": [
+            "精力良好",
+            "社交活跃",
+            "情绪-高兴"
+          ],
+          "similarity": 0.9799,
+          "summary": "今天和朋友一起去游乐园，开心得像个小孩子！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-00879"
+        }
+      ],
+      "latency_ms": 492.0
+    },
+    {
+      "kind": "text",
+      "query": "最近心情很糟糕，晚上总是睡不着，总想哭",
+      "expect": "难过 / 睡眠困扰",
+      "results": [
+        {
+          "tags": [
+            "SDS-筛查阴性",
+            "情绪-消极"
+          ],
+          "similarity": 0.954,
+          "summary": "真实语音 negative.wav（15.66s · 16000Hz）",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "audio",
+          "dataset": "EATD-Corpus",
+          "record_id": "EATD-0270"
+        },
+        {
+          "tags": [
+            "情绪-悲伤"
+          ],
+          "similarity": 0.9162,
+          "summary": "真实语音 cse_02838.wav（8.3s · 48000Hz）",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "audio",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-02839"
+        },
+        {
+          "tags": [
+            "情绪-悲伤"
+          ],
+          "similarity": 0.9157,
+          "summary": "真实面部图像 sad/Training_4045235.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-00597"
+        },
+        {
+          "tags": [
+            "SDS-筛查阳性",
+            "情绪-消极"
+          ],
+          "similarity": 0.9329,
+          "summary": "不是特别经常。睡得不舒服。",
+          "media": null,
+          "modality": "text",
+          "dataset": "EATD-Corpus",
+          "record_id": "EATD-0258"
+        },
+        {
+          "tags": [
+            "睡眠障碍",
+            "SDS-筛查阴性",
+            "情绪-消极"
+          ],
+          "similarity": 0.9218,
+          "summary": "我不经常失眠但是，额，每天要隔一段，上床之后要隔一段时间才能睡觉，这段时间我就会想一些有的没的，并不是很痛苦",
+          "media": null,
+          "modality": "text",
+          "dataset": "EATD-Corpus",
+          "record_id": "EATD-0093"
+        }
+      ],
+      "latency_ms": 145.5
+    },
+    {
+      "kind": "text",
+      "query": "压力好大，快扛不住了，天天都很焦虑",
+      "expect": "焦虑 / 压力",
+      "results": [
+        {
+          "tags": [
+            "焦虑",
+            "情绪-中性"
+          ],
+          "similarity": 0.8459,
+          "summary": "他感到一阵紧张，手心微微出汗，心跳也不由自主地加快。",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01908"
+        },
+        {
+          "tags": [
+            "焦虑",
+            "情绪-中性"
+          ],
+          "similarity": 0.8459,
+          "summary": "他感到一阵紧张，手心微微出汗，心跳也不由自主地加快。",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-04018"
+        },
+        {
+          "tags": [
+            "焦虑",
+            "情绪-恐惧"
+          ],
+          "similarity": 0.8278,
+          "summary": "即使身处光明之中，脑海里依旧会浮现出那些恐怖的场景，令我感到心慌。",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01703"
+        },
+        {
+          "tags": [
+            "焦虑",
+            "情绪-恐惧"
+          ],
+          "similarity": 0.8278,
+          "summary": "即使身处光明之中，脑海里依旧会浮现出那些恐怖的场景，令我感到心慌。",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-03813"
+        },
+        {
+          "tags": [
+            "焦虑",
+            "情绪-恐惧"
+          ],
+          "similarity": 0.8117,
+          "summary": "我努力克制着内心的恐惧，可双腿还是忍不住微微颤抖，眼睛紧张地扫视着房间的每一个角落，生怕有什么可怕的东西突然冒出来。",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-03862"
+        }
+      ],
+      "latency_ms": 198.6
+    },
+    {
+      "kind": "text",
+      "query": "我生气了，他们太过分了，凭什么总针对我",
+      "expect": "愤怒",
+      "results": [
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 1.0,
+          "summary": "我在心里咆哮，为什么总是要忍受这样的不公，真的太让人生气了！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-03794"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.9765,
+          "summary": "我排很久队买的蛋糕，你没问就吃了一大半，太气人！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01211"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.9765,
+          "summary": "我排很久队买的蛋糕，你没问就吃了一大半，太气人！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-03321"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.9672,
+          "summary": "我真的无法忍受这种欺骗，心中的愤怒仿佛要爆发！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01683"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.9672,
+          "summary": "我真的无法忍受这种欺骗，心中的愤怒仿佛要爆发！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-02943"
+        }
+      ],
+      "latency_ms": 177.9
+    },
+    {
+      "kind": "text",
+      "query": "好惊讶！没想到事情会是这样的结果",
+      "expect": "惊讶",
+      "results": [
+        {
+          "tags": [
+            "情绪-惊讶"
+          ],
+          "similarity": 0.9881,
+          "summary": "真实语音 cse_00684.wav（8.15s · 48000Hz）",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "audio",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-00685"
+        },
+        {
+          "tags": [
+            "情绪-惊讶"
+          ],
+          "similarity": 0.9795,
+          "summary": "真实语音 cse_01144.wav（7.73s · 48000Hz）",
+          "media": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5Ojf/2wBDAQoKCg0MDRoPDxo3JR8lNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzf/wAARCABIALQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDzLSxu1K1B7yqP1r21vDtq4aAH5wBtPPp9a8R0shdRtSeglX+de9RS2ZguWgDkqFLMf4TjiuXP61el7N0m1vt6q1/61JzCFOdVc6W3f1vb+tDPn8PafbqYpTukwDu+Yf1qnP4dhSzkkD/wKw4Pfn1rS+2gaZLLjeCTuJHJI9OlZ8ElrcabO127MyKoAAxgV5uHq41JylUekkn16rZdDxqrotpRW6bWrVv8ypL4bUXcEKS/61WOdvTAz60lro0cH2i3mOXaVEDYPGfbNNe4jbWbZLe4cLyNxUcZH0qK8urq1mnTzFffKpZivII6dhXqR+uTtB1N0ntZ35v8uhg5Rtt17/116kttpaRR3ikZCuq5z6/jUkmgQQSQRM+S7Zzg9MfWqkEsxtbkhwyO65JAznmtiNYpIbbeWk/fkE9OB0Haor1MRSldz08v8K/4JEWnddfXzKn/AAjUMw3xyYUybQNp9R71k+KbaOxs2hxnYrAnJ5rV1S4WBsxyNE4nOUwCB+h/nWL46lC2mV5DIOfXNa4KWJlVg6k7xd7af1c3o2nVhFb3XU85r0/wBp9ld+HQbkfvDI4H3un4GvMK9Q+Hc8kfhi5G1WQsR3zXZmzmsM3TbTuttOp9FmdvYrm2v+jNpdOsoIMEfeUYPzdfzrzjxkka3EXl9fmzXqFod9np6qcCRstn2z/hXm/j+MJfRhWJGWAz+FceVVZutOM229fwbX6Hj5eksVBrqv0uQeAbaO618Rzfc8pifwrv7CwhXVDFJHysWQMnrn61wvw3jWTxLEjgkFD0/Cu71K+lh1qWS3YMUQqCR2NVj5VZ4h0ab3hf53/U0zZRVfnl0sWDoltcrJcK20GUptwT7+vvWAulN5t19mXKRkbufX6mtfQL1bvzkuy0gyzCNQBzgc9v51V06S4invxYQgqxXfuPIweMc1hRqYmi6kJSu42tfazfffY858tlbS9727+hYt9GgDWdrJxJICz9eOM+tNbSLOEXLdTGML16kfWpdVkeN7Jpl2vjMjL7iqFvJEpvCiMRgbc//rpUniKkfae0dn2783f0/AznJRbjb+rD1063MltuHyuuc5PJC59fWuU8dpGkiqgxh/Xtiu+KCVNKgH8QDFf/AK9cJ8Q4TFd5Ych8dfaurAYiVStaT6P87XO3LotYqH9dL2OOooor2j64ltTi6hP+2P517lHObjTJ5QdzBEB3ZQfd9O/1rwy3/wBfH/vD+de0eGh9q028iYN0Uj5j6V4meQXso1X9lr8Wjxszu6kIrqpfkNuVb/hHUcJGQQ2SB0qHS5J49OvPIAwyJu2R5HTvVx4GbS5rUljsRXC4PfP/ANaprG0Fppd2ZkZd6R8Ek9q8h14Royi9W5qy73aZ4kacpTTWnuv8E0c7cyPNrEAYQP0GGTaDx3qs0UjzvGY0jPmgHacgYrUNrE2pwvDk7QG+8f69Ksaba29wZZ5I2DeY3TPGO/Feq8VCjBStokv16HOk5tJbmMbj7MqwKFZXbkjvzXQ2LMba0uEVBmZzhK47VsB0KbiST3PrWlodyzfYICzANM3c8VpjcL7Siprzb+5mlOHLBTW7/wA7/oP1ad2tzny/9exwwyfz9KwfHc8hht0AAQqo4+ldFq8UPmmCPJ/enB3EZrF8fWa29nCD98BSa0ws6fNTS3d7G2AdsTC/f/hjgq9C8Gh4/DEkiRqQzkFiv3foe1ee16N4AgNz4bvF2s22QdD9a6MfJQo8z2uvzR72bxcsPZd/0Z2+jI7aXpL8cOQR6jmvOfiiManGOOrdPwrthcNZWmlwqWUgnue+a8z8aXLz6lhyTtyefevHynDT+tzrdPet/wCBM4MDNTrwglsrv/wFIufC/wD5GmP/AK5tXQaxLIl/MxxySKwfhdCs/idVfOBEx4OPSuv8R6WVu5PKjfrk967KlanDMuWW7gvzYs2i/acz2v8AoiLwbG8i3DITv2sflOD25NSeFmvf7RvfJuBG+CMSgEMKs+AbMqlzNKjhdpXPPrTLXbbnU5ogNjOU+cEg/jXDiaqnXxFJa/CtrnJJKHLU7t/gHiAPFfWZ3Nwg+Yc5464qhZAzi6G13zIq5YYxz7VckDXq6YBln2kEY7ZqWxtwmn3dwVwwkwAo6YIrSFRUcOoS+JWX/kz/AMjjmuebaWn9M0Wt/sWpWkrqpRI+V9O1eb/EO/W71HCrt+bOPSum1i9drhRulyRxkngVwHiIlr9ic9B1rqyzByg1WqO8rW/G56uWWqYjRWirtfkZVFFFeyfTEtope6hUdS4H61774c0cWMUgZv3jKpOOnSvBLEkXsBHXzFx+de+6VqkrGczwuCqoMde1fNcS+3dBRp7dfvVjzMXKksRT9p52+4sXEcMU87/xFMYx6CqGqmN7KcB84RByelQ3+pTCS63xnYAOFPrU+oyytbyLGi7WCqQTXz1GhUpzpyn1t17cp5VWtTmpqPn09SrpVmqXLZkjc+UMjuM56VHpsYSWZB8yh5Oo+lFne7J7iRNiNHEvuTyeKl8PM9z5kzkZbzTjHTpXfXdWMak57WX32uctKMJckY73ZyslqLmddpX5M/LjryataLYtE9lM4VlEzjb3rPvpXiugwm2qCePXk1e0y7mW2sSHG0SuflBJNfR4hVXRtF6P/JnNHmjBSb0/4f8A4JbmtkluI5VkjUG5wA3B6/Ssn4mxtuB3AqSOlbMt2PtMAECZecEZ4P5Vg/ECWWWRVkiCryQR3rkwkajxVNy2Sf6HVgGvaxS7/ozzyvW/hBGDol+x4O8DP515JXqnwmvPK0y6hK53yLz6ZyK3z6MpZfNR8vzR9PipKKi5bX/RnSX2mCVrCTfwWIJI6da8w8e2H2K/jywbfnpXq2rSzRXVnbRsgO/gEe3WvKvH5mOoKJ3DEZrgyGpWm1zS92z0/wC3mePhYxhjVGKs9n93+ZY+FUfmeKBlgMRMevXkV63NEsklwwK9x8w5HHavIfhhOLfxE0h/54sP1FeqHUZFtryYgIVm2gH0xXFn9KrLGJx/lS/E6sVUpKpKMvX8CLw9DJHZXJWZeS2B+NZGlQXFzpmohMMROe5HYegq9BqL2mjxTHYfORzknGOTUPg2eW50m9kQhWa4btn+EVlL2tOFeu0vij+DseZThCpGFPXSLv8APVCWlkqXWnRtIMiI7hij7OiaZesrNsMrBR69KfptxPJesrS5aG2ZlO3GORUDXrpoSs3O+5YN+YrdqvKole7vH85S7HKvZ8l7dH+SXcbdWdsy2ErhiXB3cV5342tYbbUcQEnPUGvRtR1QsbaGP5uDtCnnrXm/jGKSO/cSdcivYylVd6jto9L+f6HZlrj9bSg9Lfov11Odooor2j6kltGK3ULDqHBH516baeIb5GlLSbt5UsD34rzK15uYv98V2kJ4b8Kwr0KVaNqkU/6R4mbrWLW5o6lrUtwGAjROOdo61dPieUkMIEG0gn3rnZv46TP7tvwrJ4DDSiouGiPKjTVrrqaltr06XM0gRMvg9PTNT6b4muIjKQgO4ScZx1x/hXPw/fP0otuC341VTA4eaalBGroxjdx6C3eoS3CqWA+QnH4mprPUZbdbcRgDYzYOfWs8r8p+tSoMbPqa6nTg48ttDolRpcnKloa9/rsk89s4jVTFtxz1IrO8TahLqN00kuOhwPSoHGWH1pl8u4sevy1nTw1Km04xtZWHQpQhUi0cxXceBtTews3CorgyK3Psa4euo8OcWJ+v9aK1KFWm4TV0z0M0/wB307o6rV9fnuNWiuo0EbKcKM5xxXF+K7uW7uhJMctk1tXBzMn1/pXPa8PmU+5rPD4alRilCNrK3yPPy5c1ZTlu7v5kvhC5ktdUMkRAbYev1FdjJrlxJZSwPg7pS5b14rh/Df8Ax/n/AHD/ADFdBn5X/wB4/wAqdTD0qklKUbtBmUE8Q/RGtLrDXWm2tuI1RYo8ZznJyaboGuTWOmTW8Sj5pWYtn1FZdsf3Sj2plnxFJ7sf5VnLB0JU3TcdL3+d7nJy8qnZ9v8AL8joNP8AEcsMjM0Su32by8k+/WqEutSNpkcPlgKsrMeevIrPi4f/AIBUR/49cf7ZpxwVCM+ZR10/X/MapRbUXtoa99rLTGHbCqEDAIPTnNcnr7tK5Z2LHcOSfataT78ftWRrg+QH/a/pW9OlCnG0UduApwhVTS1Zj0UUVZ75NZ/8fUP++K7KLo34UUUnseJm28f66jJf4qQf6tvwooo6HnL4UMjHzH6UkI5P40UVRq+pFjinqPu/WiimzST0GsOfxpt0OH/3TRRQOD95HK11Hh7/AJB/4/1ooqHsejmn+7/NGhN/rk+v9KwNfHCf7xooojsedl38SPoR+HP+P5v9z+oroB0b6n+VFFDLzD+O/RBB9wfT/GmW4xG31P8AKiih9Tjf2hU+/wD8ApmP3H/AjRRTKW/3A4+ZKytdH7kH/b/pRRTOvBv97ExKKKKR7x//2Q==",
+          "modality": "audio",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01145"
+        },
+        {
+          "tags": [
+            "情绪-惊讶"
+          ],
+          "similarity": 0.9792,
+          "summary": "真实语音 cse_01145.wav（7.1s · 48000Hz）",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "audio",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01146"
+        },
+        {
+          "tags": [
+            "情绪-惊讶"
+          ],
+          "similarity": 0.9851,
+          "summary": "今天的天气预报说有雨，结果阳光竟然照耀得如此明媚，真让人惊讶！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-01121"
+        },
+        {
+          "tags": [
+            "情绪-惊讶"
+          ],
+          "similarity": 0.9587,
+          "summary": "你知道吗？他居然在一年内学会了弹钢琴，真让人感到不可思议！",
+          "media": null,
+          "modality": "text",
+          "dataset": "CSEMOTIONS",
+          "record_id": "CSEM-00673"
+        }
+      ],
+      "latency_ms": 187.0
+    }
+  ],
+  "image_cases": [
+    {
+      "kind": "image",
+      "query": "D:\\DaChuang\\archive\\test\\happy\\PrivateTest_10077120.jpg",
+      "expect": "开心表情",
+      "results": [
+        {
+          "tags": [
+            "情绪-高兴"
+          ],
+          "similarity": 0.9048,
+          "summary": "真实面部图像 happy/Training_78137671.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-00906"
+        },
+        {
+          "tags": [
+            "情绪-高兴"
+          ],
+          "similarity": 0.9008,
+          "summary": "真实面部图像 happy/Training_55845507.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-03477"
+        },
+        {
+          "tags": [
+            "情绪-高兴"
+          ],
+          "similarity": 0.8995,
+          "summary": "真实面部图像 happy/Training_14829359.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-01344"
+        },
+        {
+          "tags": [
+            "情绪-中性"
+          ],
+          "similarity": 0.8992,
+          "summary": "真实面部图像 neutral/Training_9389350.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "EATD-0443"
+        },
+        {
+          "tags": [
+            "情绪-高兴"
+          ],
+          "similarity": 0.899,
+          "summary": "真实面部图像 happy/Training_13533383.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-00133"
+        }
+      ],
+      "latency_ms": 98.9,
+      "query_file": "assets/query_happy.jpg"
+    },
+    {
+      "kind": "image",
+      "query": "D:\\DaChuang\\archive\\test\\angry\\PrivateTest_10131363.jpg",
+      "expect": "愤怒表情",
+      "results": [
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.8646,
+          "summary": "真实面部图像 angry/Training_37403500.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-03338"
+        },
+        {
+          "tags": [
+            "情绪-恐惧"
+          ],
+          "similarity": 0.8554,
+          "summary": "真实面部图像 fear/Training_28729158.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-00097"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.8452,
+          "summary": "真实面部图像 angry/Training_19316238.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-03313"
+        },
+        {
+          "tags": [
+            "情绪-恐惧"
+          ],
+          "similarity": 0.8268,
+          "summary": "真实面部图像 fear/Training_60049760.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-03853"
+        },
+        {
+          "tags": [
+            "情绪-愤怒"
+          ],
+          "similarity": 0.8287,
+          "summary": "真实面部图像 angry/Training_90141844.jpg",
+          "media": "data:image/jpeg;base64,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",
+          "modality": "image",
+          "dataset": "FER2013",
+          "record_id": "CSEM-00739"
+        }
+      ],
+      "latency_ms": 45.7,
+      "query_file": "assets/query_angry.jpg"
+    }
+  ]
+}
