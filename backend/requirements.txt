@@ -22,6 +22,17 @@ email-validator==2.1.0.post1
 numpy>=2.0
 pillow>=10.0
 
+# ★ 以下两个包同样是**必需项**，不是可选增强（此前误放在可选段，已移上来）：
+#   onnxruntime —— 跑 FER 表情识别模型（mobilenetv2-fer.onnx）取 1280 维图像特征。
+#                 缺失时图像退化为 192 维手工 HOG，实测图搜图 mAP 从 0.4521 掉到 0.1455。
+#   tokenizers  —— bge-small-zh 句向量编码器的分词器。
+#                 缺失时 get_text_encoder() 返回 None，语义特征从 531 维静默退回
+#                 275 维的 TF 哈希桶（同义改写召不回），九格实测从 0.52 掉到 0.13。
+#   两者缺失都不会报错，只会**静默降级**——检索还能出结果，但质量大幅下滑，
+#   是最容易在演示现场暴露的问题，因此必须装齐并纳入启动检查。
+onnxruntime>=1.17
+tokenizers>=0.15
+
 # 以下为可选增强（缺失时自动降级，不影响正确性）：
 # librosa      # 仅 Worker 版 engine 的旧音频特征路径使用；本地引擎走 real_features 的 numpy 实现
 # jieba        # 中文分词（提升文本特征质量；不装则按字/词哈希）

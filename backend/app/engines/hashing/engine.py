@@ -1352,16 +1352,12 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                 logger.warning(
                     "模态 %s 查询特征提取失败（src=%r），本次退回文本编码器。",
                     modality, src)
-        if modality in ("image", "audio"):
-            # 该模态没有自己的编码器：静默退回文本会把「图像查询」变成
-            # 「用图片路径当文本查」，检索结果与文本查询完全相同 ——
-            # 指标看着高，实际图像模态根本没参与检索。
-            # 这里显式告警，调用方应把这类查询路由到该模态的独立通道。
-            logger.warning(
-                "模态 %s 无投影矩阵（模型只训了 %s），本次查询退回文本编码器；"
-                "该模态的检索结果不具备独立意义，应改走独立通道。",
-                modality, sorted((self.model.W or {}).keys()),
-            )
+            # 该模态没有拿到可用特征：退回文本编码器。
+            # 静默退回会把「图像/语音查询」变成「拿路径当文本查」，结果与文本
+            # 查询完全相同 —— 指标看着高，实际该模态根本没参与检索，所以必须告警。
+            # （原先此处还有一条重复的「无投影矩阵」告警，且会与上面的
+            #   「特征提取失败 / 没有对应通道」连着打两条；已合并为一条。）
+            return {"text": F.semantic_feature(text or (src or ""))}
         return {"text": F.semantic_feature(text or (src or ""))}
 
     async def encode(self, data: Any, modality: str) -> List[int]:

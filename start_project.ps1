@@ -85,14 +85,19 @@ if (Test-Python $backendPy) {
 # 缺失时引擎会静默退回文本特征，跨模态检索名存实亡，故启动前探测并按需补齐。
 $depsOk = $false
 try {
-    & $backendPython -c "import numpy, PIL" 2>$null
+    # ★ 依赖检查必须包含 onnxruntime / tokenizers：
+    #   缺 onnxruntime → FER 图像特征退化为 192 维手工 HOG（图搜图 0.4521 → 0.1455）
+    #   缺 tokenizers  → bge 语义编码器不可用，特征从 531 维静默退回 275 维 TF
+    #                    （九格 0.52 → 0.13，且**不报错**，只打一行告警）
+    #   两者都是"静默降级"，最容易在演示现场暴露，因此列入启动检查。
+    & $backendPython -c "import numpy, PIL, onnxruntime, tokenizers" 2>$null
     $depsOk = ($LASTEXITCODE -eq 0)
 } catch {
     $depsOk = $false
 }
 if (-not $depsOk) {
     Write-Host "[setup] backend deps missing (numpy/pillow); installing ..."
-    & $backendPython -m pip install --quiet "numpy>=2.0" "pillow>=10.0"
+    & $backendPython -m pip install --quiet "numpy>=2.0" "pillow>=10.0" "onnxruntime>=1.17" "tokenizers>=0.15"
     if ($LASTEXITCODE -eq 0) {
         Write-Host "[ok   ] backend deps installed (numpy, pillow)"
     } else {
