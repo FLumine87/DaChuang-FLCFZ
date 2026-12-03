@@ -33,7 +33,7 @@ import { corpusRecords, MODALITY_META, type Modality } from '../../data/corpusRe
 import type { RetrievalResult } from '../../data/mockData';
 
 const LEVEL_NAME: Record<string, string> = {
-  green: '稳定', yellow: '关注', orange: '警告', red: '高危',
+  green: '正常', yellow: '关注', orange: '警告', red: '高危',
 };
 
 interface TimelineEntry {

@@ -431,7 +431,7 @@ export function buildLocalReport(username: string, signals: LocalSignals): {
   /* 结论只敢取"最近一条本机记录的等级"：这是本机真实存在的数据，不是重新评估出来的 */
   const level = (signals.latest?.level ?? 'green') as 'green' | 'yellow' | 'orange' | 'red';
   const labels: Record<string, string> = {
-    green: '绿（正常）',
+    green: '正常',
     yellow: '黄（关注）',
     orange: '橙（预警）',
     red: '红（危机）',

@@ -3,7 +3,7 @@ import { getToken, request } from './http';
 import { usePageActive } from './pageActivity';
 
 export type RiskLevel='unknown'|'green'|'yellow'|'orange'|'red';
-export const riskLabels:Record<RiskLevel,string>={unknown:'待评估',green:'现有记录未提示明显关注信号',yellow:'需要关注',orange:'建议人工复核',red:'需及时安全复核'};
+export const riskLabels:Record<RiskLevel,string>={unknown:'待评估',green:'正常',yellow:'需要关注',orange:'建议人工复核',red:'需及时安全复核'};
 export interface RiskItem { id:string; source_id:string; source_hash:string; at:string; status:string; label?:string; kind?:string; recent?:boolean; urgent?:boolean; feature?:string; quote?:string; certainty?:string }
 export interface RiskSummary {
   review_history?:{item_id:string;action:string;note:string;actor_id:number;created_at:string}[];

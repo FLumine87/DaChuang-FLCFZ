@@ -54,7 +54,7 @@ const LEVEL_TONE: Record<string, { pill: string; dot: string; text: string }> = 
   red: { pill: 'bg-danger-50 text-danger-700', dot: 'bg-danger-500', text: 'text-danger-600' },
 };
 const LEVEL_NAME: Record<string, string> = {
-  unknown: '未评估', green: '稳定', yellow: '关注', orange: '警告', red: '高危',
+  unknown: '未评估', green: '正常', yellow: '关注', orange: '警告', red: '高危',
 };
 const MODALITY_NAME: Record<string, string> = { text: '文字', audio: '语音', image: '照片' };
 const MODALITY_ICON = { text: FileText, audio: Mic, image: ImageIcon } as const;

@@ -80,7 +80,7 @@ async def get_admin_dashboard(ctx: RequestContext):
         if row["level"] in monthly_alert_counts:
             monthly_alert_counts[row["level"]] = row["month_c"] or 0
     alert_distribution = [
-        {"name": "正常(绿)", "value": dist.get("green", 0), "color": "#22c55e"},
+        {"name": "正常", "value": dist.get("green", 0), "color": "#22c55e"},
         {"name": "关注(黄)", "value": dist.get("yellow", 0), "color": "#f59e0b"},
         {"name": "警告(橙)", "value": dist.get("orange", 0), "color": "#f97316"},
         {"name": "危险(红)", "value": dist.get("red", 0), "color": "#ef4444"},

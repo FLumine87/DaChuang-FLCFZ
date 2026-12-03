@@ -7,10 +7,10 @@ import {
   type Modality,
 } from '../data/corpusRecords';
 
-/** 语料记录等级外观：与全站 稳定/关注/警告/高危 同一套口径 */
+/** 语料记录的等级外观 */
 const LEVEL_NAME: Record<string, string> = {
   unknown: '未评估',
-  green: '稳定',
+  green: '正常',
   yellow: '关注',
   orange: '警告',
   red: '高危',

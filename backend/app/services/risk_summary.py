@@ -15,7 +15,7 @@ from app.services import screening_assessment as rules
 
 VERSION = 'recent-screening-v1'
 CHINA = timezone(timedelta(hours=8))
-LABELS = {'unknown':'待评估', 'green':'现有记录未提示明显关注信号', 'yellow':'需要关注',
+LABELS = {'unknown':'待评估', 'green':'正常', 'yellow':'需要关注',
           'orange':'建议人工复核', 'red':'需及时安全复核'}
 ORDER = {'unknown':-1,'green':0,'yellow':1,'orange':2,'red':3}
 DOMAINS = {'PHQ-9':'抑郁相关症状','GAD-7':'焦虑相关症状','ISI':'睡眠','PSQI':'睡眠质量',

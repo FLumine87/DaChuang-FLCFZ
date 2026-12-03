@@ -27,7 +27,7 @@ import httpx
 
 from ..config import settings
 from ..core.neo4j import get_driver, neo4j_health
-from ..schemas.inference import CopingRecommendation, RiskReport
+from ..schemas.inference import RISK_LABELS, CopingRecommendation, RiskReport
 from . import llm_client
 
 # ---------- 内置种子内容（离线兜底，可扩充） ----------
@@ -460,7 +460,7 @@ def build_feed_from_interests(user_id: str, limit: int = 4) -> list[CopingRecomm
     if interests_by_cat:
         generated = _llm_generate_feed(
             risk_level="green",
-            risk_label="绿（正常）",
+            risk_label=RISK_LABELS["green"],
             factors=[],
             directions=[],
             interests_by_cat=interests_by_cat,

@@ -11,7 +11,7 @@ import { toCorpusWavFile } from '../../utils/audioRecorder';
 import type { RetrievalResult } from '../data/adminMockData';
 import { corpusRecords } from '../../data/corpusRecords';
 
-const LEVEL_NAME: Record<string, string> = { green: '稳定', yellow: '关注', orange: '警告', red: '高危' };
+const LEVEL_NAME: Record<string, string> = { green: '正常', yellow: '关注', orange: '警告', red: '高危' };
 const LEVEL_PILL: Record<string, string> = {
   green: 'bg-success-50 text-success-600', yellow: 'bg-warning-50 text-warning-600',
   orange: 'bg-orange-50 text-orange-600', red: 'bg-danger-50 text-danger-600',

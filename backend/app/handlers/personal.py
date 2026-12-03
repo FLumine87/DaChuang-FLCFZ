@@ -794,7 +794,7 @@ async def get_personal_dashboard(ctx: RequestContext):
             "WHERE (s.user_id = ? OR a.user_id = ?) AND a.level = ?", (user_id, user_id, level))
         dist[level] = row["c"] if row else 0
     warning_distribution = [
-        {"name": "稳定", "value": dist.get("green", 0), "color": "#22c55e"},
+        {"name": "正常", "value": dist.get("green", 0), "color": "#22c55e"},
         {"name": "关注", "value": dist.get("yellow", 0), "color": "#f59e0b"},
         {"name": "警告", "value": dist.get("orange", 0), "color": "#f97316"},
         {"name": "高危", "value": dist.get("red", 0), "color": "#ef4444"},
@@ -1018,7 +1018,7 @@ def _hits_context(hits: list, top_n: int = 5) -> str:
     lines = []
     for rid, (sim, h) in top:
         level = str(h.get("alertLevel") or h.get("alert_level") or "green")
-        level_name = {"green": "稳定", "yellow": "关注", "orange": "警告", "red": "高危"}.get(level, level)
+        level_name = {"green": "正常", "yellow": "关注", "orange": "警告", "red": "高危"}.get(level, level)
         desc = str(h.get("summary") or h.get("text") or h.get("explain") or "").strip()[:100]
         lines.append(f"- 案例 {rid}（哈希相似度 {sim:.2f}，风险等级：{level_name}）{('：' + desc) if desc else ''}")
     return "\n".join(lines) if lines else "（本次检索没有返回命中详情）"

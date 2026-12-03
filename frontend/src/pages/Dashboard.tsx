@@ -75,10 +75,10 @@ function monthOf(value?: string | null): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/** 等级外观沿用旧版口径：稳定 / 关注 / 警告 / 高危，分数带与预警列表共用 */
+/** 分数带与预警列表共用的等级外观 */
 const LEVEL_LABEL: Record<string, string> = {
   unknown: "未评估",
-  green: "稳定",
+  green: "正常",
   yellow: "关注",
   orange: "警告",
   red: "高危",
@@ -107,10 +107,14 @@ export default function Dashboard() {
   const { data: steward, error: stewardError } = useSteward();
   const risk = steward?.indicators?.risk;
   const riskLabel = risk && risk.available !== false ? riskLabels[risk.level] : undefined;
-  const highlight = steward?.snapshot?.home_highlight;
-  const homeOverview = !stewardError && steward?.settings?.enabled && steward.status === "ready" &&
-    steward.snapshot?.source === "ai" && riskLabel && highlight?.recent && highlight.advice
-    ? `近期综合风险为「${riskLabel}」，${highlight.recent}，${highlight.advice}。`
+  const advice = steward?.snapshot?.home_highlight?.advice
+    ?.replace(/^(?:建议[：:]?\s*)?(?:可以|可)?先?/, "").trim();
+  const generatedOverview = !stewardError && steward?.settings?.enabled && steward.status === "ready" &&
+    steward.snapshot?.source === "ai" && riskLabel && advice
+    ? `近期综合风险为「${riskLabel}」，建议${advice}。`
+    : "";
+  const homeOverview = generatedOverview && Array.from(generatedOverview).length <= DEFAULT_HOME_OVERVIEW.length
+    ? generatedOverview
     : DEFAULT_HOME_OVERVIEW;
   /* 首屏排版参数（已在调参面板里定稿，面板已移除） */
   const tune = {

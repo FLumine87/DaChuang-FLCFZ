@@ -6,7 +6,7 @@ from ..services.clinical_lexicon import CRISIS_KEYWORDS, CRISIS_PATTERNS
 
 RiskLevel = Literal["unknown", "green", "yellow", "orange", "red"]
 
-RISK_LABELS = {"unknown": "图谱参考，待标准筛查", "green": "绿（正常）", "yellow": "黄（关注）", "orange": "橙（预警）", "red": "红（危机）"}
+RISK_LABELS = {"unknown": "图谱参考，待标准筛查", "green": "正常", "yellow": "黄（关注）", "orange": "橙（预警）", "red": "红（危机）"}
 
 # 图谱中的待确认安全线索：不直接映射当前风险或危机结论。
 # 词表定义在 clinical_lexicon（与文本直检共用一份，避免两处不同步）。
