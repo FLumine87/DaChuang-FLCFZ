@@ -273,10 +273,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: TriangleAlert,
       group: "健康管理",
     }] : []),
-    ...(!isAdmin ? [{
-      path: '/personal/reviews', label: '我的复查任务', description: '查看工作人员发来的复查任务与完成状态。',
-      icon: ClipboardList, group: '健康管理',
-    }] : []),
     /* 用户端保留「我的档案」——
        那是筛查记录的入口，首次引导落库后要靠它回看。 */
     ...(isAdmin

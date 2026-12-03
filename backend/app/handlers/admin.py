@@ -1,5 +1,7 @@
 """管理端接口 handler（保留前端响应字段结构，async）。"""
+import base64
 import json
+import mimetypes
 from datetime import datetime, timedelta, timezone
 
 from app.core.dates import format_dt
@@ -7,9 +9,10 @@ from app.core.responses import success_response
 from app.core.exceptions import HttpError
 from app.core.auth import RequestContext
 from app.db import database as db
-from app.services import alert_service
+from app.services import alert_service, screening_service
 from app.engines import get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
+from app.handlers.upload import resolve_index_media
 
 
 async def _counselor_name(counselor_id):
@@ -153,11 +156,29 @@ async def get_admin_dashboard(ctx: RequestContext):
 
 
 async def get_admin_screenings(ctx: RequestContext):
+    from app.services.screening_assessment import build_symptom_query
     rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC LIMIT 100")
+    # 检索与分析页的「筛查记录」列表要用真实记录作为检索样例：
+    # 一次取回这批筛查的文本采集，再按 build_symptom_query 的同一口径
+    # 生成自述 + 量表作答的检索式（不含姓名、分数与预警等级）。
+    supplements: dict[str, list] = {}
+    codes = [s.get("screening_id") for s in rows if s.get("screening_id")]
+    if codes:
+        placeholders = ",".join("?" for _ in codes)
+        for sup in await db.query_a(
+            f"SELECT screening_id, kind, text FROM screening_supplements "
+            f"WHERE screening_id IN ({placeholders}) ORDER BY id DESC", codes):
+            supplements.setdefault(sup["screening_id"], []).append(sup)
     items = []
+    # build_symptom_query 在没有可用症状信息时返回这句固定占位话；
+    # 管理端样例列表里把它置空，避免管理员拿一句占位话当检索式。
+    no_text = "心理近况相关参考（本人症状信息尚未提供）"
     for s in rows:
         qn = await db.query_one_a("SELECT name FROM questionnaires WHERE id = ?", (s.get("questionnaire_id"),))
         counselor = await _counselor_name(s.get("counselor_id"))
+        screening = dict(s)
+        screening["questionnaire_name"] = qn["name"] if qn else ""
+        symptom_query = build_symptom_query(screening, supplements.get(s.get("screening_id"), []))
         items.append({
             "id": s.get("screening_id"),
             "name": s.get("name"),
@@ -170,6 +191,7 @@ async def get_admin_screenings(ctx: RequestContext):
             "alertLevel": s.get("alert_level"),
             "date": format_dt(s.get("screening_date") or s.get("created_at")),
             "counselor": counselor or "未分配",
+            "symptomQuery": "" if symptom_query == no_text else symptom_query,
         })
     return success_response(data=items)
 
@@ -201,12 +223,60 @@ async def get_admin_supplements(ctx: RequestContext):
     items = []
     for row in rows:
         item = _supplement_dict(row)
-        # 查询列表只返回记录与分析，文件取用沿用现有权限链路。
-        item.pop("url", None)
+        url = item.pop("url", None) or ""
+        item["hasMedia"] = item["kind"] in ("audio", "image") and url.startswith("/uploads/")
         item["name"] = row.get("owner_name") or "未关联账号"
         items.append(item)
     return success_response(data={"items": items, "total": count["c"] if count else 0,
                                   "page": page, "pageSize": 50})
+
+
+async def get_admin_supplement_media(ctx: RequestContext, supplement_id: int):
+    row = await db.query_one_a(
+        "SELECT user_id, kind, url FROM screening_supplements WHERE id = ?", (supplement_id,)
+    )
+    path = resolve_index_media(row["url"] or "", row["user_id"], row["kind"]) if row else None
+    if not path:
+        raise HttpError(404, "采集原文件不可用")
+    limit = 8 * 1024 * 1024
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise HttpError(404, "采集原文件不可用") from exc
+    if not data or len(data) > limit:
+        raise HttpError(400, "请选择大小在 0～8MB 之间的文件")
+    return success_response(data={
+        "content": base64.b64encode(data).decode("ascii"),
+        "mimeType": mimetypes.guess_type(path)[0] or "application/octet-stream",
+    })
+
+
+async def delete_admin_screening(ctx: RequestContext, screening_id: str):
+    """删除筛查管理里的一条筛查记录（按公开 screening_id 编码寻址）。
+
+    只删这条筛查本身：由它派生出的预警属于独立的临床留痕，予以保留；
+    挂在它名下的多模态采集是独立条目，可在多模态列表中单独删除。
+    """
+    code = str(screening_id).strip()
+    if not code:
+        raise HttpError(400, "筛查编号不能为空")
+    row = await db.query_one_a("SELECT id FROM screenings WHERE screening_id = ?", (code,))
+    if not row or not await screening_service.delete_screening(row["id"]):
+        raise HttpError(404, "筛查记录不存在")
+    return success_response(message="删除成功")
+
+
+async def delete_admin_supplement(ctx: RequestContext, supplement_id: str):
+    """删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。"""
+    try:
+        sid = int(supplement_id)
+    except (TypeError, ValueError):
+        raise HttpError(400, "记录 ID 不正确")
+
+    if not await screening_service.delete_supplement(sid):
+        raise HttpError(404, "记录不存在")
+    return success_response(data={"deleted": sid})
 
 
 async def get_admin_alerts(ctx: RequestContext):

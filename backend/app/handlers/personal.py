@@ -1,7 +1,6 @@
 """个人端接口 handler（保留前端响应字段结构，async）。"""
 from datetime import datetime, timedelta
 import json
-import os
 import uuid
 
 from app.core.dates import format_dt
@@ -573,44 +572,15 @@ async def save_supplement_note(ctx: RequestContext, supplement_id: str):
 
 
 async def delete_personal_supplement(ctx: RequestContext, supplement_id: str):
-    """删除心理日记里的一条记录。
-
-    连带处理：
-      · 便签 —— 一起删掉（否则成为孤儿）；
-      · 上传的媒体文件 —— 若 url 指向 uploads 目录且解析后仍在目录内，就删文件。
-        路径校验是必须的：url 来自数据库，但一旦被污染成 ../../，直接删会出大事。
-      · 由这条记录触发出来的预警 —— **保留**。预警是独立的临床留痕，
-        删记录不该顺手抹掉"曾经报过警"这件事。
-    """
+    """删除本人采集、便签与检索副本，保留独立的预警历史。"""
     user_id = int(ctx.user["sub"])
     try:
         sid = int(supplement_id)
     except Exception:
         raise HttpError(400, "记录 ID 不正确")
 
-    row = await db.query_one_a(
-        "SELECT * FROM screening_supplements WHERE id = ? AND user_id = ?",
-        (sid, user_id))
-    if not row:
+    if not await screening_service.delete_supplement(sid, user_id=user_id):
         raise HttpError(404, "记录不存在")
-
-    # 便签
-    await db.execute_a(
-        "DELETE FROM supplement_notes WHERE supplement_id = ? AND user_id = ?", (sid, user_id))
-
-    # 媒体文件（仅当确实在 uploads 目录内）
-    url = (row.get("url") or "").strip()
-    if url.startswith("/uploads/"):
-        try:
-            root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
-            target = os.path.abspath(os.path.join(root, url[len("/uploads/"):]))
-            if target.startswith(root + os.sep) and os.path.isfile(target):
-                os.remove(target)
-        except Exception:
-            pass  # 删文件失败不影响删记录
-
-    await db.execute_a(
-        "DELETE FROM screening_supplements WHERE id = ? AND user_id = ?", (sid, user_id))
     return success_response(data={"deleted": sid})
 
 
@@ -622,7 +592,8 @@ async def submit_personal_screening(ctx: RequestContext):
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次作答未保存")
     user = await db.query_one_a("SELECT name FROM users WHERE id = ?", (user_id,))
-    q = await db.query_one_a("SELECT * FROM questionnaires WHERE code = ?", (data.get("questionnaire", ""),))
+    from app.db.questionnaires import get_or_seed_questionnaire
+    q = await get_or_seed_questionnaire(data.get("questionnaire", ""))
     if not q:
         raise HttpError(400, "问卷不存在")
     answers = data.get("answers")

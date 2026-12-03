@@ -21,7 +21,6 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.uid = db.execute("INSERT INTO users(username,password_hash,name,role) VALUES('review-user','unused','测试成员','user')")
         self.other = db.execute("INSERT INTO users(username,password_hash,name,role) VALUES('review-other','unused','其他成员','user')")
         self.case = db.execute("INSERT INTO cases(case_id,user_id,name) VALUES('CASE-REVIEW',?,'测试成员')", (self.uid,))
-        db.execute("INSERT INTO questionnaires(code,name,max_score) VALUES('PHQ-9','PHQ-9',27)")
         await agent_workspace.ensure_schema()
         await review_service.ensure_schema()
         db.execute("INSERT INTO agent_workspace_tasks(id,scope,subject,kind,title,state,assignee,due_at,events,created_at,updated_at) "

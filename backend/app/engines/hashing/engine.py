@@ -196,7 +196,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         self._store.init_schema()
 
         loaded = self._load_from_store()
-        if not loaded and os.path.exists(self.state_path):
+        if not loaded and os.path.exists(self.state_path) and not self._store.meta_get("migrated_from"):
             try:
                 migrated = self._store.migrate_state_file(self.state_path)
                 if migrated:
@@ -1859,6 +1859,26 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             self._scope_epoch += 1
             self._visible_cache = {}
             return scope
+
+    def delete_record_sync(self, record_id: str) -> None:
+        from app.engines.hashing.bridge_manager import get_bridge_manager
+
+        with self._train_lock:
+            if not self._initialized and os.path.exists(self.state_path):
+                self._do_initialize()
+            if self._initialized or os.path.isfile(self.index_db_path):
+                self._store.delete_record(record_id)
+            unit_ids = [uid for uid, meta in self.units.items() if meta.get("record_id") == record_id]
+            for uid in unit_ids:
+                self.index.remove(uid)
+                self.units.pop(uid)
+            self.records.pop(record_id, None)
+            if unit_ids:
+                self._scope_epoch += 1
+                self._visible_cache.clear()
+                self._media_cache.clear()
+                self._weight_cache = (0.0, {})
+            get_bridge_manager().delete_record(record_id)
 
     # ------------------------- 运维 / 展示 -------------------------
 

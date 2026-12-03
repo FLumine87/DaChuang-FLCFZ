@@ -206,7 +206,8 @@ async def notifications(ctx):
                              "WHERE n.recipient_id=? ORDER BY (n.read_at IS NOT NULL),n.created_at DESC,n.id DESC LIMIT 100", (uid,))
     from urllib.parse import quote
     for item in items:
-        item["path"] = "/admin/cases?case=" + quote(item["case_code"]) if ctx.user.get("role") == "admin" else "/personal/reviews"
+        # 个人端「我的复查任务」入口已下线：个人收到的通知改为回到个人首页，不再指向已移除的页面。
+        item["path"] = "/admin/cases?case=" + quote(item["case_code"]) if ctx.user.get("role") == "admin" else "/personal/dashboard"
         item.pop("case_code", None)
     return {"unread": count["c"], "items": items}
 

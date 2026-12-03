@@ -1099,6 +1099,16 @@ export async function getAdminScreeningRecords(): Promise<AdminScreeningRecord[]
   return request.get<AdminScreeningRecord[]>('/api/admin/screenings');
 }
 
+/** 删除筛查管理里的一条筛查记录（按公开 screening_id 编码，如 SCR-XXX）。 */
+export async function deleteAdminScreeningRecord(id: string): Promise<boolean> {
+  if (USE_MOCK) {
+    await delay();
+    return true;
+  }
+  await request.del<{ deleted: number }>(`/api/admin/screenings/${encodeURIComponent(id)}`);
+  return true;
+}
+
 export async function getAdminAlerts(): Promise<AlertRecord[]> {
   if (USE_MOCK) {
     await delay();

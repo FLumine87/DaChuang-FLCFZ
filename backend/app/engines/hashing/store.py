@@ -256,6 +256,14 @@ class HashingStore:
             conn.execute("DELETE FROM units WHERE unit_id = ?", (unit_id,))
             conn.commit()
 
+    def delete_record(self, record_id: str) -> None:
+        with self._lock:
+            conn = self._c()
+            with conn:
+                conn.execute("DELETE FROM units WHERE record_id = ?", (record_id,))
+                conn.execute("DELETE FROM records WHERE record_id = ?", (record_id,))
+                conn.execute("DELETE FROM train_queue WHERE record_id = ? AND consumed_at IS NULL", (record_id,))
+
     def clear_all(self) -> None:
         """清空索引数据（仅开发调试用，保留表结构）。"""
         with self._lock:
