@@ -1101,6 +1101,19 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             return []
         rows: List[Dict] = []
         scopes = {"approved": "public", "rejected": "rejected"}
+        # 作者未授权时保留本人可检索的索引。审核列表会另查当前授权状态。
+        try:
+            consented = {int(r["id"]) for r in db.query(
+                "SELECT id FROM users WHERE COALESCE(training_consent, 0) = 1")}
+        except Exception:
+            consented = set()
+
+        def scope_for(review_status, user_id):
+            if review_status == "rejected":
+                return "rejected"
+            if user_id is not None and int(user_id) not in consented:
+                return "reviewing"
+            return scopes.get(review_status, "reviewing")
         try:
             for s in db.query("SELECT * FROM screenings"):
                 q = ""
@@ -1118,7 +1131,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     date=_date_iso(s.get("created_at")),
                     deid_terms=[s.get("name")],
                 )
-                rows.append({**row, "scope": scopes.get(s.get("review_status"), "reviewing"),
+                rows.append({**row, "scope": scope_for(s.get("review_status"), s.get("user_id")),
                              "user_id": s.get("user_id")})
             for c in db.query("SELECT * FROM cases"):
                 summary = f"{c.get('name')}。{c.get('notes') or ''}".strip()
@@ -1139,7 +1152,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                 summary = item.get("text") or item.get("description") or item.get("filename") or ""
                 row = self._make_row(f"sup-{item['id']}", summary, F.extract_themes(summary),
                                      "green", kind, _date_iso(item.get("created_at")))
-                rows.append({**row, "scope": scopes.get(item.get("review_status"), "reviewing"),
+                rows.append({**row, "scope": scope_for(item.get("review_status"), item.get("user_id")),
                              "user_id": item.get("user_id"),
                              "media_path": resolve_index_media(item.get("url") or "", item.get("user_id"), kind)})
         except Exception:

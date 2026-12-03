@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import inspect
 
 from ...core.auth import require_user
 from ...services import steward as service, steward_store as db
@@ -45,7 +46,6 @@ def invalidate(c, uid):
 
 
 def expire_prompts(c,uid):
-    from sqlalchemy import inspect
     if inspect(c).has_table('daily_checkins'):
         a=get_account(c,uid)
         db.execute(c,"UPDATE daily_checkins SET status='expired' WHERE status='pending' AND user_id IN (:u,:n)",{'u':uid,'n':a['username']})
@@ -94,6 +94,7 @@ class SettingsInput(BaseModel):
 def settings(body: SettingsInput, a=Depends(current)):
     uid, updated = a['user_id'], body.model_dump()
     with db.transaction() as c:
+        db.lock_account(c, uid)
         old = db.load(get_account(c,uid)['settings'])
         if old['enabled'] and (not updated['enabled'] or any(old[k] and not updated[k] for k in ('screening','chat','checkin','feedback','history'))):
             expire_prompts(c,uid)
@@ -298,6 +299,56 @@ class ChatInput(BaseModel):
     id: str = Field(pattern='^[a-zA-Z0-9_-]{8,80}$')
     message: str = Field(min_length=1,max_length=4000)
     history: list[dict] = Field(default_factory=list,max_length=12)
+    thread_id: str = Field(default='legacy', pattern='^(legacy|[a-f0-9]{32})$')
+    checkin_id: int | None = Field(default=None, gt=0)
+
+
+class ChatThreadInput(BaseModel):
+    id: str = Field(pattern='^[a-f0-9]{32}$')
+
+
+def thread_record(c, uid, thread_id):
+    return db.one(c, 'SELECT id,title,updated_at,deleted_at FROM steward_chat_threads WHERE user_id=:u AND id=:t',
+                  {'u': uid, 't': thread_id})
+
+
+def insert_thread(c, uid, thread_id, title=''):
+    at = db.now()
+    db.execute(c, """INSERT INTO steward_chat_threads(user_id,id,title,created_at,updated_at)
+                     VALUES (:u,:t,:title,:at,:at) ON CONFLICT(user_id,id) DO NOTHING""",
+               {'u': uid, 't': thread_id, 'title': title, 'at': at})
+
+
+def active_thread(c, uid, thread_id, *, create_legacy=False):
+    if create_legacy and thread_id == 'legacy':
+        insert_thread(c, uid, thread_id, '历史对话')
+    row = thread_record(c, uid, thread_id)
+    if row is None:
+        raise HTTPException(404, '对话不存在')
+    if row['deleted_at']:
+        raise HTTPException(410, '对话已删除')
+    return row
+
+
+@router.get('/chat/threads')
+def list_threads(include_legacy: bool = False, a=Depends(current)):
+    uid = a['user_id']
+    with db.transaction() as c:
+        if include_legacy or db.one(c, """SELECT 1 FROM steward_evidence AS e
+            WHERE e.user_id=:u AND e.source='chat' AND NOT EXISTS
+            (SELECT 1 FROM steward_chat_runs AS r WHERE r.id=e.source_key) LIMIT 1""", {'u': uid}):
+            insert_thread(c, uid, 'legacy', '历史对话')
+        return db.rows(c, """SELECT id,title,updated_at FROM steward_chat_threads
+                            WHERE user_id=:u AND deleted_at IS NULL ORDER BY updated_at DESC,id""", {'u': uid})
+
+
+@router.post('/chat/threads')
+def create_thread(body: ChatThreadInput, a=Depends(current)):
+    uid = a['user_id']
+    with db.transaction() as c:
+        insert_thread(c, uid, body.id)
+        row = active_thread(c, uid, body.id)
+    return {key: row[key] for key in ('id', 'title', 'updated_at')}
 
 
 class SafetyInput(BaseModel):
@@ -312,16 +363,47 @@ def safety(body: SafetyInput,a=Depends(current)):
 
 @router.post('/chat/runs')
 def submit_chat(body: ChatInput,a=Depends(current)):
-    # IDs are namespaced by stable authenticated user ID, never by a browser-supplied identity.
-    rid=hashlib.sha256(f"{a['user_id']}:{body.id}".encode()).hexdigest()
-    history=[{'role':x['role'],'content':str(x.get('text') or x.get('content') or '')[:4000]} for x in body.history if x.get('role') in ('user','assistant')]
+    uid, thread_id = a['user_id'], body.thread_id
+    seed = f'{uid}:{body.id}' if thread_id == 'legacy' else f'{uid}:{thread_id}:{body.id}'
+    rid = hashlib.sha256(seed.encode()).hexdigest()
     with db.transaction() as c:
-        db.execute(c,'INSERT INTO steward_chat_runs(id,user_id,message,history,created_at) VALUES (:id,:u,:m,:h,:at) ON CONFLICT(id) DO NOTHING',{'id':rid,'u':a['user_id'],'m':body.message,'h':db.dump(history),'at':db.now()})
-        row=db.one(c,'SELECT * FROM steward_chat_runs WHERE id=:id',{'id':rid})
-        if row['message'] != body.message:
-            raise HTTPException(409,'消息标识已用于其他内容')
-        if row['status']=='failed':
-            db.execute(c,"UPDATE steward_chat_runs SET status='queued',error='' WHERE id=:id",{'id':rid})
+        db.lock_account(c, uid)
+        active_thread(c, uid, thread_id, create_legacy=True)
+        row = db.one(c, 'SELECT message,checkin_id,status FROM steward_chat_runs WHERE id=:id', {'id': rid})
+        if row:
+            if row['message'] != body.message or row['checkin_id'] != body.checkin_id:
+                raise HTTPException(409, '消息标识已用于其他内容')
+            if row['status'] == 'failed':
+                db.execute(c, "UPDATE steward_chat_runs SET status='queued',error='' WHERE id=:id", {'id': rid})
+            return {'id': rid}
+        at = db.now()
+        if thread_id == 'legacy':
+            history = [
+                {'role': item['role'], 'content': str(item.get('text') or item.get('content') or '')[:4000]}
+                for item in body.history if item.get('role') in ('user', 'assistant')
+            ]
+        else:
+            earlier = db.rows(c, """SELECT message,reply,status FROM steward_chat_runs
+                WHERE user_id=:u AND thread_id=:t ORDER BY created_at DESC,id DESC LIMIT 6""",
+                {'u': uid, 't': thread_id})
+            history = []
+            for turn in reversed(earlier):
+                history.append({'role': 'user', 'content': turn['message']})
+                if turn['status'] == 'done':
+                    history.append({'role': 'assistant', 'content': turn['reply']})
+        if body.checkin_id is not None:
+            saved = db.execute(c, """UPDATE daily_checkins SET status='replied',reply=:m,replied_at=:at
+                WHERE id=:checkin AND user_id IN (:u,:name) AND status='pending'""",
+                {'m': body.message.strip(), 'at': at, 'checkin': body.checkin_id, 'u': uid, 'name': a['username']})
+            if saved.rowcount != 1:
+                raise HTTPException(409, '问询已处理或无法访问')
+        db.execute(c, """INSERT INTO steward_chat_runs(id,user_id,thread_id,checkin_id,message,history,created_at)
+                     VALUES (:id,:u,:t,:checkin,:m,:h,:at)""",
+                   {'id': rid, 'u': uid, 't': thread_id, 'checkin': body.checkin_id,
+                    'm': body.message, 'h': db.dump(history), 'at': at})
+        db.execute(c, """UPDATE steward_chat_threads SET updated_at=:at,
+                     title=CASE WHEN title='' THEN :title ELSE title END WHERE user_id=:u AND id=:t""",
+                   {'at': at, 'title': ' '.join(body.message.split())[:40], 'u': uid, 't': thread_id})
     return {'id':rid}
 
 
@@ -343,15 +425,91 @@ def retry_chat(rid: str,a=Depends(current)):
 
 
 @router.get('/chat/history')
-def chat_history(a=Depends(current)):
+def chat_history(thread_id: str = 'legacy', a=Depends(current)):
     with db.transaction() as c:
-        return db.rows(c,'SELECT id,message,reply,status,error,created_at FROM steward_chat_runs WHERE user_id=:u ORDER BY created_at DESC LIMIT 200',{'u':a['user_id']})[::-1]
+        if thread_id != 'legacy' or thread_record(c, a['user_id'], thread_id):
+            active_thread(c, a['user_id'], thread_id)
+        return db.rows(c, """SELECT id,message,reply,status,error,created_at FROM steward_chat_runs
+                            WHERE user_id=:u AND thread_id=:t ORDER BY created_at DESC,id DESC LIMIT 200""",
+                       {'u': a['user_id'], 't': thread_id})[::-1]
+
+
+def delete_threads(c, a, thread_ids):
+    uid = a['user_id']
+    sources = set()
+    checkin_ids = set()
+    legacy_messages = []
+    for thread_id in thread_ids:
+        params = {'u': uid, 't': thread_id}
+        runs = db.rows(c, 'SELECT id,checkin_id,message,created_at FROM steward_chat_runs WHERE user_id=:u AND thread_id=:t', params)
+        sources.update(('chat', run['id']) for run in runs)
+        checkin_ids.update(run['checkin_id'] for run in runs if run['checkin_id'] is not None)
+        if thread_id == 'legacy':
+            orphaned = db.rows(c, """SELECT source_key,body,occurred_at FROM steward_evidence AS e
+                WHERE e.user_id=:u AND e.source='chat' AND NOT EXISTS
+                (SELECT 1 FROM steward_chat_runs AS r WHERE r.id=e.source_key)""", params)
+            sources.update(('chat', row['source_key']) for row in orphaned)
+            legacy_messages = [(run['message'], run['created_at']) for run in runs]
+            legacy_messages.extend((row['body'], row['occurred_at']) for row in orphaned)
+        # Keep only a tombstone so a retry or an old browser cannot recreate the thread.
+        db.execute(c, """UPDATE steward_chat_threads SET title='',deleted_at=:at
+                         WHERE user_id=:u AND id=:t AND deleted_at IS NULL""", {**params, 'at': db.now()})
+        db.execute(c, 'DELETE FROM steward_chat_runs WHERE user_id=:u AND thread_id=:t', params)
+
+    if (legacy_messages or checkin_ids) and inspect(c).has_table('daily_checkins'):
+        checkins = db.rows(c, """SELECT id,reply,replied_at FROM daily_checkins
+                                 WHERE user_id IN (:u,:n) AND status='replied' AND reply<>''""",
+                           {'u': uid, 'n': a['username']})
+        for item in checkins:
+            if item['id'] not in checkin_ids and not service.matches_legacy_reply(item, legacy_messages):
+                continue
+            checkin_ids.add(item['id'])
+            db.execute(c, "UPDATE daily_checkins SET reply='' WHERE id=:id", {'id': item['id']})
+    sources.update(('checkin', str(checkin_id)) for checkin_id in checkin_ids)
+    if sources:
+        evidence_ids = {service.evidence_id(uid, source, key) for source, key in sources}
+        for source, key in sources:
+            db.execute(c, 'DELETE FROM steward_evidence WHERE user_id=:u AND source=:s AND source_key=:k',
+                       {'u': uid, 's': source, 'k': key})
+        for table in ('steward_memories', 'steward_suggestions'):
+            for row in db.rows(c, f'SELECT id,evidence_ids FROM {table} WHERE user_id=:u', {'u': uid}):
+                if evidence_ids.intersection(db.load(row['evidence_ids'], [])):
+                    db.execute(c, f'DELETE FROM {table} WHERE id=:id AND user_id=:u', {'id': row['id'], 'u': uid})
+        expire_prompts(c, uid)
+        db.execute(c, "UPDATE steward_accounts SET snapshot='{}',fingerprint='' WHERE user_id=:u", {'u': uid})
+        db.dirty(uid, c)
+
+
+def sync_thread_deletion(uid):
+    try:
+        service.project_graph(uid)
+    except Exception:
+        pass  # The worker retries the SQL projection.
+
+
+@router.delete('/chat/threads/{thread_id}')
+def delete_thread(thread_id: str, a=Depends(current)):
+    uid = a['user_id']
+    with db.transaction() as c:
+        db.lock_account(c, uid)
+        row = thread_record(c, uid, thread_id)
+        if row is None:
+            raise HTTPException(404, '对话不存在')
+        if not row['deleted_at']:
+            delete_threads(c, a, [thread_id])
+    sync_thread_deletion(uid)
+    return {'deleted': True}
 
 
 @router.delete('/chat/history')
 def clear_chat(a=Depends(current)):
+    uid = a['user_id']
     with db.transaction() as c:
-        db.execute(c,'DELETE FROM steward_chat_runs WHERE user_id=:u',{'u':a['user_id']})
+        db.lock_account(c, uid)
+        insert_thread(c, uid, 'legacy', '历史对话')
+        threads = db.rows(c, 'SELECT id FROM steward_chat_threads WHERE user_id=:u AND deleted_at IS NULL', {'u': uid})
+        delete_threads(c, a, [thread['id'] for thread in threads])
+    sync_thread_deletion(uid)
     return {'cleared':True}
 
 
@@ -361,9 +519,18 @@ class HistoryImport(BaseModel):
 
 @router.post('/chat/import')
 def import_chat(body: HistoryImport,a=Depends(current)):
-    if not db.enabled(a,'chat') or not db.load(a['settings'])['history']:
-        raise HTTPException(409,'需要先允许聊天记忆和历史导入')
+    if not body.messages:
+        return {'imported': True}
+    uid = a['user_id']
     with db.transaction() as c:
+        db.lock_account(c, uid)
+        settings = get_account(c, uid)
+        if not db.enabled(settings, 'chat') or not db.load(settings['settings'])['history']:
+            raise HTTPException(409, '需要先允许聊天记忆和历史导入')
+        legacy = thread_record(c, uid, 'legacy')
+        if legacy and legacy['deleted_at']:
+            return {'imported': False, 'legacy_deleted': True}
+        active_thread(c, uid, 'legacy', create_legacy=True)
         for m in body.messages:
             if m.get('role')!='user' or not str(m.get('text','')).strip():
                 continue

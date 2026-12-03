@@ -455,34 +455,27 @@ export const api = {
     history: ChatTurn[] = [],
     signal?: AbortSignal,
     temporary = false,
-  ): AsyncGenerator<{ delta?: string; error?: string }> {
+    threadId = 'legacy',
+  ): AsyncGenerator<{ delta?: string; error?: string; offline?: boolean }> {
     /* 离线：本机生成整段回复，再**逐字吐出**，让打字机效果照样成立
        （演示时这一点很关键 —— 一次性蹦出一整段，看着就不像在生成）。 */
-    if (!PERSONAL_API_READY) {
-      const { reply, triples } = buildLocalCompanionReply(message);
-      if (!temporary && triples.length) appendLocalTriples(userId, triples);
-      for (const ch of reply) {
-        if (signal?.aborted) return;
-        yield { delta: ch };
-        await new Promise((r) => setTimeout(r, 28));
-      }
-      return;
+    if (PERSONAL_API_READY) {
+      try {
+        yield* streamRequest<{ delta?: string; error?: string }>('/api/v1/chat/companion/stream', {
+          method: 'POST',
+          body: JSON.stringify({ user_id: userId, message, history, temporary }),
+          signal,
+        });
+        return;
+      } catch { /* Use the local companion when the service cannot be reached. */ }
     }
-    try {
-      yield* streamRequest<{ delta?: string; error?: string }>('/api/v1/chat/companion/stream', {
-        method: 'POST',
-        body: JSON.stringify({ user_id: userId, message, history, temporary }),
-        signal,
-      });
-    } catch {
-      /* 后端不可用：退到本机逐字输出，不把"连不上"当成对话结束 */
-      const { reply, triples } = buildLocalCompanionReply(message);
-      if (!temporary && triples.length) appendLocalTriples(userId, triples);
-      for (const ch of reply) {
-        if (signal?.aborted) return;
-        yield { delta: ch };
-        await new Promise((r) => setTimeout(r, 28));
-      }
+    if (signal?.aborted) return;
+    const { reply, triples } = buildLocalCompanionReply(message);
+    if (!temporary && triples.length) appendLocalTriples(userId, triples, undefined, threadId);
+    for (const ch of reply) {
+      if (signal?.aborted) return;
+      yield { delta: ch, offline: true };
+      await new Promise((resolve) => setTimeout(resolve, 28));
     }
   },
 

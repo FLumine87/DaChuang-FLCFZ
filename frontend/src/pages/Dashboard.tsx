@@ -15,11 +15,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  fetchRagReport,
   getDashboardData,
   search,
   type DashboardResponse,
   type SearchResponse,
 } from "../services/mockApi";
+import { readIncludeOriginalInput } from "../services/retrievalPreferences";
+import type { RetrievalAnalysisReport, RetrievalAssessment } from "../services/screeningAssessment";
 import { questionnaires } from "../data/questionnaireData";
 import {
   type AlertLevel,
@@ -28,6 +31,8 @@ import {
 import { getDraft } from "../services/firstRun";
 import { dashboardInputTime, latestDashboardInput } from "../services/dashboardInput";
 import { usePageActive } from "../services/pageActivity";
+import { riskLabels } from "../services/riskSummary";
+import { useSteward } from "../services/steward";
 import { getCurrentSession } from "../auth/session";
 import { USE_MOCK, clearToken } from "../services/http";
 import ActionPlanCard from "../components/ActionPlanCard";
@@ -37,6 +42,7 @@ import RiskSummaryCard from "../components/RiskSummaryCard";
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const INPUT_LABEL = { scale: "量表筛查", text: "文字筛查", audio: "语音筛查", image: "图像筛查" };
+const DEFAULT_HOME_OVERVIEW = "近期的检测结果、最近一段时间的记录，以及需要您留意的地方，都整理在这一页。";
 
 function greeting() {
   const h = new Date().getHours();
@@ -98,6 +104,14 @@ const LEVEL_DOT: Record<string, string> = {
 
 export default function Dashboard() {
   const pageActive = usePageActive();
+  const { data: steward, error: stewardError } = useSteward();
+  const risk = steward?.indicators?.risk;
+  const riskLabel = risk && risk.available !== false ? riskLabels[risk.level] : undefined;
+  const highlight = steward?.snapshot?.home_highlight;
+  const homeOverview = !stewardError && steward?.settings?.enabled && steward.status === "ready" &&
+    steward.snapshot?.source === "ai" && riskLabel && highlight?.recent && highlight.advice
+    ? `近期综合风险为「${riskLabel}」，${highlight.recent}，${highlight.advice}。`
+    : DEFAULT_HOME_OVERVIEW;
   /* 首屏排版参数（已在调参面板里定稿，面板已移除） */
   const tune = {
     line1: 20, line1Gap: 16,
@@ -261,10 +275,7 @@ export default function Dashboard() {
     };
   }, [data]);
 
-  /* 有文本输入就走真检索（POST /api/personal/search），拿到这条输入对应的
-     相似记录与 RAG 解释。语音/图像输入这里不重跑 —— 首页手上没有原始媒体，
-     只有特征描述，重跑等于拿描述当媒体去检索，结论不可信。
-     失败（401 / 后端未起）时不伪造结果，由界面如实显示"没跑成"。 */
+  /* 文字检索先返回依据，个人分析由用户在首页按需生成。媒体沿用记录中的检索依据。 */
   const inputText = view?.input?.kind === "text" ? view.input.text.trim() : "";
   const inputKey = view?.input ? `${view.input.id}:${view.input.at}` : "";
   const [liveResult, setLive] = useState<{
@@ -272,6 +283,7 @@ export default function Dashboard() {
     top?: RetrievalResult;
     second?: RetrievalResult;
     report?: SearchResponse<RetrievalResult>["report"];
+    assessment?: RetrievalAssessment;
     error?: string;
   } | null>(null);
   const live = liveResult?.key === inputKey ? liveResult : null;
@@ -294,6 +306,7 @@ export default function Dashboard() {
               top: res.results?.[0],
               second: res.results?.[1],
               report: res.report,
+              assessment: res.assessment,
             });
         })
         .catch((e) => {
@@ -306,6 +319,41 @@ export default function Dashboard() {
       window.clearTimeout(resetTimer);
     };
   }, [inputText, inputKey]);
+
+  const [homeReport, setHomeReport] = useState<{
+    key: string;
+    status: "pending" | "ready" | "fallback";
+    report?: RetrievalAnalysisReport;
+  } | null>(null);
+  const analysis = homeReport?.key === inputKey ? homeReport : null;
+  const scaleId = view?.input?.kind === "scale" ? view.input.recordId || view.input.scale?.id : undefined;
+  const supplementId = view?.input?.supplement?.id;
+  const retrievalToken = live?.assessment?.retrievalToken;
+  const canRequestReport = !USE_MOCK && Boolean(scaleId || supplementId || retrievalToken);
+
+  async function generateHomeReport() {
+    if (!canRequestReport || analysis?.status === "pending") return;
+    setHomeReport({ key: inputKey, status: "pending" });
+    try {
+      const response = await fetchRagReport<RetrievalAnalysisReport>({
+        audience: "personal_home",
+        query: "",
+        hits: [],
+        screeningId: scaleId,
+        supplementId: scaleId ? undefined : supplementId,
+        analysisMode: scaleId ? undefined : "retrieval",
+        retrievalToken: scaleId ? undefined : retrievalToken,
+        includeOriginalInput: readIncludeOriginalInput(),
+      });
+      const result = response.report;
+      const ready = result && !response.mock && !result.mock;
+      setHomeReport(current => current?.key === inputKey ? {
+        key: inputKey, status: ready ? "ready" : "fallback", report: result ?? undefined,
+      } : current);
+    } catch {
+      setHomeReport(current => current?.key === inputKey ? { key: inputKey, status: "fallback" } : current);
+    }
+  }
 
   /* 数据没拿到时的两种状态要分开，不能混：
        · 还在加载（error 为空）→ 骨架屏，会自己结束；
@@ -366,12 +414,7 @@ export default function Dashboard() {
 
   return (
     <div className="grid gap-6">
-      {/* 右栏在 1024–1535 收窄到 380px：1440 以下的内容区只有 ~920–1090px，
-        430px 的卡片会把左栏挤到 500px 以内 —— 54px 的标题与"不换行"的灰字
-        都会横向溢出、压到卡片上（1270×750 实测）。2xl 再放开到 430。 */}
-      {/* 1180 以下改成单列：1024–1179 时内容区只有 670–820px，
-          380px 的计划卡会剩不下左栏（标题要断成三行，灰字压到卡片上）。 */}
-      <div className="dashboard-hero grid gap-6 min-[1180px]:grid-cols-[minmax(0,1fr)_minmax(0,380px)] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,430px)]">
+      <div className="dashboard-hero grid gap-6">
       {/* ============ 首屏：左标题 + 右「今日行动计划」（缩小后移到右上角） ============ */}
       {/* 左栏：标题 + 灰字 + 两个动作，整块在左栏内垂直居中（对齐右侧计划卡的高度） */}
       <div className="lg:flex lg:flex-col lg:justify-center" style={{ paddingTop: tune.offset }}>
@@ -384,18 +427,11 @@ export default function Dashboard() {
           </span>
           <span className="text-slate-400"> · {view.date}</span>
         </p>
-        {/* 字号走 .dash-hero-title（见 index.css）。
-            不能写 Tailwind 的 text-*：全局 `h1 { font-size: 1.625rem }` 在 @layer
-            之外，会压过分层的工具类，写了也是死代码（本文件多处已注明）。
-            原来是内联 style={{ fontSize: tune.title }}，tune.title 是调参面板留下的
-            常量 54（as const，无任何响应式逻辑），于是在 390px 手机上也是 54px，
-            撑成两行巨字、占掉近半屏。 */}
         <h1 className="dash-hero-title font-medium leading-[1.14] tracking-[0.25px] text-slate-900" style={{ marginTop: tune.line1Gap }}>
           您最近的状态，都在这里
         </h1>
-        {/* 灰体小字：一句话交代这一页有什么，避免标题后面直接跳到大卡片 */}
         <p className="mt-4 leading-8 text-slate-500" style={{ fontSize: tune.sub }}>
-          近期的检测结果、最近一段时间的记录，以及需要您留意的地方，都整理在这一页。
+          {homeOverview}
         </p>
       </header>
         {/* 两个动作：从「今日行动计划」卡里拿出来，放到标题灰字下面 */}
@@ -579,43 +615,43 @@ export default function Dashboard() {
                 )}
               </div>
 
-              {/* 栏三：RAG */}
               <div className="lg:border-l lg:border-slate-100 lg:pl-8">
                 <p className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-700">
                   RAG 给出的解释与建议
-                  {!USE_MOCK && live?.report && (
-                    <span className="rounded bg-success-50 px-1 text-[11px] font-medium text-success-600">
-                      实时
-                    </span>
-                  )}
+                  {analysis?.status === "ready" && <span className="rounded bg-primary-50 px-1.5 text-xs text-primary-700">AI 生成</span>}
+                  {USE_MOCK && live?.report && <span className="rounded bg-slate-100 px-1.5 text-xs text-slate-600">演示</span>}
                 </p>
-                {live?.report ? (
-                  /* 真 RAG：解释 + 建议都来自 POST /api/personal/search 的 report */
+                {analysis?.status === "ready" && analysis.report ? (
                   <>
-                    <p className="mt-2 text-[14px] leading-[1.7] text-slate-600">
-                      {live.report.summary}
-                    </p>
-                    <ul className="mt-3 grid gap-1 text-[13.5px] leading-[1.7] text-slate-600">
-                      {(live.report.recommendations ?? []).slice(0, 3).map((r, i) => (
-                        <li key={i}>· {r}</li>
-                      ))}
+                    <p className="mt-2 whitespace-pre-line text-[14px] leading-[1.7] text-slate-700">{analysis.report.summary}</p>
+                    {analysis.report.sections?.[0]?.content && <details className="mt-2 text-xs leading-5 text-slate-600">
+                      <summary className="cursor-pointer font-medium">参考依据</summary>
+                      <p className="mt-1">{analysis.report.sections[0].content}</p>
+                    </details>}
+                    <h4 className="mt-3 text-[13px] font-semibold text-slate-700">可以尝试的行动</h4>
+                    <ul className="mt-1 list-disc space-y-1 pl-5 text-[13.5px] leading-[1.7] text-slate-600">
+                      {analysis.report.recommendations.map((item) => <li key={item}>{item}</li>)}
                     </ul>
-                    {live.report.riskLevel && (
-                      <p className="mt-2 text-[11.5px] text-slate-400">
-                        风险等级：{live.report.riskLevel}
-                      </p>
-                    )}
                   </>
                 ) : (
                   <>
                     <p className="mt-2 text-[14px] leading-[1.7] text-slate-600">
-                      {view.input?.scale?.retrieval?.summary || view.inputAnalysis?.conclusion || '这次输入尚未保存解释与建议，可打开对应记录查看或继续分析。'}
+                      {analysis?.report?.summary || live?.report?.summary || view.input?.scale?.retrieval?.summary ||
+                        view.inputAnalysis?.conclusion || "可根据最近一条筛查记录生成个人分析与建议。"}
                     </p>
-                    {(view.input.scale?.retrieval?.advice ?? []).length > 0 && <ul className="mt-3 grid gap-1 text-[13.5px] leading-[1.7] text-slate-600">
-                      {view.input.scale?.retrieval?.advice?.slice(0,3).map((advice,i)=><li key={i}>· {advice}</li>)}
+                    {Boolean((live?.report?.recommendations ?? view.input.scale?.retrieval?.advice)?.length) && <ul className="mt-2 list-disc space-y-1 pl-5 text-[13.5px] leading-[1.7] text-slate-600">
+                      {(live?.report?.recommendations ?? view.input.scale?.retrieval?.advice)?.slice(0,3).map(advice => <li key={advice}>{advice}</li>)}
                     </ul>}
+                    {analysis?.status === "fallback" && <p className="mt-2 text-xs leading-5 text-slate-500" role="status">
+                      AI 报告暂未生成。此处显示现有筛查说明，可以稍后重试。
+                    </p>}
                   </>
                 )}
+                {canRequestReport && analysis?.status !== "ready" && <button type="button"
+                  className="ui-button ui-button-secondary mt-3" disabled={analysis?.status === "pending"}
+                  onClick={() => void generateHomeReport()}>
+                  {analysis?.status === "pending" ? "正在生成个人分析…" : analysis?.status === "fallback" ? "重试生成" : "生成个人分析与建议"}
+                </button>}
               </div>
             </div>
 

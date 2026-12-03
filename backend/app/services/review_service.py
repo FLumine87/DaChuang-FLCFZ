@@ -4,7 +4,7 @@
 --------
 写入即可检索，审核通过才进训练池。两者分开：
 
-1. 新数据落索引时 scope = reviewing，本人可检索、他人不可见，不参与训练。
+1. 新数据落索引时 scope = reviewing，本人可检索。本人同意用于训练后才进入审核列表。
 2. 管理员审核通过 → scope = public，进入公共池，同时写入训练队列。
 3. 审核拒绝 → scope = rejected，保留记录供审计，检索与训练都排除。
 
@@ -26,6 +26,31 @@ def _supports_review(engine) -> bool:
     return all(hasattr(engine, attr) for attr in ("_store", "units", "records"))
 
 
+async def _consented_user_ids(user_ids) -> set:
+    """返回其中**明确同意**用于训练的用户 id 集合（training_consent = 1）。
+
+    未同意或未设置的用户不在集合里 —— 审核通过时会被拦下，不写进公共池。
+    """
+    ids = sorted({int(u) for u in user_ids if u is not None})
+    if not ids:
+        return set()
+    rows = await db.query_a(
+        "SELECT id FROM users WHERE training_consent = 1")
+    return {int(r["id"]) for r in rows}.intersection(ids)
+
+
+def _review_allowed(record, consented_users) -> bool:
+    user_id = record.get("user_id")
+    return user_id is None or int(user_id) in consented_users
+
+
+async def _pending_records(engine):
+    records = [(rid, record) for rid, record in engine.records.items() if record.get("scope") == "reviewing"]
+    consented_users = await _consented_user_ids(record.get("user_id") for _, record in records)
+    return [(rid, record) for rid, record in records
+            if record.get("scope") == "reviewing" and _review_allowed(record, consented_users)]
+
+
 def _units_by_record(engine) -> Dict[str, List[Dict]]:
     """一次遍历把单元按 record_id 分组，避免逐条扫描全库。"""
     by_rec: Dict[str, List[Dict]] = {}
@@ -36,18 +61,17 @@ def _units_by_record(engine) -> Dict[str, List[Dict]]:
 
 async def pending_list(limit: int = 50, offset: int = 0,
                        keyword: str = "") -> Dict:
-    """待审列表：索引里 scope=reviewing 的记录。"""
+    """待审列表按账号当前的训练授权过滤，再计算总数和分页。"""
     engine = get_hashing_engine()
     await engine._ensure_initialized()
     if not _supports_review(engine):
         return {"total": 0, "items": [], "limit": limit, "offset": offset,
                 "supported": False, "reason": "当前运行环境不支持数据审核（检索引擎为降级实现）"}
+    pending = await _pending_records(engine)
     by_rec = _units_by_record(engine)
 
     rows = []
-    for rid, rec in engine.records.items():
-        if (rec.get("scope") or "public") != "reviewing":
-            continue
+    for rid, rec in pending:
         units = by_rec.get(rid) or []
         if not units:
             continue
@@ -106,6 +130,9 @@ async def set_tags(record_id: str, labels: List[str],
     await engine._ensure_initialized()
     if not _supports_review(engine):
         return {"ok": False, "reason": "当前运行环境不支持该操作"}
+    record = engine.records.get(record_id, {})
+    if not _review_allowed(record, await _consented_user_ids([record.get("user_id")])):
+        return {"ok": False, "reason": "本人未同意将数据用于训练"}
     if not _units_of(engine, record_id):
         return {"ok": False, "reason": "记录不存在"}
 
@@ -140,6 +167,9 @@ async def suggest_tags(record_id: str) -> Dict:
     await engine._ensure_initialized()
     if not _supports_review(engine):
         return {"ok": False, "reason": "当前运行环境不支持该操作"}
+    record = engine.records.get(record_id, {})
+    if not _review_allowed(record, await _consented_user_ids([record.get("user_id")])):
+        return {"ok": False, "reason": "本人未同意将数据用于训练"}
     units = _units_of(engine, record_id)
     if not units:
         return {"ok": False, "reason": "记录不存在"}
@@ -171,6 +201,24 @@ async def review(record_ids: List[str], action: str, reviewer_id: Optional[int] 
     scope = "public" if action == "approve" else "rejected"
     status = "approved" if action == "approve" else "rejected"
     done, skipped = [], []
+
+    # 训练同意闸门：本人没同意「把筛查数据用于训练」时，即使管理员点通过，
+    # 也不能把这条记录放进公共池（= 可被训练）。拒绝操作不受影响。
+    if action == "approve":
+        owners = {rid: engine.records.get(rid, {}).get("user_id")
+                  for rid in dict.fromkeys(record_ids)}
+        consented = await _consented_user_ids(set(owners.values()))
+        allowed: List[str] = []
+        for rid, uid in owners.items():
+            if rid not in engine.records:
+                skipped.append({"record_id": rid, "reason": "记录不在索引中"})
+                continue
+            if uid is None or int(uid) in consented:
+                allowed.append(rid)
+            else:
+                skipped.append({"record_id": rid,
+                                "reason": "本人未同意将数据用于训练，不能加入公共池"})
+        record_ids = allowed
 
     for rid in dict.fromkeys(record_ids):
         try:
@@ -223,6 +271,8 @@ async def review_stats() -> Dict:
         return {"scope": {}, "pending": 0, "public": 0, "private": 0,
                 "rejected": 0, "queue": 0, "train_version": "", "supported": False}
     dist = engine.scope_distribution()
+    by_rec = _units_by_record(engine)
+    dist["reviewing"] = sum(bool(by_rec.get(rid)) for rid, _ in await _pending_records(engine))
     return {
         "scope": dist,
         "pending": dist.get("reviewing", 0),

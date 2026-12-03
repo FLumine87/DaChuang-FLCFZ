@@ -2,7 +2,7 @@
 import json
 from contextlib import contextmanager
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from ..db.database import engine
 
 SCHEMA = [
@@ -35,7 +35,12 @@ SCHEMA = [
     """CREATE TABLE IF NOT EXISTS steward_chat_runs (
       id TEXT PRIMARY KEY,user_id TEXT NOT NULL,message TEXT NOT NULL,reply TEXT NOT NULL DEFAULT '',
       history TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',error TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,lease REAL NOT NULL DEFAULT 0)""",
+      created_at TEXT NOT NULL,lease REAL NOT NULL DEFAULT 0,
+      thread_id TEXT NOT NULL DEFAULT 'legacy',checkin_id INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS steward_chat_threads (
+      user_id TEXT NOT NULL,id TEXT NOT NULL,title TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT,
+      PRIMARY KEY(user_id,id))""",
 ]
 
 
@@ -43,6 +48,16 @@ def init():
     with engine.begin() as c:
         for statement in SCHEMA:
             c.execute(text(statement))
+        columns = {column['name'] for column in inspect(c).get_columns('steward_chat_runs')}
+        if 'thread_id' not in columns:
+            execute(c, "ALTER TABLE steward_chat_runs ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'legacy'")
+        if 'checkin_id' not in columns:
+            execute(c, 'ALTER TABLE steward_chat_runs ADD COLUMN checkin_id INTEGER')
+        execute(c, 'CREATE INDEX IF NOT EXISTS ix_steward_runs_thread ON steward_chat_runs(user_id,thread_id,created_at)')
+        execute(c, """INSERT INTO steward_chat_threads(user_id,id,title,created_at,updated_at)
+                   SELECT user_id,'legacy','历史对话',MIN(created_at),MAX(created_at)
+                   FROM steward_chat_runs WHERE thread_id='legacy' GROUP BY user_id
+                   ON CONFLICT(user_id,id) DO NOTHING""")
 
 
 def dump(value):
@@ -100,6 +115,10 @@ def dirty(uid, c=None):
             dirty(uid, conn)
     else:
         execute(c, "UPDATE steward_accounts SET dirty=1,retry_at=0,lease=0,sync_error='',epoch=epoch+1 WHERE user_id=:u", {'u': uid})
+
+
+def lock_account(c, uid):
+    execute(c, 'UPDATE steward_accounts SET epoch=epoch WHERE user_id=:u', {'u': uid})
 
 
 def enabled(a, source=None):

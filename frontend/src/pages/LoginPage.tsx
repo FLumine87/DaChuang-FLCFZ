@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { navigateWithTransition } from "../utils/viewTransition";
 import { readDemoPreset } from "../demoPreset";
@@ -16,20 +16,17 @@ import {
 } from "lucide-react";
 import BrandLogo from "../components/BrandLogo";
 import Aurora from "../components/Aurora";
+import CaptchaField from "../components/CaptchaField";
 import { apiLogin, apiRegister } from "../services/mockApi";
 import { isOfflineDemo } from "../services/http";
+import { captchaImageSrc, fetchCaptcha, isDemoLoginName } from "../services/captcha";
 import { adminDemo } from "../auth/demoCredentials";
 import { saveDisplayName, saveSessionToken } from "../auth/session";
 import { resolveEntryPath } from "../auth/entryPath";
+import { useTheme } from "../hooks/useTheme";
 
 type AuthTab = "login" | "register";
-type Theme = "light" | "dark";
 type Panel = "user" | "admin";
-
-const THEME_KEY = "psych_theme";
-
-const readStoredTheme = (): Theme =>
-  window.localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
 
 /* HashRouter 下查询参数在 hash 里（#/login?panel=admin），
    必须用 router 的 location.search 读取，window.location.search 取不到。 */
@@ -44,7 +41,7 @@ export default function LoginPage() {
   const initialPanel = readPanel(search);
   const [tab, setTab] = useState<AuthTab>("login");
   const [panel, setPanel] = useState<Panel>(initialPanel);
-  const [theme, setTheme] = useState<Theme>(readStoredTheme);
+  const { theme, toggleTheme } = useTheme();
   /* 演示包（手机版）会预填演示账号：手机上打两遍账号密码很烦，
      而演示现场常是"把手机递给别人看"。没有预设时初值仍是空串。 */
   const preset = readDemoPreset().prefill ?? {};
@@ -58,6 +55,37 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  /* ---- 登录验证码（四位字母，服务端生成与校验）----
+     演示账号（xiaoyu / adminer）由服务端回传答案，这里自动填好，
+     演示时不用手抄；普通账号必须自己看图输入。 */
+  const [captchaId, setCaptchaId] = useState("");
+  const [captchaSvg, setCaptchaSvg] = useState("");
+  const [captchaCode, setCaptchaCode] = useState("");
+  const [captchaLoading, setCaptchaLoading] = useState(false);
+  const [captchaError, setCaptchaError] = useState("");
+  /* 连不上后端时（离线演示）没有服务端可发验证码，此时不拦登录 */
+  const [captchaUnavailable, setCaptchaUnavailable] = useState(false);
+
+  const loadCaptcha = useCallback(async (name: string) => {
+    setCaptchaLoading(true);
+    setCaptchaError("");
+    try {
+      const payload = await fetchCaptcha(name);
+      setCaptchaId(payload.id);
+      setCaptchaSvg(payload.svg);
+      /* 演示账号自动填充；普通账号清空，让用户自己看 */
+      setCaptchaCode(payload.demoCode ?? "");
+      setCaptchaUnavailable(false);
+    } catch {
+      setCaptchaId("");
+      setCaptchaSvg("");
+      setCaptchaError("验证码加载失败，点击重试");
+      setCaptchaUnavailable(true);
+    } finally {
+      setCaptchaLoading(false);
+    }
+  }, []);
+
 
   /* 这里刻意**不做**"已登录就直接放行"：打开登录页永远当作没登录过，
      输入框留空、正常走一次登录。否则点顶栏「登录」会被瞬间送进系统，
@@ -65,27 +93,16 @@ export default function LoginPage() {
      "记住我"仍然保留：勾了之后 token 存在 localStorage，直接访问工作台地址
      依旧是登录状态，不用重新输。 */
 
+  const needCaptcha = panel === "admin" || tab === "login";
+  const demoAccount = isDemoLoginName(username);
+
+  /* 挂载、切换身份、切换标签、账号在「演示↔普通」之间变化时，换一张新验证码。
+     普通账号之间改用户名不刷新 —— 否则用户正抄着验证码就被换掉了。 */
   useEffect(() => {
-    const dark = theme === "dark";
-    document.documentElement.classList.toggle("dark", dark);
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", dark ? "#0b1120" : "#465fff");
-    try {
-      window.localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      /* 隐私模式下 localStorage 不可写时忽略 */
-    }
-  }, [theme]);
-
-
-  const toggleTheme = () => {
-    const root = document.documentElement;
-    root.classList.add("theme-switching");
-    window.setTimeout(() => root.classList.remove("theme-switching"), 260);
-    setTheme(theme === "dark" ? "light" : "dark");
-  };
+    if (!needCaptcha) return;
+    void loadCaptcha(username);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel, tab, needCaptcha, demoAccount]);
 
   const getPasswordStrength = (
     value: string,
@@ -139,11 +156,29 @@ export default function LoginPage() {
 
   const handleLogin = async () => {
     resetTips();
+    /* 验证码：服务端不可用（离线演示）时不拦，交给 apiLogin 走本机演示数据 */
+    if (needCaptcha && !captchaUnavailable) {
+      if (!captchaId) {
+        setError("验证码已失效，请点右侧「换一张」后重试");
+        return;
+      }
+      if (!captchaCode.trim()) {
+        setError("请输入验证码");
+        return;
+      }
+    }
     setLoading(true);
     try {
-      const result = await apiLogin(username, password);
+      const result = await apiLogin(
+        username,
+        password,
+        captchaId || undefined,
+        captchaCode || undefined,
+      );
       if (!result.ok || !result.token) {
         setError(result.message || "登录失败");
+        /* 验证码是一次性的：失败后必须换一张，否则再点登录必然还是同一张 */
+        if (needCaptcha) void loadCaptcha(username);
         return;
       }
       saveSessionToken(result.token, rememberMe);
@@ -240,7 +275,7 @@ export default function LoginPage() {
         className="auth-screen relative flex items-center overflow-hidden px-6 py-8 sm:px-10 lg:px-12 xl:px-16 lg:min-h-[calc(100svh-4rem)]"
       >
         <Aurora variant="calm" />
-        <div className="relative z-10 mx-auto grid w-full max-w-[1440px] items-center gap-12 lg:grid-cols-[minmax(0,620px)_minmax(0,450px)] lg:justify-center lg:gap-[72px] 2xl:grid-cols-[minmax(0,720px)_minmax(0,500px)] 2xl:gap-[96px]">
+        <div className="auth-login-grid relative z-10 mx-auto grid w-full items-center gap-12">
 
           {/* 左：与平台简介屏同一套文字格式（眉标 + 大标题 + 正文 + 要点）。
               不再整体上提：那段偏移是为旧的短卡片调的，现在卡片更高、左栏内容更短，
@@ -254,7 +289,7 @@ export default function LoginPage() {
             <h2 className="auth-section-title mt-8 max-w-[720px] text-balance tracking-tight text-slate-900">
               从了解自己开始，照顾好每一天。
             </h2>
-            <p className="mt-10 max-w-[620px] text-[18px] leading-9 text-slate-600 sm:text-[20px] sm:leading-[2.15]">
+            <p className="intro-body mt-10 max-w-[620px] text-[18px] leading-9 text-slate-600 sm:text-[20px] sm:leading-[2.15]">
               连接筛查、记录与分析，让每一份关注都能得到回应；
               <br />
               登录后可查看筛查记录、状态趋势与评估报告。
@@ -279,7 +314,7 @@ export default function LoginPage() {
 
           {/* 右：登录卡 */}
           <div className="relative z-10 w-full">
-            <div className="mx-auto w-full max-w-[450px] rounded-3xl border border-slate-200 bg-white p-6 shadow-[var(--card-shadow)] sm:p-7 2xl:max-w-[500px]">
+            <div className="mx-auto w-full max-w-[450px] rounded-3xl border border-slate-200 bg-white p-6 shadow-[var(--card-shadow)] sm:p-7 lg:max-w-[30rem]">
               <div className="mb-5">
                 <p
                   className={`text-[13px] font-medium tracking-[0.16em] ${
@@ -414,6 +449,18 @@ export default function LoginPage() {
                     </button>
                   </div>
                 </div>
+
+                {needCaptcha && (
+                  <CaptchaField
+                    imageSrc={captchaSvg ? captchaImageSrc(captchaSvg) : null}
+                    code={captchaCode}
+                    onCodeChange={setCaptchaCode}
+                    onRefresh={() => void loadCaptcha(username)}
+                    loading={captchaLoading}
+                    error={captchaError}
+                    autoFilled={demoAccount && !!captchaCode && !captchaError}
+                  />
+                )}
 
                 {!isAdmin && tab === "register" && (
                   <>

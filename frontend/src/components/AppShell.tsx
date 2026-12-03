@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import RetainedWorkspace from './RetainedWorkspace';
+import { useTheme } from '../hooks/useTheme';
 import { usePageActive } from '../services/pageActivity';
 import {
   ArrowUpRight,
@@ -19,11 +20,10 @@ import {
   MessageCircle,
   Moon,
   Network,
-  PanelLeftClose,
-  PanelLeftOpen,
   Rss,
   Search,
   Settings,
+  FileLock2,
   ShieldCheck,
   Sun,
   TriangleAlert,
@@ -52,17 +52,6 @@ const subscribeToViewport = (callback: () => void) => {
   return () => media.removeEventListener("change", callback);
 };
 const getMobileSnapshot = () => window.matchMedia(mobileQuery).matches;
-
-type Theme = "light" | "dark";
-
-/** 深色模式偏好存储键；index.html 的首屏脚本读取同一个键以避免闪白。 */
-const THEME_KEY = "psych_theme";
-
-/** 默认浅色：只有用户显式切到深色（存入 "dark"）时才用深色，
- *  换浏览器 / 新窗口 / 清过站点数据后一律回到浅色。 */
-const readStoredTheme = (): Theme =>
-  window.localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
-
 
 /* 悬停预取：鼠标移到侧栏项上就把对应页面的 chunk 拉下来。
    不预取的话，点下去才开始下载 —— 那一下就是"卡一下"。
@@ -133,7 +122,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
   const searchResultsRef = useRef<HTMLDivElement>(null);
   const menuRect = useAnchorRect(profileOpen && pageActive, profileRef);
   const searchRect = useAnchorRect(searchOpen && pageActive, searchContainerRef);
-  const [theme, setTheme] = useState<Theme>(readStoredTheme);
+  const { theme, toggleTheme } = useTheme();
   const [avatar, setAvatar] = useState("");
   /* 头像只在设置页修改；这里取一次并监听设置页发出的更新事件，
      避免每次切换页面都重新请求账号信息。 */
@@ -184,21 +173,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: ClipboardList,
       group: isAdmin ? "工作空间" : "智能分析",
     },
-    /* 管理端的「案例管理」放**工作空间**分组，紧跟「筛查管理」。
-       它原先只在右上角下拉里，藏在二级菜单里不好找；用户要求挪回侧栏。
-       用户端的「我的档案」留在「健康管理」不动 —— 两者的定位不同：
-       管理端是"看所有案例"，用户端是"回看自己的筛查记录"。 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/cases`,
-            label: "案例管理",
-            description: "汇集案例资料，持续跟踪干预与恢复进展。",
-            icon: FolderOpen,
-            group: "工作空间",
-          },
-        ]
-      : []),
     ...(isAdmin
       ? [
           {
@@ -206,6 +180,20 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             label: "多模态采集",
             description: "通过文字、语音与图像，记录更完整的状态。",
             icon: Database,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/review`,
+            label: "数据审核",
+            description: "新数据进公共池与训练池前的人工把关。",
+            icon: ShieldCheck,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/cases`,
+            label: "案例管理",
+            description: "汇集案例资料，持续跟踪干预与恢复进展。",
+            icon: FolderOpen,
             group: "工作空间",
           },
         ]
@@ -241,18 +229,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             group: "智能心理助手",
           },
         ]),
-    /* 数据审核只属于管理端：新数据进公共池与训练池前的人工闸门 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/review`,
-            label: "数据审核",
-            description: "新数据进公共池与训练池前的人工把关。",
-            icon: ShieldCheck,
-            group: "工作空间",
-          },
-        ]
-      : []),
       /* 个人端的「检索与分析」已合并进「心理筛查分析」的检索标签页，
          这里换成「筛查记录」——把提交过的记录与当时结论按时间沉淀下来。
          管理端语义不同（跨个案查找证据），仍保留独立检索入口。 */
@@ -342,21 +318,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
     window.scrollTo(0, 0);
   }, [location.pathname]);
 
-  // 切换 <html> 上的 .dark：index.css 里覆盖的主题变量据此整体翻转
-  useEffect(() => {
-    const dark = theme === "dark";
-    document.documentElement.classList.toggle("dark", dark);
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", dark ? "#0b1120" : "#465fff");
-    try {
-      window.localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      /* 隐私模式下 localStorage 不可写时忽略，本次会话内仍然生效 */
-    }
-  }, [theme]);
-
   useEffect(() => {
     if (!isMobile || !mobileOpen || !pageActive) return;
     const previousOverflow = document.body.style.overflow;
@@ -416,14 +377,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       navigate("/auth", { replace: true });
     }
   };
-  const toggleTheme = () => {
-    /* 切换的 ~260ms 内加过渡类：整页颜色渐变而非硬切（大面积浅↔深硬切会看着像闪一下） */
-    const root = document.documentElement;
-    root.classList.add("theme-switching");
-    window.setTimeout(() => root.classList.remove("theme-switching"), 260);
-    setTheme(isDark ? "light" : "dark");
-  };
-
   return (
     <div
       className="app-shell min-h-screen bg-page text-slate-800"
@@ -518,41 +471,12 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             </div>
           ))}
         </nav>
-        {/* 底部说明卡：与卡片同一套圆角与"淡玻璃"底色，
-            在毛玻璃侧栏上不再是一块突兀的实心浅灰块。 */}
-        <div className="sidebar-label mx-5 mb-5 mt-auto shrink-0 rounded-2xl border border-slate-200/70 bg-white/70 p-5 text-center">
-          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <p className="text-sm font-semibold text-slate-800">
-            每一份关注，都有意义
-          </p>
-          <p className="mt-2 whitespace-normal text-xs leading-5 text-slate-500">
-            {isAdmin
-              ? "从筛查到跟进，让关怀及时抵达。"
-              : "从了解自己开始，照顾好每一天。"}
-          </p>
-        </div>
+        {/* 评审意见第 4 条：这张「每一份关注，都有意义」的卡片视觉上像功能入口，
+            实际只展示说明文字 —— 直接移除，底部只保留一行低对比度的空间名称。 */}
         <div className="sidebar-footer">
           <span className="sidebar-label">
             心理健康 · {isAdmin ? "管理工作空间" : "个人健康空间"}
           </span>
-          {/* 只在收起态出现：展开态收起侧栏交给右缘的悬浮把手，
-              页脚因此只剩左侧那句居中的版权文字 */}
-          <button
-            type="button"
-            onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
-            aria-expanded={!collapsed}
-            title={collapsed ? "展开侧栏" : "折叠侧栏"}
-            className="sidebar-action sidebar-action-collapse"
-          >
-            {collapsed ? (
-              <PanelLeftOpen className="h-5 w-5" strokeWidth={1.7} />
-            ) : (
-              <PanelLeftClose className="h-5 w-5" strokeWidth={1.7} />
-            )}
-          </button>
         </div>
       </aside>
       <button
@@ -732,6 +656,15 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                     >
                       <Settings className="h-4 w-4" />
                       账号设置
+                    </Link>
+                    {/* 隐私政策：从侧栏页脚挪到本人的头像菜单里，和账号设置放一起 */}
+                    <Link
+                      to="/privacy"
+                      onClick={closeNavigation}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition-colors hover:bg-slate-50"
+                    >
+                      <FileLock2 className="h-4 w-4" />
+                      隐私政策
                     </Link>
                     <button
                       disabled={signingOut}

@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { personalRequest } from './api';
 import { getToken } from './http';
 import { usePageActive } from './pageActivity';
+import type { RiskLevel } from './riskSummary';
 
 export interface StewardSettings { enabled: boolean; screening: boolean; chat: boolean; checkin: boolean; feedback: boolean; history: boolean; risk_ai?: boolean }
 export interface Evidence { id: string; source: string; source_key: string; occurred_at: string; body: string; payload: Record<string, unknown> }
@@ -10,14 +11,15 @@ export interface Memory { id: string; content: string; status: string; evidence_
 export interface Suggestion { id: string; title: string; detail: string; reason: string; evidence_ids: string[]; state: string; plan_id?: number }
 export interface MultimodalHistoryItem { id: string; at: string; kind: 'text' | 'audio' | 'image'; summary: string; filename?: string; conclusion: string; level?: string | null; analysis_mode?: string | null; metadata_only?: boolean }
 export interface StewardState {
-  indicators?: { risk: { level: string; at?: string; evidence_id?: string }; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] } | null };
+  indicators?: { risk: { level: RiskLevel; at?: string; evidence_id?: string; available?: boolean }; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] } | null };
   settings: StewardSettings; version: number; updated_at: string; status: string; error: string; evidence_count: number;
-  snapshot: { summary?: string; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
+  snapshot: { summary?: string; home_highlight?: { recent: string; advice: string; evidence_ids: string[] }; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
   memories: Memory[]; suggestions: Suggestion[];
   series: Record<string, { at: string; score: number; max: number; id: string; version?: string }[]>;
   multimodal_history?: MultimodalHistoryItem[];
 }
 export interface ChatRun { id: string; message: string; reply: string; status: string; error: string; created_at: string }
+export interface ChatThread { id: string; title: string; updated_at: string }
 const root = '/api/v1/steward';
 export const stewardApi = {
   state: () => personalRequest<StewardState>(root),
@@ -29,16 +31,26 @@ export const stewardApi = {
   memory: (id: string, action: string, content = '') => mutate(`/memories/${id}`, 'PUT', { action, content }),
   clear: () => mutate('/memory', 'DELETE'),
   suggestion: (id: string, action: string, title = '') => mutate(`/suggestions/${id}`, 'POST', { action, title }),
-  history: () => personalRequest<ChatRun[]>(`${root}/chat/history`),
-  clearHistory: () => mutate('/chat/history', 'DELETE'),
-  importHistory: (messages: unknown[]) => mutate('/chat/import', 'POST', { messages: messages.slice(-200) }),
-  chat: (id: string, message: string, history: unknown[]) => personalRequest<{ id: string }>(`${root}/chat/runs`, { method: 'POST', body: JSON.stringify({ id, message, history }) }),
-  run: (id: string) => personalRequest<ChatRun>(`${root}/chat/runs/${id}`),
+  threads: (includeLegacy: boolean) => personalRequest<ChatThread[]>(`${root}/chat/threads?include_legacy=${includeLegacy}`),
+  createThread: (id: string, signal?: AbortSignal) => personalRequest<ChatThread>(`${root}/chat/threads`, {
+    method: 'POST', body: JSON.stringify({ id }), signal,
+  }),
+  deleteThread: (id: string) => mutate(`/chat/threads/${encodeURIComponent(id)}`, 'DELETE'),
+  history: (threadId: string, signal?: AbortSignal) => personalRequest<ChatRun[]>(
+    `${root}/chat/history?thread_id=${encodeURIComponent(threadId)}`, { signal },
+  ),
+  importHistory: (messages: unknown[]) =>
+    mutate<{ imported: boolean; legacy_deleted?: boolean }>('/chat/import', 'POST', { messages: messages.slice(-200) }),
+  chat: (threadId: string, id: string, message: string, history: unknown[], checkinId?: number, signal?: AbortSignal) =>
+    personalRequest<{ id: string }>(`${root}/chat/runs`, {
+      method: 'POST', body: JSON.stringify({ id, message, history, thread_id: threadId, checkin_id: checkinId }), signal,
+    }),
+  run: (id: string, signal?: AbortSignal) => personalRequest<ChatRun>(`${root}/chat/runs/${id}`, { signal }),
   retry: (id: string) => personalRequest(`${root}/chat/runs/${id}/retry`, { method:'POST' }),
   safety: (message: string) => personalRequest<{ crisis_hits: string[] }>(`${root}/safety`, { method:'POST', body:JSON.stringify({ message }) }),
 };
-async function mutate(path: string, method: string, body?: unknown) {
-  const result = await personalRequest(root + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+async function mutate<T = unknown>(path: string, method: string, body?: unknown) {
+  const result = await personalRequest<T>(root + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   sequence++; request = undefined;
   await reloadSteward();
   if (path.startsWith('/suggestions/')) window.dispatchEvent(new Event('steward-plans-changed'));
@@ -78,14 +90,15 @@ export function useSteward() {
   return identity === token ? state : {};
 }
 
-export async function* streamSteward(id: string, message: string, history: unknown[]): AsyncGenerator<{ delta?: string; error?: string; run_id?: string }> {
-  const run = await stewardApi.chat(id, message, history);
+export async function* streamSteward(threadId: string, id: string, message: string, history: unknown[],
+                                    checkinId?: number, signal?: AbortSignal): AsyncGenerator<{ delta?: string; replace?: string; error?: string; run_id?: string }> {
+  const run = await stewardApi.chat(threadId, id, message, history, checkinId, signal);
   yield { run_id:run.id };
   let previous = '';
-  while (true) {
-    const next = await stewardApi.run(run.id);
-    if (!next.reply.startsWith(previous)) previous = '';
-    if (next.reply !== previous) yield { delta: next.reply.slice(previous.length) };
+  while (!signal?.aborted) {
+    const next = await stewardApi.run(run.id, signal);
+    if (!next.reply.startsWith(previous)) yield { replace: next.reply };
+    else if (next.reply !== previous) yield { delta: next.reply.slice(previous.length) };
     previous = next.reply;
     if (next.status === 'done') { void reloadSteward(); return; }
     if (next.status === 'failed') throw new Error(next.error);
