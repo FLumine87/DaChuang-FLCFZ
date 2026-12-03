@@ -31,6 +31,13 @@ export async function listAdminSupplements(filters: {
   return request.get<Page<AdminSupplement>>(`/api/admin/supplements?${params(filters)}`);
 }
 
+/** 删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。 */
+export async function deleteAdminSupplement(id: number): Promise<boolean> {
+  if (USE_MOCK) return true;
+  await request.del<{ deleted: number }>(`/api/admin/supplements/${id}`);
+  return true;
+}
+
 export interface AdminStats {
   totalScreenings: number;
   monthlyScreenings: number;

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Search, Filter, Eye, ChevronDown, RefreshCw } from 'lucide-react';
+import { Search, Filter, Eye, ChevronDown, RefreshCw, Trash2 } from 'lucide-react';
 import { type ScreeningRecord } from '../data/adminMockData';
-import { getAdminScreeningRecords } from '../../services/mockApi';
-import { listAdminSupplements, type AdminSupplement } from '../../services/adminApi';
+import { getAdminScreeningRecords, deleteAdminScreeningRecord } from '../../services/mockApi';
+import { listAdminSupplements, deleteAdminSupplement, type AdminSupplement } from '../../services/adminApi';
 import AdminAlertBadge from '../components/AdminAlertBadge';
 import AdminStatusBadge from '../components/AdminStatusBadge';
 import AdminScreeningDetail from './AdminScreeningDetail';
@@ -63,6 +63,9 @@ export default function AdminScreening() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [pendingDelete, setPendingDelete] = useState<UnifiedRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -130,6 +133,28 @@ export default function AdminScreening() {
     return matchesCategory && matchesSearch && matchesLevel;
   });
 
+  const handleDelete = async (row: UnifiedRow) => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      if (row.kind === 'scale') {
+        await deleteAdminScreeningRecord(row.id);
+        setScreeningRecords((prev) => prev.filter((r) => r.id !== row.id));
+      } else if (row.supplement) {
+        await deleteAdminSupplement(row.supplement.id);
+        setSupplements((prev) => prev.filter((s) => s.id !== row.supplement?.id));
+      }
+      setPendingDelete(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '删除失败';
+      const gone = msg.includes('记录不存在') || msg.includes('筛查记录不存在');
+      setDeleteError(gone ? '该条目已不存在，列表已刷新' : msg);
+      setReload((value) => value + 1);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   if (selectedId) {
     const record = screeningRecords.find((r) => r.id === selectedId);
     if (record) {
@@ -181,6 +206,10 @@ export default function AdminScreening() {
           <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
         </div>
       </div>
+
+      {deleteError && (
+        <p className="text-sm text-rose-600">{deleteError}</p>
+      )}
 
       <div className="ui-card overflow-hidden">
         <div className="ui-table-scroll"><table className="ui-table">
@@ -252,16 +281,48 @@ export default function AdminScreening() {
                 <td className="px-5 py-3.5"><AdminStatusBadge status={row.status} /></td>
                 <td className="px-5 py-3.5 text-sm text-slate-500">{row.date}</td>
                 <td className="px-5 py-3.5">
-                  <button
-                    onClick={() => {
-                      if (row.kind === 'scale' && row.record) setSelectedId(row.record.id);
-                      else if (row.supplement) setSelectedSupplement(row.supplement);
-                    }}
-                    aria-label={`查看 ${row.name} 的记录详情`}
-                    className="text-primary-600 hover:text-primary-700 cursor-pointer"
-                  >
-                    <Eye className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        if (row.kind === 'scale' && row.record) setSelectedId(row.record.id);
+                        else if (row.supplement) setSelectedSupplement(row.supplement);
+                      }}
+                      aria-label={`查看 ${row.name} 的记录详情`}
+                      className="text-primary-600 hover:text-primary-700 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" />
+                    </button>
+                    {pendingDelete?.key === row.key ? (
+                      <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(row)}
+                          disabled={deleting}
+                          className="rounded bg-danger-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-danger-700 disabled:opacity-60"
+                        >
+                          {deleting ? '删除中…' : '确认删除'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(null)}
+                          disabled={deleting}
+                          className="rounded px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setPendingDelete(row); setSelectedSupplement(null); }}
+                        aria-label={`删除 ${row.name} 的记录`}
+                        title="删除这条记录"
+                        className="text-slate-300 hover:text-danger-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

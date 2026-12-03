@@ -1,5 +1,6 @@
 """管理端接口 handler（保留前端响应字段结构，async）。"""
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 from app.core.dates import format_dt
@@ -207,6 +208,51 @@ async def get_admin_supplements(ctx: RequestContext):
         items.append(item)
     return success_response(data={"items": items, "total": count["c"] if count else 0,
                                   "page": page, "pageSize": 50})
+
+
+async def delete_admin_screening(ctx: RequestContext, screening_id: str):
+    """删除筛查管理里的一条筛查记录（按公开 screening_id 编码寻址）。
+
+    只删这条筛查本身：由它派生出的预警属于独立的临床留痕，予以保留；
+    挂在它名下的多模态采集是独立条目，可在多模态列表中单独删除。
+    """
+    code = str(screening_id).strip()
+    if not code:
+        raise HttpError(400, "筛查编号不能为空")
+    row = await db.query_one_a("SELECT id FROM screenings WHERE screening_id = ?", (code,))
+    if not row:
+        raise HttpError(404, "筛查记录不存在")
+    await db.execute_a("DELETE FROM screenings WHERE id = ?", (row["id"],))
+    return success_response(message="删除成功")
+
+
+async def delete_admin_supplement(ctx: RequestContext, supplement_id: str):
+    """删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。"""
+    try:
+        sid = int(supplement_id)
+    except (TypeError, ValueError):
+        raise HttpError(400, "记录 ID 不正确")
+
+    row = await db.query_one_a("SELECT * FROM screening_supplements WHERE id = ?", (sid,))
+    if not row:
+        raise HttpError(404, "记录不存在")
+
+    # 便签
+    await db.execute_a("DELETE FROM supplement_notes WHERE supplement_id = ?", (sid,))
+
+    # 上传的媒体文件（仅当确实在 uploads 目录内；路径校验防止目录穿越）
+    url = (row.get("url") or "").strip()
+    if url.startswith("/uploads/"):
+        try:
+            root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
+            target = os.path.abspath(os.path.join(root, url[len("/uploads/"):]))
+            if target.startswith(root + os.sep) and os.path.isfile(target):
+                os.remove(target)
+        except Exception:
+            pass  # 删文件失败不影响删记录
+
+    await db.execute_a("DELETE FROM screening_supplements WHERE id = ?", (sid,))
+    return success_response(data={"deleted": sid})
 
 
 async def get_admin_alerts(ctx: RequestContext):
