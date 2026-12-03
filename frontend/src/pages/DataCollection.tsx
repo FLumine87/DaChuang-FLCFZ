@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   FileText, Mic, ImageIcon, Upload, Sparkles, Camera,
   Square, Play, Pause, Trash2, CheckCircle2, AlertCircle, X,
-  ClipboardList, Search, ArrowRight,
+  ClipboardList, Search, ArrowRight, Usb,
 } from 'lucide-react';
 import {
   uploadFile,
@@ -11,6 +11,7 @@ import {
   type CollectionAnalysis,
 } from '../services/mockApi';
 import { requestConsent } from '../services/consent';
+import DeviceCapture from '../components/DeviceCapture';
 import ScreeningWorkspace from './ScreeningWorkspace';
 import Retrieval from './Retrieval';
 import { RetainedView } from '../components/RetainedWorkspace';
@@ -40,7 +41,7 @@ async function persistCollection(
    text / audio / image / scale 是**采集**（把近况记下来），
    retrieval 是**检索**（拿这些记录去比对相似样本、看分析结论）。
    合并成一页后，采集完顺手就能检索，不用在两个菜单之间来回跳。 */
-type Tab = 'text' | 'audio' | 'image' | 'scale' | 'retrieval';
+type Tab = 'text' | 'audio' | 'image' | 'scale' | 'retrieval' | 'device';
 type RecordState = 'idle' | 'requesting' | 'recording' | 'stopped';
 
 interface AudioEntry {
@@ -798,7 +799,7 @@ export default function DataCollection() {
   const activeTab: Tab =
     params.get('record') || params.get('paper')
       ? 'scale'
-      : tabParam === 'audio' || tabParam === 'image' || tabParam === 'scale' || tabParam === 'retrieval'
+      : tabParam === 'audio' || tabParam === 'image' || tabParam === 'scale' || tabParam === 'retrieval' || tabParam === 'device'
         ? tabParam
         : 'text';
 
@@ -817,6 +818,7 @@ export default function DataCollection() {
     { id: 'text', label: '文本采集', icon: FileText },
     { id: 'audio', label: '语音采集', icon: Mic },
     { id: 'image', label: '图像采集', icon: ImageIcon },
+    { id: 'device', label: '设备采集', icon: Usb },
     { id: 'scale', label: '量表填写', icon: ClipboardList },
     { id: 'retrieval', label: '检索分析', icon: Search },
   ];
@@ -867,6 +869,7 @@ export default function DataCollection() {
       {/* 检索分析：与采集同页。Retrieval 的根元素是 space-y-6 的普通容器，
           直接嵌进来即可，不需要为它另做一套页面外壳。 */}
       <RetainedView active={activeTab === 'retrieval'}><Retrieval /></RetainedView>
+      <RetainedView active={activeTab === 'device'}><DeviceCapture /></RetainedView>
 
 
     </div>
