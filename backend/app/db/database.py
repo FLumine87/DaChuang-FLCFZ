@@ -473,7 +473,7 @@ def init_db_sync() -> None:
             conn.execute(statement)
         _seed_demo_accounts(conn)
         # 量表模板：个人端提交量表时按 code 查表，表空会报「问卷不存在」。
-        # 这里保证四份量表在每次启动时存在（幂等），与演示播种脚本共用同一份定义。
+        # 启动时补齐个人端的量表模板，保留现有模板及记录。
         from app.db.questionnaires import seed_questionnaires
         seed_questionnaires(conn)
         conn.commit()

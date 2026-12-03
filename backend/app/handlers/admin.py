@@ -1,6 +1,5 @@
 """管理端接口 handler（保留前端响应字段结构，async）。"""
 import json
-import os
 from datetime import datetime, timedelta, timezone
 
 from app.core.dates import format_dt
@@ -8,7 +7,7 @@ from app.core.responses import success_response
 from app.core.exceptions import HttpError
 from app.core.auth import RequestContext
 from app.db import database as db
-from app.services import alert_service
+from app.services import alert_service, screening_service
 from app.engines import get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
 
@@ -239,9 +238,8 @@ async def delete_admin_screening(ctx: RequestContext, screening_id: str):
     if not code:
         raise HttpError(400, "筛查编号不能为空")
     row = await db.query_one_a("SELECT id FROM screenings WHERE screening_id = ?", (code,))
-    if not row:
+    if not row or not await screening_service.delete_screening(row["id"]):
         raise HttpError(404, "筛查记录不存在")
-    await db.execute_a("DELETE FROM screenings WHERE id = ?", (row["id"],))
     return success_response(message="删除成功")
 
 
@@ -252,25 +250,8 @@ async def delete_admin_supplement(ctx: RequestContext, supplement_id: str):
     except (TypeError, ValueError):
         raise HttpError(400, "记录 ID 不正确")
 
-    row = await db.query_one_a("SELECT * FROM screening_supplements WHERE id = ?", (sid,))
-    if not row:
+    if not await screening_service.delete_supplement(sid):
         raise HttpError(404, "记录不存在")
-
-    # 便签
-    await db.execute_a("DELETE FROM supplement_notes WHERE supplement_id = ?", (sid,))
-
-    # 上传的媒体文件（仅当确实在 uploads 目录内；路径校验防止目录穿越）
-    url = (row.get("url") or "").strip()
-    if url.startswith("/uploads/"):
-        try:
-            root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
-            target = os.path.abspath(os.path.join(root, url[len("/uploads/"):]))
-            if target.startswith(root + os.sep) and os.path.isfile(target):
-                os.remove(target)
-        except Exception:
-            pass  # 删文件失败不影响删记录
-
-    await db.execute_a("DELETE FROM screening_supplements WHERE id = ?", (sid,))
     return success_response(data={"deleted": sid})
 
 

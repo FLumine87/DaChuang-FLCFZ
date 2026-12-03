@@ -70,8 +70,7 @@ CASE_ID = "CASE-DEMO-XY"
 # ---------------------------------------------------------------------------
 # 1) 量表模板
 #
-# 量表定义已收敛到 app/db/questionnaires.py（后端启动时自动播种，本脚本不再自带）。
-# 分级阈值见 app/services/screening_assessment.py 的 SPECS / classify_scale_score。
+# 后端启动时也会由 app/db/questionnaires.py 补齐量表。
 # ---------------------------------------------------------------------------
 FREQ4 = [
     {"value": 0, "label": "完全不会"},

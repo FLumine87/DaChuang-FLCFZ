@@ -164,12 +164,12 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
 
     async def test_live_records_do_not_merge_by_name(self):
-        db.execute("INSERT INTO questionnaires (id,code,name,max_score) VALUES(1,'test','test',27)")
+        questionnaire_id = db.execute("INSERT INTO questionnaires (code,name,max_score) VALUES('test','test',27)")
         for i in range(2):
             db.execute(
                 "INSERT INTO screenings(screening_id,name,questionnaire_id,score,max_score,status,screening_date) "
-                "VALUES(?, 'same-name',1,10,27,'completed',?)",
-                (f"test-{i}", f"2026-10-0{i+1}"))
+                "VALUES(?, 'same-name',?,10,27,'completed',?)",
+                (f"test-{i}", questionnaire_id, f"2026-10-0{i+1}"))
         subjects = service.compile_subjects(await service.records_for("live"))
         self.assertEqual(len(subjects), 2)
         self.assertTrue(all(s["delta"] is None for s in subjects))
@@ -236,11 +236,11 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(case["tasks"][0]["state"], "proposed")
 
     async def test_business_case_opens_and_calls_model_without_identifiers(self):
-        db.execute("INSERT INTO questionnaires (id,code,name,max_score) VALUES(1,'test','test',27)")
+        questionnaire_id = db.execute("INSERT INTO questionnaires (code,name,max_score) VALUES('test','test',27)")
         db.execute("INSERT INTO cases(id,case_id,name) VALUES(1,'CASE-TEST','test-person')")
         db.execute(
             "INSERT INTO screenings(screening_id,name,case_id,questionnaire_id,score,max_score,status,screening_date) "
-            "VALUES('SCR-TEST','test-person',1,1,10,27,'completed','2026-10-01')")
+            "VALUES('SCR-TEST','test-person',1,?,10,27,'completed','2026-10-01')", (questionnaire_id,))
         response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
             "summary": "最近一次筛查为黄色预警，需安排复核。",
             "observations": ["得分 10/27"],
