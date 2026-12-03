@@ -19,7 +19,8 @@ const statusLabel: Record<AlertRecord['status'], string> = {
   pending: '待处理', processing: '处理中', resolved: '已解决', closed: '已关闭',
 };
 const inputClass = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
-/** 预警列表每页 4 条：右侧详情拉到与列表同高，整块刚好铺满一屏，不再是一条长滚动 */
+/** 预警列表每页 4 条：详情栏不再与列表等高（否则长文只能在一个几百像素的小窗里滚动），
+ *  改为随内容自然增高、由整页滚动承担，窗口变宽时详情栏同步变宽。 */
 const PAGE_SIZE = 4;
 
 /** 页码列表：总页数 ≤5 全列，否则围绕当前页取 5 个 */
@@ -226,8 +227,7 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
         onClick={() => { setListLoading(true); setReload((value) => value + 1); }}>重试</button>
     </div>}
     <MasterDetail
-      width="md"
-      matchList
+      width="xl"
       list={
         <div className="space-y-3">
           {listLoading && <div className="space-y-3" role="status" aria-label="正在加载预警">
@@ -288,7 +288,7 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
       }
       detail={
         <DetailPanel
-          embedded
+          expand
           selectionKey={selectedId}
           title={selectedId ?? '预警详情'}
           subtitle={detail ? `${detail.name} · ${detail.screeningId || '无关联筛查'}` : selectedRow ? `${selectedRow.name} · ${selectedRow.screeningId || '无关联筛查'}` : undefined}
