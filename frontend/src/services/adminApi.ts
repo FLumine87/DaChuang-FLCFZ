@@ -19,6 +19,8 @@ export interface AdminSupplement {
   screeningId?: string;
   text?: string;
   filename?: string;
+  /** 上传文件地址（/uploads/...）；检索与分析页用它把原文件作为查询输入 */
+  url?: string;
   description?: string;
   createdAt: string;
   analysis?: { level?: string; levelLabel?: string; conclusion?: string; reason?: string; alertId?: string; [key: string]: unknown };
@@ -29,6 +31,17 @@ export async function listAdminSupplements(filters: {
 }): Promise<Page<AdminSupplement>> {
   if (USE_MOCK) return { items: [], total: 0, page: 1, pageSize: 50 };
   return request.get<Page<AdminSupplement>>(`/api/admin/supplements?${params(filters)}`);
+}
+
+/** 采集接口固定 50 条一页；翻完所有页，供需要完整列表的页面使用。 */
+export async function listAllAdminSupplements(): Promise<AdminSupplement[]> {
+  const items: AdminSupplement[] = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const data = await listAdminSupplements({ page });
+    items.push(...data.items);
+    if (data.items.length === 0 || items.length >= data.total) break;
+  }
+  return items;
 }
 
 /** 删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。 */

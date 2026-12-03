@@ -154,11 +154,29 @@ async def get_admin_dashboard(ctx: RequestContext):
 
 
 async def get_admin_screenings(ctx: RequestContext):
+    from app.services.screening_assessment import build_symptom_query
     rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC LIMIT 100")
+    # 检索与分析页的「筛查记录」列表要用真实记录作为检索样例：
+    # 一次取回这批筛查的文本采集，再按 build_symptom_query 的同一口径
+    # 生成自述 + 量表作答的检索式（不含姓名、分数与预警等级）。
+    supplements: dict[str, list] = {}
+    codes = [s.get("screening_id") for s in rows if s.get("screening_id")]
+    if codes:
+        placeholders = ",".join("?" for _ in codes)
+        for sup in await db.query_a(
+            f"SELECT screening_id, kind, text FROM screening_supplements "
+            f"WHERE screening_id IN ({placeholders}) ORDER BY id DESC", codes):
+            supplements.setdefault(sup["screening_id"], []).append(sup)
     items = []
+    # build_symptom_query 在没有可用症状信息时返回这句固定占位话；
+    # 管理端样例列表里把它置空，避免管理员拿一句占位话当检索式。
+    no_text = "心理近况相关参考（本人症状信息尚未提供）"
     for s in rows:
         qn = await db.query_one_a("SELECT name FROM questionnaires WHERE id = ?", (s.get("questionnaire_id"),))
         counselor = await _counselor_name(s.get("counselor_id"))
+        screening = dict(s)
+        screening["questionnaire_name"] = qn["name"] if qn else ""
+        symptom_query = build_symptom_query(screening, supplements.get(s.get("screening_id"), []))
         items.append({
             "id": s.get("screening_id"),
             "name": s.get("name"),
@@ -171,6 +189,7 @@ async def get_admin_screenings(ctx: RequestContext):
             "alertLevel": s.get("alert_level"),
             "date": format_dt(s.get("screening_date") or s.get("created_at")),
             "counselor": counselor or "未分配",
+            "symptomQuery": "" if symptom_query == no_text else symptom_query,
         })
     return success_response(data=items)
 
@@ -202,8 +221,8 @@ async def get_admin_supplements(ctx: RequestContext):
     items = []
     for row in rows:
         item = _supplement_dict(row)
-        # 查询列表只返回记录与分析，文件取用沿用现有权限链路。
-        item.pop("url", None)
+        # 保留 url：检索与分析页要把已上传的语音/图像原文件直接作为查询输入，
+        # 前端经 /uploads 静态地址取回（与管理端其他媒体展示同一条链路）。
         item["name"] = row.get("owner_name") or "未关联账号"
         items.append(item)
     return success_response(data={"items": items, "total": count["c"] if count else 0,

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search, Filter, Eye, ChevronDown, RefreshCw, Trash2 } from 'lucide-react';
 import { type ScreeningRecord } from '../data/adminMockData';
 import { getAdminScreeningRecords, deleteAdminScreeningRecord } from '../../services/mockApi';
-import { listAdminSupplements, deleteAdminSupplement, type AdminSupplement } from '../../services/adminApi';
+import { listAllAdminSupplements, deleteAdminSupplement, type AdminSupplement } from '../../services/adminApi';
 import AdminAlertBadge from '../components/AdminAlertBadge';
 import AdminStatusBadge from '../components/AdminStatusBadge';
 import AdminScreeningDetail from './AdminScreeningDetail';
@@ -26,17 +26,6 @@ interface UnifiedRow {
   date: string;
   record?: ScreeningRecord;
   supplement?: AdminSupplement;
-}
-
-/** 采集接口固定 50 条一页；这里翻完所有页，保证统一列表不会漏记录。 */
-async function loadAllSupplements(): Promise<AdminSupplement[]> {
-  const items: AdminSupplement[] = [];
-  for (let page = 1; page <= 50; page += 1) {
-    const data = await listAdminSupplements({ page });
-    items.push(...data.items);
-    if (data.items.length === 0 || items.length >= data.total) break;
-  }
-  return items;
 }
 
 function supplementLevel(item: AdminSupplement): RiskLevel | '' {
@@ -75,7 +64,7 @@ export default function AdminScreening() {
         setError('');
         const [records, items] = await Promise.all([
           getAdminScreeningRecords(),
-          loadAllSupplements(),
+          listAllAdminSupplements(),
         ]);
         if (alive) {
           setScreeningRecords(records);
