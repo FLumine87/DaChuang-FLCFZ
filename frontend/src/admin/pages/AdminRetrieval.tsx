@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { usePageActive } from '../../services/pageActivity';
 import { Search, Sparkles, Loader2, Camera, ChevronDown, FolderOpen, Mic, Image as ImageIcon, X } from 'lucide-react';
 import { adminSearch, fetchRetrievalMedia, getAdminScreeningRecords } from '../../services/mockApi';
-import { listAllAdminSupplements, type AdminSupplement } from '../../services/adminApi';
+import { getAdminSupplementMedia, listAllAdminSupplements, type AdminSupplement } from '../../services/adminApi';
 import AdminAlertBadge from '../components/AdminAlertBadge';
 import CameraCapture from '../../components/CameraCapture';
 import MultimodalFlowTabs from '../components/MultimodalFlowTabs';
@@ -40,13 +40,6 @@ const SAMPLE_TYPE_STYLE: Record<SampleItem['kind'], string> = {
   image: 'bg-success-50 text-success-600',
 };
 const RISK_LEVELS = ['green', 'yellow', 'orange', 'red'] as const;
-
-/** 档案里的媒体是 /uploads/... 相对路径；跨域部署时补上 API 前缀 */
-function sampleAssetUrl(url: string): string {
-  if (/^(https?:|blob:|data:)/.test(url)) return url;
-  const base = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
-  return `${base}${url}`;
-}
 
 export default function AdminRetrieval() {
   const pageActive = usePageActive();
@@ -251,19 +244,18 @@ export default function AdminRetrieval() {
       return;
     }
     const supplement = item.supplement;
-    if (!supplement?.url) {
+    if (!supplement?.hasMedia) {
       setMediaError('该条采集没有可用的原文件，无法作为查询输入。');
       return;
     }
     setSampleBusy(item.key);
     try {
-      const response = await fetch(sampleAssetUrl(supplement.url));
-      if (!response.ok) throw new Error('原文件读取失败，请稍后重试');
-      const blob = await response.blob();
+      const { content, mimeType } = await getAdminSupplementMedia(supplement.id);
+      const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
       const fallbackExt = item.kind === 'image' ? '.jpg' : '.wav';
       let name = supplement.filename || `${item.kind}-${supplement.id}${fallbackExt}`;
       if (!/\.[a-z0-9]+$/i.test(name)) name += fallbackExt;
-      const file = new File([blob], name, { type: blob.type || undefined });
+      const file = new File([bytes], name, { type: mimeType });
       setQuery(item.query);
       await pickMedia(item.kind, file);
     } catch (error) {

@@ -100,6 +100,7 @@ ROUTES = [
     ("GET", "/api/admin/screenings", admin.get_admin_screenings, "admin"),
     ("DELETE", "/api/admin/screenings/{screening_id}", admin.delete_admin_screening, "admin"),
     ("GET", "/api/admin/supplements", admin.get_admin_supplements, "admin"),
+    ("GET", "/api/admin/supplements/{supplement_id}/media", admin.get_admin_supplement_media, "admin"),
     ("DELETE", "/api/admin/supplements/{supplement_id}", admin.delete_admin_supplement, "admin"),
     ("GET", "/api/admin/alerts", admin.get_admin_alerts, "admin"),
     ("GET", "/api/admin/alerts/{alert_id}", admin.get_admin_alert_detail, "admin"),

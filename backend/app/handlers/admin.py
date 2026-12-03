@@ -1,5 +1,7 @@
 """管理端接口 handler（保留前端响应字段结构，async）。"""
+import base64
 import json
+import mimetypes
 from datetime import datetime, timedelta, timezone
 
 from app.core.dates import format_dt
@@ -10,6 +12,7 @@ from app.db import database as db
 from app.services import alert_service, screening_service
 from app.engines import get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
+from app.handlers.upload import resolve_index_media
 
 
 async def _counselor_name(counselor_id):
@@ -220,12 +223,33 @@ async def get_admin_supplements(ctx: RequestContext):
     items = []
     for row in rows:
         item = _supplement_dict(row)
-        # 保留 url：检索与分析页要把已上传的语音/图像原文件直接作为查询输入，
-        # 前端经 /uploads 静态地址取回（与管理端其他媒体展示同一条链路）。
+        url = item.pop("url", None) or ""
+        item["hasMedia"] = item["kind"] in ("audio", "image") and url.startswith("/uploads/")
         item["name"] = row.get("owner_name") or "未关联账号"
         items.append(item)
     return success_response(data={"items": items, "total": count["c"] if count else 0,
                                   "page": page, "pageSize": 50})
+
+
+async def get_admin_supplement_media(ctx: RequestContext, supplement_id: int):
+    row = await db.query_one_a(
+        "SELECT user_id, kind, url FROM screening_supplements WHERE id = ?", (supplement_id,)
+    )
+    path = resolve_index_media(row["url"] or "", row["user_id"], row["kind"]) if row else None
+    if not path:
+        raise HttpError(404, "采集原文件不可用")
+    limit = 8 * 1024 * 1024
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise HttpError(404, "采集原文件不可用") from exc
+    if not data or len(data) > limit:
+        raise HttpError(400, "请选择大小在 0～8MB 之间的文件")
+    return success_response(data={
+        "content": base64.b64encode(data).decode("ascii"),
+        "mimeType": mimetypes.guess_type(path)[0] or "application/octet-stream",
+    })
 
 
 async def delete_admin_screening(ctx: RequestContext, screening_id: str):
