@@ -149,6 +149,9 @@ class MockHashingEngine(HashingEngineInterface):
         bits = "".join(str(random.randint(0, 1)) for _ in range(64))
         return format(int(bits, 2), "016x")
 
+    def delete_record_sync(self, record_id: str) -> None:
+        """The mock engine only searches its built-in fixtures."""
+
     def stats(self) -> Dict:
         return {
             "source": "mock",
