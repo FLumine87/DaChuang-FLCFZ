@@ -140,11 +140,43 @@ async def run(engine, queries):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="")
+    ap.add_argument("--exclude-dataset", default="",
+                    help="检索时排除该数据集的单元（训练不变）。用于验证"
+                         "新通道是否只进不出：排除后九格若回到基线，"
+                         "说明问题在查询侧覆盖而非对齐本身")
+    ap.add_argument("--seed", type=int, default=42,
+                    help="随机种子（0=不固定）。训练侧有 random.sample 抽样，"
+                         "不固定种子时同一份语料重建会有约 ±2 个百分点的波动，"
+                         "做 A/B 对比时必须固定。")
     args = ap.parse_args()
+
+    # ★ PYTHONHASHSEED 必须在**进程启动前**由环境变量给定，进程内再设无效
+    #   （hash 随机化在解释器初始化时就已定下）。
+    #   不固定它 → 每次进程的 set/dict 迭代顺序不同 → 训练与索引路径不同
+    #   → 同一份语料同一个 random seed 仍会得到不同结果（实测九格差 6 个点）。
+    #   这里检测到未固定就用带该环境变量的命令重启自己。
+    if args.seed and os.environ.get("PYTHONHASHSEED") != str(args.seed):
+        os.environ["PYTHONHASHSEED"] = str(args.seed)
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    if args.seed:
+        import random
+        random.seed(args.seed)
 
     from app.engines import get_hashing_engine
     engine = get_hashing_engine()
     engine._do_initialize()
+    if args.exclude_dataset:
+        # 只从检索侧移除，投影矩阵仍是训练时那份
+        targets = {uid for uid, meta in engine.units.items()
+                   if (meta.get("dataset") or "") == args.exclude_dataset}
+        for uid in targets:
+            try:
+                engine.index.remove(uid)
+            except Exception:
+                pass
+            engine.units.pop(uid, None)
+        print(f"已从检索侧排除 {args.exclude_dataset} 的 {len(targets)} 个单元")
 
     queries = load_queries()
     print(f"查询 {len(queries)} 条（文 {sum(1 for q in queries if q['modality']=='text')} / "

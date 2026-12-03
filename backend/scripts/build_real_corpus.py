@@ -44,7 +44,7 @@ sys.path.insert(0, BACKEND)
 from app.engines.hashing import features as F            # noqa: E402
 from app.engines.hashing import real_features as RF      # noqa: E402
 from scripts.datasets import base as B                   # noqa: E402
-from scripts.datasets import eatd, csemotions, fer2013, avdd_tcmi   # noqa: E402
+from scripts.datasets import eatd, csemotions, fer2013, avdd_tcmi, mmpsy   # noqa: E402
 
 DEFAULT_OUT = os.path.join(BACKEND, "data", "hashing", "real_corpus.db")
 
@@ -56,6 +56,10 @@ DATASET_DIRS = {
     # AVDD-TCMI：华西医院面诊（音+图，医生诊断标签）。根目录下是
     #   <root>/AVDD-TCMI-dataset/{HDS,SDS}/...，用 DACHUANG_ASSETS_ROOT 指向解压后的外层目录
     "avdd": ("AVDD-TCMI", "AVDD-TCMI/extracted"),
+    # MMPsy：Mental-Perceiver 数据集（文本 + 音频 mel 特征 + PHQ-9/GAD-7）。
+    # 根目录下只需 wav_select.json（1.8 MB，含全部文本与量表）；np_data.zip
+    # 分片是音频 mel 特征，T1 阶段不接。
+    "mmpsy": ("MMPsy",),
 }
 
 # Emotion and SDS labels deliberately retain separate namespaces.
@@ -255,17 +259,24 @@ def _normalize_merged(records, sources_key):
 
 def main():
     ap = argparse.ArgumentParser(description="从真实数据集构建跨模态检索语料")
-    ap.add_argument("--dataset", choices=("eatd", "csemotions", "fer", "avdd", "all"),
+    ap.add_argument("--dataset", choices=("eatd", "csemotions", "fer", "avdd", "mmpsy", "all"),
                     default="all",
                     help="构建哪个数据集（默认 all=合并 EATD+CSEMOTIONS+FER2013）")
     ap.add_argument("--with-avdd", dest="with_avdd", action="store_true",
                     help="all 模式下额外接入 AVDD-TCMI（音↔图真同源）")
+    ap.add_argument("--with-mmpsy", dest="with_mmpsy", action="store_true",
+                    help="all 模式下额外接入 MMPsy（PHQ-9/GAD-7 双量表文本语料）")
+    ap.add_argument("--mmpsy-t2", dest="mmpsy_t2", action="store_true",
+                    help="MMPsy 走 T2：接入音频通道（mel 160 维）+ 真同源强约束")
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--queries", type=int, default=120)
     ap.add_argument("--sample-max", type=int, default=0,
                     help="每个数据集最多保留的记录数（0=不限制）")
     ap.add_argument("--csemotions-max-files", type=int, default=0,
                     help="CSEMOTIONS 读取的 parquet 分片数（0=全量 8 个）")
+    ap.add_argument("--mmpsy-sample-max", type=int, default=0,
+                    help="MMPsy 保留的对话段数（0=全量 9417）。只影响 MMPsy，"
+                         "不影响其他数据集的分层采样")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -279,6 +290,10 @@ def main():
     # 是本项目唯一「图像↔音频」的真同源数据，单独成组接入。
     if args.dataset == "all" and args.with_avdd:
         keys.append("avdd")
+    # MMPsy：中学生治疗性对话文本 + PHQ-9/GAD-7 双量表（arXiv:2408.12088，MIT 许可）。
+    # 只接文本（wav_select.json），音频 mel 特征尚未接入，故不声明同源对。
+    if args.dataset == "all" and args.with_mmpsy:
+        keys.append("mmpsy")
 
     all_records, all_units, all_queries = [], [], []
     build_meta = {"extra": {}}
@@ -293,6 +308,11 @@ def main():
         elif key == "avdd":
             res = avdd_tcmi.build(root, rng, sample_max=args.sample_max,
                                    num_queries=0)
+        elif key == "mmpsy":
+            builder = mmpsy.build_t2 if args.mmpsy_t2 else mmpsy.build
+            res = builder(root, rng,
+                          sample_max=(args.mmpsy_sample_max or args.sample_max),
+                          num_queries=0)
         elif key == "csemotions":
             res = csemotions.build(
                 root, rng, sample_max=args.sample_max, num_queries=args.queries,

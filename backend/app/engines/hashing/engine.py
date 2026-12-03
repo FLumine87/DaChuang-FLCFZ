@@ -556,11 +556,18 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         feature 为索引库里存的已抽取特征：命中则直接复用，
         避免每次重训都把几千个图像/语音文件重新解码一遍。
 
+        ★ 文本同样允许使用预存特征（原先只对 image/audio 生效）：
+          MMPsy 的文本用 chinese-bert 句向量（768 维），与主语料的
+          bge 531 维不在同一特征空间，必须各自独立成通道 ——
+          预存特征正是「单元用哪个通道」的唯一依据
+          （通道名 = 模态@特征维度，维度不同即自动分流）。
+          现有语料的文本单元 feature 均为空，故不影响既有行为。
+
         但图像特征有「手工 192 维」与「CNN 1280 维」两种规格，语料里预抽取的
         可能是旧的 192 维 —— 若当前配置要用 CNN，直接复用会让 CNN 开关失效。
         因此图像按当前 HASHING_IMAGE_FEATURE 期望的维度校验，不匹配就重新抽取。
         """
-        if feature and modality in ("image", "audio"):
+        if feature:
             if modality == "image" and media_path and self._image_feature_dim_mismatch(feature):
                 return self._feature_of(modality, text, media_path).get(modality) or list(feature)
             return list(feature)
@@ -847,6 +854,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         path = meta.get("media_path")
         content = meta.get("content") or meta.get("summary") or ""
         cached = meta.get("feature")
+        if cached and modality == "text" and meta.get("source") == "corpus" and meta.get("user_id") is None:
+            return {modality: cached}
         if modality in ("image", "audio") and cached:
             if modality == "image" and path and self._image_feature_dim_mismatch(cached):
                 return {modality: self._feature_of(modality, content, path).get(modality) or cached}
@@ -878,7 +887,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         meta["code"] = code
         if modality in ("image", "audio") and feat.get(modality):
             meta["feature"] = list(feat[modality])
-        elif modality == "text":
+        elif modality == "text" and (meta.get("source") != "corpus" or meta.get("user_id") is not None):
             meta.pop("feature", None)
         # 时间窗只算一次并写回单元：否则重启后重复推算，且 units 里 window 为空
         meta["window"] = window
@@ -1053,6 +1062,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                 "feature": _loads(u.get("feature"), None),
                 "media_meta": _loads(u.get("meta"), None),
                 "dataset": u.get("dataset"),
+                "source": "corpus",
             })
         return True
 
@@ -1446,10 +1456,20 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         balance = (bool(getattr(settings, "HASHING_BALANCE_MODALITIES", True))
                    and not modality_filter and len(self.index.records) > top_k)
 
+        # 仅文字查询的情绪主题参与重排，排除媒体文件名。
+        strong_groups, weak_groups = (
+            F.emotion_target_groups(query)
+            if modality == "text" and not media_path and isinstance(query, str)
+            else ([], [])
+        )
+        rerank = bool(strong_groups or weak_groups)
+        pool_k = max(top_k * 6, 30) if rerank else top_k
+
         if self.window_bank.models:
             # 多窗口路径：每个时间窗用各自的模型编码查询，按表权重融合排序
             items, info = self._multi_window_search(
-                feat, top_k, modality_filter, exclude_ids, allowed, balance)
+                feat, pool_k, modality_filter,
+                exclude_ids, allowed, balance)
             ids = [it["uid"] for it in items]
             sims = [it["sim"] for it in items]
             codes = [it["code"] for it in items]
@@ -1475,7 +1495,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     if present.get(m, 0) == 0:
                         continue
                     mids, msims, minfo = self.index.search(
-                        code, top_k=top_k, modality_filter=m,
+                        code, top_k=pool_k, modality_filter=m,
                         exclude_ids=exclude_ids, query_vec=qvec,
                         allowed_ids=allowed,
                     )
@@ -1486,7 +1506,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     probed_total += minfo["keys_probed"]
                     pool_ids.extend(mids)
                     pool_sims.extend(msims)
-                ids, sims = self._interleave_by_modality(pool_ids, pool_sims, top_k)
+                ids, sims = self._interleave_by_modality(pool_ids, pool_sims, pool_k)
                 info["candidates"] = cand_total
                 info["keys_probed"] = probed_total
                 info["balanced"] = True
@@ -1494,7 +1514,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     {(self.units.get(u) or {}).get("modality", "text") for u in pool_ids})
             else:
                 ids, sims, info = self.index.search(
-                    code, top_k=top_k, modality_filter=modality_filter,
+                    code, top_k=pool_k, modality_filter=modality_filter,
                     exclude_ids=exclude_ids, query_vec=qvec,
                     allowed_ids=allowed,
                 )
@@ -1508,6 +1528,27 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             for hit, it in zip(hits, window_items):
                 hit["explain"]["table_weight"] = round(float(it.get("weight") or 0), 4)
                 hit["explain"]["rank_score"] = round(float(it.get("rank") or 0), 4)
+        if rerank:
+            # 主题权重只改变顺序，筛查仍使用原始相似度。
+            ranked = []
+            for hit in hits:
+                tags = set(hit.get("tags") or [])
+                strong_match = any(tags & group for group in strong_groups)
+                weak_match = any(tags & group for group in weak_groups)
+                hit["theme_match"] = strong_match
+                multiplier = 1.22 if strong_match else (1.08 if weak_match else 0.88)
+                rank = min(1.0, hit["similarity"] * multiplier)
+                priority = 2.0 if strong_match else 0.0
+                ranked.append({"uid": hit["id"], "rank": priority + rank, "hit": hit})
+            ranked.sort(key=lambda item: -item["rank"])
+            unique = {}
+            for item in ranked:
+                hit = item["hit"]
+                key = (hit["record_id"], hit["modality"], hit.get("summary") or "")
+                unique.setdefault(key, item)
+            ranked = list(unique.values())
+            ordered = self._interleave_scored(ranked, top_k) if balance else ranked[:top_k]
+            hits = [item["hit"] for item in ordered]
         if modality in ("audio", "image") and modality_filter in (None, modality) and feat.get(modality):
             # 媒体可先用原始特征做同模态比对，等该时间窗有可用投影后再参与哈希召回。
             fallback = self._unencoded_media_hits(feat[modality], modality, allowed, exclude_ids, top_k, q_themes)

@@ -10,7 +10,8 @@
 不需要 transformers / torch。
 """
 import os
-from typing import List, Optional
+import sys
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -44,12 +45,29 @@ class TextEncoder:
         self.tokenizer = None
         self.dim = 0
         self.available = False
+        # ★ 加载失败的原因要可见。此前三个失败点全部静默 return，
+        #   调用方只能看到「编码器是 None」，无法判断是依赖缺失、模型文件
+        #   丢失还是推理异常 —— 排查时极易误判成算法问题。
+        #   实际踩过：换了 Python 环境，onnxruntime/tokenizers 没装，
+        #   语义特征悄悄从 531 维掉回 275 维的 tf 后端，九格精度从 0.52 掉到 0.13。
+        self.reason = ""
         self._load()
 
     def _load(self):
         if ort is None or Tokenizer is None:
+            missing = []
+            if ort is None:
+                missing.append("onnxruntime")
+            if Tokenizer is None:
+                missing.append("tokenizers")
+            self.reason = ("缺少依赖 " + "、".join(missing) +
+                           "（当前解释器未安装，无法加载 ONNX 语义模型）")
             return
-        if not os.path.exists(self.model_path) or not os.path.exists(self.tokenizer_path):
+        if not os.path.exists(self.model_path):
+            self.reason = f"模型文件不存在: {self.model_path}"
+            return
+        if not os.path.exists(self.tokenizer_path):
+            self.reason = f"分词器文件不存在: {self.tokenizer_path}"
             return
         try:
             self.session = ort.InferenceSession(self.model_path)
@@ -58,10 +76,11 @@ class TextEncoder:
             self.tokenizer.enable_padding(length=None)
             self.dim = int(self.session.get_outputs()[0].shape[-1])
             self.available = True
-        except Exception:
+        except Exception as exc:
             self.session = None
             self.tokenizer = None
             self.available = False
+            self.reason = f"加载失败 {type(exc).__name__}: {exc}"
 
     def encode(self, text: str) -> Optional[List[float]]:
         if not self.available:
@@ -89,6 +108,24 @@ class TextEncoder:
 
 _ENCODER = None
 _TRIED = False
+_WARNED = False
+
+
+def _warn_unavailable(reason: str) -> None:
+    """编码器不可用时打醒目告警（只打一次，避免刷屏）。"""
+    global _WARNED
+    if _WARNED:
+        return
+    _WARNED = True
+    print("=" * 72, file=sys.stderr)
+    print("[HASHING] ⚠ bge 语义编码器不可用：" + (reason or "未知原因"), file=sys.stderr)
+    print("[HASHING]   已回退到 tf 后端（256 哈希桶 + 19 主题 = 275 维，只认字面重合）。",
+          file=sys.stderr)
+    print("[HASHING]   影响：同义改写召不回，检索精度显著下降；"
+          "且索引与查询必须同后端，否则码空间不一致、结果全错。", file=sys.stderr)
+    print("[HASHING]   处置：确认当前解释器已安装 onnxruntime 与 tokenizers，"
+          "且 backend/models/bge-small-zh.onnx 存在，然后重建索引。", file=sys.stderr)
+    print("=" * 72, file=sys.stderr)
 
 
 def get_text_encoder() -> Optional[TextEncoder]:
@@ -97,5 +134,20 @@ def get_text_encoder() -> Optional[TextEncoder]:
         return _ENCODER
     _TRIED = True
     enc = TextEncoder()
-    _ENCODER = enc if enc.available else None
+    if enc.available:
+        _ENCODER = enc
+    else:
+        _ENCODER = None
+        _warn_unavailable(enc.reason)
     return _ENCODER
+
+
+def status() -> Dict:
+    """当前编码器状态，供评测脚本做前置检查（避免静默降级）。"""
+    enc = get_text_encoder()
+    if enc is not None:
+        return {"available": True, "dim": enc.dim, "reason": "",
+                "model": enc.model_path}
+    probe = TextEncoder()
+    return {"available": False, "dim": 0, "reason": probe.reason,
+            "model": probe.model_path}
