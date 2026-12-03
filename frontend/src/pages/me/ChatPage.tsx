@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { stewardApi, streamSteward, useSteward, type ChatRun, type ChatThread } from '../../services/steward';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Send, Sparkles, RefreshCw, AlertTriangle, MessageCircle, MessageCircleHeart, BellRing, Trash2, Plus, PanelLeft, Clock } from 'lucide-react';
+import { Send, Sparkles, RefreshCw, AlertTriangle, MessageCircleHeart, BellRing, Plus, PanelRight, Clock } from 'lucide-react';
 import { api, type ChatTurn, type InferenceRunResult, type DailyCheckinItem } from '../../services/api';
 import { getCurrentSession } from '../../auth/session';
 import { briefErrorMessage, USE_MOCK } from '../../services/http';
@@ -22,12 +23,21 @@ import { withTimeDividers } from '../../services/chatTime';
 import DailyCheckinDialog from '../../components/DailyCheckinDialog';
 import { markCheckinDeclined, markCheckinReplied } from '../../services/dailyCheckinFlags';
 import RoamingBot from '../../components/RoamingBot';
-import { usePageActive } from '../../services/pageActivity';
+import { PageActionsContext, usePageActive } from '../../services/pageActivity';
+import ChatHistoryDrawer from './ChatHistoryDrawer';
+import './chat-workspace.css';
 
 /** 消息结构与本机存储层一致（StoredChatMessage），避免两边各定义一份走样 */
 type ChatMessage = StoredChatMessage;
 
 const WELCOME = '您好，我是您的 AI 心理陪伴助手。愿意的话，我们可以聊聊近况。';
+const compactHistoryQuery = '(max-width: 1023px)';
+const isCompactHistory = () => window.matchMedia(compactHistoryQuery).matches;
+function subscribeToHistoryViewport(listener: () => void) {
+  const viewport = window.matchMedia(compactHistoryQuery);
+  viewport.addEventListener('change', listener);
+  return () => viewport.removeEventListener('change', listener);
+}
 
 /**
  * 新一条欢迎语（带当前时间）。
@@ -68,6 +78,10 @@ export default function ChatPage() {
 
 function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) {
   const pageActive = usePageActive();
+  const actionsSlot = useContext(PageActionsContext);
+  const compactHistory = useSyncExternalStore(subscribeToHistoryViewport, isCompactHistory, () => false);
+  const historyId = useId();
+  const historyToggleRef = useRef<HTMLButtonElement>(null);
   const [threads, setThreads] = useState(() => remote ? [] : readLocalChatThreads(userId));
   const [selected, setSelected] = useState<{ id: string; draft: boolean } | null>(() => {
     if (remote) return null;
@@ -79,10 +93,11 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
   const [listError, setListError] = useState('');
   const [temporaryId, setTemporaryId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
-  const [deleting, setDeleting] = useState<ChatThread | null>(null);
+  const [deletion, setDeletion] = useState<{ thread: ChatThread; compactHistory: boolean } | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const deleting = deletion?.thread;
 
   useEffect(() => {
     if (!remote || !pageActive) return;
@@ -112,18 +127,28 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
   }, [remote, threads, userId]);
 
   useEffect(() => {
-    if (!pageActive && temporaryId) setTemporaryId(null);
-  }, [pageActive, temporaryId]);
+    if (!pageActive) {
+      setTemporaryId(null);
+      setShowHistory(false);
+    }
+  }, [pageActive]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (deleting && dialog && !dialog.open) dialog.showModal();
-  }, [deleting]);
+    if (!pageActive || !deleting || !dialog) return;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [deleting, pageActive]);
+
+  function closeHistory() {
+    setShowHistory(false);
+    requestAnimationFrame(() => historyToggleRef.current?.focus({ preventScroll: true }));
+  }
 
   function choose(thread: { id: string; draft: boolean }) {
     setSelected(thread);
     setTemporaryId(null);
-    setShowHistory(false);
+    if (compactHistory && showHistory) closeHistory();
   }
 
   function recordThread(thread: ChatThread) {
@@ -148,7 +173,7 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
       setSelected(current => current?.id === deleting.id
         ? remaining[0] ? { id: remaining[0].id, draft: false } : newDraft()
         : current);
-      setDeleting(null);
+      setDeletion(null);
       if (remote) setRevision(value => value + 1);
     } catch {
       setDeleteError('删除尚未确认，请检查连接后重试。');
@@ -159,56 +184,54 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
 
   const activeId = temporaryId ?? selected?.id;
   const title = temporaryId ? '临时对话' : threads.find(thread => thread.id === activeId)?.title || '新对话';
-
-  return <div className="chat-fullheight relative mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-3 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-5">
-    <div className="flex items-center justify-between gap-2 lg:hidden">
-      <button type="button" className="ui-button ui-button-secondary" aria-expanded={showHistory} aria-controls="chat-thread-list"
-        onClick={() => setShowHistory(open => !open)}><PanelLeft size={16} /> 对话列表</button>
-      <button type="button" className="ui-button ui-button-primary" disabled={!loaded} onClick={() => choose(newDraft())}><Plus size={16} /> 新建对话</button>
-    </div>
-    <aside id="chat-thread-list" aria-label="对话列表" className={`ui-card min-h-0 shrink-0 flex-col gap-3 p-3 lg:flex ${showHistory ? 'flex' : 'hidden'}`}>
-      <button type="button" className="ui-button ui-button-primary hidden justify-center lg:inline-flex" disabled={!loaded}
-        onClick={() => choose(newDraft())}><Plus size={17} /> 新建对话</button>
-      <button type="button" className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-primary-50 ${temporaryId ? 'bg-primary-50 text-primary-700' : 'text-slate-600'}`}
-        aria-current={temporaryId ? 'page' : undefined} onClick={() => { setTemporaryId(current => current ?? randomId()); setShowHistory(false); }}>
-        <Clock size={16} /> 临时对话
+  const historyOpen = pageActive && showHistory;
+  const tools = (
+    <div className="chat-tools" role="group" aria-label="对话工具">
+      <button type="button" className="chat-tool chat-tool-temporary"
+        aria-current={temporaryId ? 'true' : undefined} onClick={() => setTemporaryId(current => current ?? randomId())}>
+        <Clock size={17} aria-hidden="true" />临时对话
       </button>
-      <div className="border-t border-slate-200 pt-3">
-        <p className="px-2 text-xs font-medium text-slate-500">最近对话</p>
-      </div>
-      <ul className="app-scrollbar m-0 max-h-52 min-h-0 space-y-1 overflow-y-auto p-0 lg:max-h-none">
-        {threads.map(thread => {
-          const name = thread.title || '新对话';
-          const active = thread.id === activeId;
-          return <li key={thread.id} className={`flex min-w-0 items-center gap-0.5 rounded-xl pr-1 ${active ? 'bg-primary-50 text-primary-700' : 'text-slate-600 hover:bg-slate-50'}`}>
-            <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-2.5 text-left text-sm"
-              aria-current={active ? 'page' : undefined} title={name} onClick={() => choose({ id: thread.id, draft: false })}>
-              <MessageCircle size={15} className="shrink-0" /><span className="truncate">{name}</span>
-            </button>
-            <button type="button" className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-700"
-              aria-label={`删除对话：${name}`} onClick={() => { setDeleteError(''); setDeleting(thread); }}><Trash2 size={15} /></button>
-          </li>;
-        })}
-        {!threads.length && <li className="px-2 py-2 text-xs text-slate-500">{loaded ? '还没有保存的对话' : listError ? '暂未读取对话' : '正在读取…'}</li>}
-      </ul>
-    </aside>
-    {activeId && (loaded || temporaryId) ?
-      <ChatConversation key={activeId} threadId={activeId} title={title} userId={userId} remote={remote}
-        draft={Boolean(temporaryId || selected?.draft)} temporary={Boolean(temporaryId)} onSent={recordThread} /> :
-      <div className="ui-card flex min-h-52 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-600">
-        <p role="status">{listError || '正在读取对话…'}</p>
-        {listError && <div className="flex flex-wrap justify-center gap-2">
-          <button type="button" className="ui-button ui-button-secondary" onClick={() => { setListError(''); setRevision(value => value + 1); }}>重试</button>
-          <button type="button" className="ui-button ui-button-secondary" onClick={() => setTemporaryId(randomId())}>临时对话</button>
+      <button ref={historyToggleRef} type="button" className="chat-tool chat-tool-history"
+        aria-expanded={historyOpen} aria-controls={historyOpen ? historyId : undefined}
+        aria-haspopup={compactHistory ? 'dialog' : undefined} onClick={() => historyOpen ? closeHistory() : setShowHistory(true)}>
+        <PanelRight size={17} aria-hidden="true" />对话记录
+      </button>
+      <button type="button" className="chat-tool chat-tool-new" disabled={!loaded} onClick={() => choose(newDraft())}>
+        <Plus size={17} aria-hidden="true" />新建对话
+      </button>
+    </div>
+  );
+
+  return <div className="chat-fullheight chat-workspace" onKeyDown={event => {
+    if (event.key === 'Escape' && historyOpen && !deleting && !event.defaultPrevented) {
+      event.preventDefault();
+      closeHistory();
+    }
+  }}>
+    {pageActive && (actionsSlot ? createPortal(tools, actionsSlot) : tools)}
+    <div className="chat-layout" data-history-open={historyOpen}>
+      {activeId && (loaded || temporaryId) ?
+        <ChatConversation key={activeId} threadId={activeId} title={title} userId={userId} remote={remote}
+          draft={Boolean(temporaryId || selected?.draft)} temporary={Boolean(temporaryId)} onSent={recordThread} /> :
+        <div className="ui-card flex min-h-52 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-600">
+          <p role="status">{listError || '正在读取对话…'}</p>
+          {listError && <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" className="ui-button ui-button-secondary" onClick={() => { setListError(''); setRevision(value => value + 1); }}>重试</button>
+            <button type="button" className="ui-button ui-button-secondary" onClick={() => setTemporaryId(randomId())}>临时对话</button>
+          </div>}
         </div>}
-      </div>}
-    {deleting && <dialog ref={dialogRef} aria-labelledby="chat-delete-title" className="ui-card m-auto w-[calc(100%-2rem)] max-w-md p-6 backdrop:bg-black/30"
-      onCancel={event => { event.preventDefault(); if (!deleteBusy) setDeleting(null); }}>
+      {historyOpen && <ChatHistoryDrawer id={historyId} compact={deletion?.compactHistory ?? compactHistory} threads={threads}
+        activeId={activeId} loading={!loaded} failed={Boolean(listError)} onClose={closeHistory}
+        onSelect={id => choose({ id, draft: false })}
+        onDelete={thread => { setDeleteError(''); setDeletion({ thread, compactHistory }); }} />}
+    </div>
+    {pageActive && deleting && <dialog ref={dialogRef} aria-labelledby="chat-delete-title" className="ui-card m-auto w-[calc(100%-2rem)] max-w-md p-6 backdrop:bg-black/30"
+      onCancel={event => { event.preventDefault(); if (!deleteBusy) setDeletion(null); }}>
       <h3 id="chat-delete-title" className="text-base font-semibold text-slate-800">删除这段对话？</h3>
       <p className="mt-3 text-sm leading-relaxed text-slate-600">将移除「{deleting.title || '新对话'}」及由这段对话形成的长期记忆。删除后无法恢复。</p>
       {deleteError && <p role="alert" className="mt-2 text-sm text-red-700">{deleteError}</p>}
       <div className="mt-5 flex justify-end gap-2">
-        <button type="button" autoFocus className="ui-button ui-button-secondary" disabled={deleteBusy} onClick={() => setDeleting(null)}>取消</button>
+        <button type="button" autoFocus className="ui-button ui-button-secondary" disabled={deleteBusy} onClick={() => setDeletion(null)}>取消</button>
         <button type="button" className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
           disabled={deleteBusy} onClick={() => void removeThread()}>{deleteBusy ? '正在删除…' : '确认删除'}</button>
       </div>

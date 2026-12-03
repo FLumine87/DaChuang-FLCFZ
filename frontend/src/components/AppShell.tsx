@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import RetainedWorkspace from './RetainedWorkspace';
 import { useTheme } from '../hooks/useTheme';
-import { usePageActive } from '../services/pageActivity';
+import { PageActionsContext, usePageActive } from '../services/pageActivity';
 import {
   ArrowUpRight,
   NotebookPen,
@@ -146,6 +146,8 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
   const username =
     getCurrentSession()?.username || (isAdmin ? "管理员" : "个人用户");
   const root = `/${mode}`;
+  const chatPage = location.pathname.replace(/\/$/, '') === `${root}/me/chat`;
+  const [pageActionsSlot, setPageActionsSlot] = useState<HTMLDivElement | null>(null);
   const items: NavigationItem[] = [
     {
       path: `${root}/dashboard`,
@@ -310,6 +312,15 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
      的 .kg-fullheight 高度链）。让位之后，内容区高度 = 视口 − 顶栏 − 24px，
      星图作为该页唯一可伸缩的一块吃掉剩余高度。 */
   const hasOwnHero = (isDashboard && !isAdmin) || location.pathname === `${root}/me/kg`;
+  const breadcrumb = !isDashboard && (
+    <nav aria-label="面包屑" className="flex items-center gap-2 pt-1 text-sm">
+      <Link to={`${root}/dashboard`} className="text-slate-500 transition-colors hover:text-primary-600">
+        {isAdmin ? "管理首页" : "个人首页"}
+      </Link>
+      <ChevronRight className="h-4 w-4 text-slate-400" />
+      <span className="text-slate-700">{active.label}</span>
+    </nav>
+  );
   const results = items.filter((item) =>
     `${item.label}${item.description}`.includes(query.trim()),
   );
@@ -716,21 +727,12 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
               </div>
               {/* 面包屑只在二级页出现。首页上「个人首页 > 个人首页」是同一句话
                   说两遍，标题区已经有了，这里就不必再重复一遍。 */}
-              {!isDashboard && (
-                <nav
-                  aria-label="面包屑"
-                  className="flex items-center gap-2 pt-1 text-sm"
-                >
-                  <Link
-                    to={`${root}/dashboard`}
-                    className="text-slate-500 transition-colors hover:text-primary-600"
-                  >
-                    {isAdmin ? "管理首页" : "个人首页"}
-                  </Link>
-                  <ChevronRight className="h-4 w-4 text-slate-400" />
-                  <span className="text-slate-700">{active.label}</span>
-                </nav>
-              )}
+              {chatPage ? (
+                <div className="chat-page-header-right">
+                  {breadcrumb}
+                  <div ref={setPageActionsSlot} className="chat-page-actions-slot" />
+                </div>
+              ) : breadcrumb}
             </div>
           </div>
           )}
@@ -738,7 +740,9 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
           {/* 管理端所有页面 + 个人端首页显示回到顶部（个人端其余页面内容短，不需要） */}
           {(isAdmin || isDashboard) && <BackToTop />}
           <div className="page-body">
-            <RetainedWorkspace key={`${mode}:${getCurrentSession()?.username ?? ''}`} />
+            <PageActionsContext.Provider value={chatPage ? pageActionsSlot : null}>
+              <RetainedWorkspace key={`${mode}:${getCurrentSession()?.username ?? ''}`} />
+            </PageActionsContext.Provider>
           </div>
           
         </main>
