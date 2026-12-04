@@ -127,6 +127,7 @@ export default function ScreeningDetail({ record, onBack, isExample = false }: P
   const legacyPss = definition?.id === 'PSS-10' && record.questionnaireVersion !== QUESTIONNAIRE_VERSION;
   const result = record.status === 'completed' && !legacyPss ? definition?.scoring(record.score) : undefined;
   const resultLabel = result?.label;
+  const needSupport = resultLabel?.startsWith('重度') || resultLabel?.startsWith('中重度');
   return (
     <div className="space-y-5">
       <button onClick={onBack} className="ui-button"><ArrowLeft className="h-4 w-4" />返回筛查记录</button>
@@ -148,6 +149,10 @@ export default function ScreeningDetail({ record, onBack, isExample = false }: P
         </div>
       </section>
       {definition?.id === 'PHQ-9' && (record.answers?.[9] ?? 0) > 0 && <section className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm leading-6 text-slate-700">第 9 题提示需要独立安全复核，无论总分多少，都建议尽快联系专业人员进一步了解当前情况。</section>}
+      {needSupport && <section aria-label="专业支持" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-slate-700">
+        <h3 className="font-semibold">专业支持</h3>
+        <p className="mt-1">本次量表提示{resultLabel}。建议尽快联系学校心理中心、专业咨询师或医疗机构，带上本次量表结果进一步评估。</p>
+      </section>}
       {record.supplement && (
         <section className="ui-card p-6">
           <h3 className="font-semibold text-slate-800">本次补充记录</h3>

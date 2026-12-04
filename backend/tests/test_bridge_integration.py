@@ -49,7 +49,7 @@ class BridgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hits[0]['media'],'data:image/png;base64,test')
         assessment = build_retrieval_screening('',[api.to_frontend_hit(hit) for hit in hits],modality='image')
         self.assertEqual(assessment['references'][0]['usage'],'screening')
-        self.assertEqual(assessment['level'],'green')
+        self.assertIsNone(assessment['level'])
 
     async def test_all_modalities_keep_three_views_of_one_source(self):
         hits,_,_,_ = await api.perform_search({'modality':'image','top_k':3},viewer=self.viewer)

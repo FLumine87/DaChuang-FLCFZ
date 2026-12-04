@@ -142,6 +142,9 @@ async def update_screening(screening_id: int, data: dict) -> Optional[dict]:
             "UPDATE screenings SET " + ", ".join(sets) + ", updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             params,
         )
+        if {'answers', 'status', 'screening_date'}.intersection(data):
+            from app.services.risk_queue import refresh
+            await refresh(row.get('user_id'), source_id=f'scale:{screening_id}')
     return await get_screening_by_id(screening_id)
 
 
@@ -151,7 +154,13 @@ async def delete_screening(screening_id: int) -> bool:
         return False
     from app.engines import get_hashing_engine
     get_hashing_engine().delete_record_sync(f"scr-{screening_id}")
-    await db.execute_a("DELETE FROM screenings WHERE id = ?", (screening_id,))
+    # Retain the alert and its handling history when its originating screening is removed.
+    await db.batch_a([
+        ("UPDATE alerts SET user_id=COALESCE(user_id,?),screening_id=NULL WHERE screening_id=?", (row.get('user_id'), screening_id)),
+        ("DELETE FROM screenings WHERE id = ?", (screening_id,)),
+    ])
+    from app.services.risk_queue import refresh
+    await refresh(row.get('user_id'))
     return True
 
 
@@ -173,6 +182,8 @@ async def delete_supplement(supplement_id: int, *, user_id: Optional[int] = None
         ("DELETE FROM supplement_notes WHERE supplement_id = ?", (supplement_id,)),
         ("DELETE FROM screening_supplements WHERE id = ?", (supplement_id,)),
     ])
+    from app.services.risk_queue import refresh
+    await refresh(row['user_id'])
     url = (row["url"] or "").strip()
     path = resolve_upload_path(url)
     if path:
@@ -192,19 +203,20 @@ async def complete_screening(screening_id: int, score: int) -> Optional[dict]:
     row = await get_screening_by_id(screening_id)
     if not row:
         return None
-    alert_level = await _calculate_alert_level(row["questionnaire_id"], score)
-    # A low total never hides an endorsed PHQ-9 safety item.
-    from app.services.screening_assessment import _scale_result
+    from app.services.screening_assessment import CHINA_TZ, _scale_result
     scale_result = _scale_result({**row, "status": "completed"})
-    if scale_result and scale_result["safetyStatus"] == "needs_review":
-        alert_level = "orange"
+    if scale_result:
+        score, alert_level = scale_result['score'], scale_result['level']
+    else:
+        alert_level = await _calculate_alert_level(row["questionnaire_id"], score)
     await db.execute_a(
         "UPDATE screenings SET score = ?, status = 'completed', alert_level = ?, "
         "screening_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (score, alert_level, datetime.now(), screening_id),
+        (score, alert_level, datetime.now(CHINA_TZ).isoformat(), screening_id),
     )
     row = await get_screening_by_id(screening_id)
-    await _create_alert_if_needed(row)
+    from app.services.risk_queue import refresh
+    await refresh(row.get('user_id'), source_id=f'scale:{screening_id}')
     await _index_into_hashing({
         "id": f"scr-{row['id']}",
         "record_id": f"scr-{row['id']}",
@@ -221,7 +233,8 @@ async def _calculate_alert_level(questionnaire_id: int, score: int) -> str:
     from app.services.screening_assessment import SPECS, classify_scale_score
     questionnaire = await db.query_one_a("SELECT code FROM questionnaires WHERE id=?", (questionnaire_id,))
     if questionnaire and questionnaire["code"] in SPECS:
-        return classify_scale_score(questionnaire["code"], score)[0]
+        band, _ = classify_scale_score(questionnaire["code"], score)
+        return 'green' if band == 'green' else 'yellow'
     rules = await db.query_a(
         "SELECT * FROM alert_rules WHERE questionnaire_id = ? AND is_active = 1 "
         "ORDER BY priority DESC",
@@ -239,32 +252,6 @@ async def _calculate_alert_level(questionnaire_id: int, score: int) -> str:
     elif score >= 40:
         return "yellow"
     return "green"
-
-
-async def _create_alert_if_needed(screening: dict) -> None:
-    if screening.get("alert_level") not in ("orange", "red"):
-        return
-    alert_id = f"ALT-{uuid.uuid4().hex[:6].upper()}"
-    trigger = f"{screening.get('questionnaire_name') or '量表'} 得分 {screening.get('score')}"
-    alert_row_id = await db.execute_a(
-        "INSERT INTO alerts (alert_id, screening_id, name, level, trigger, description, status, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)",
-        (
-            alert_id, screening["id"], screening["name"], screening["alert_level"],
-            trigger, f"筛查得分触发{screening['alert_level']}级预警",
-        ),
-    )
-    alert = await db.query_one_a("SELECT * FROM alerts WHERE id = ?", (alert_row_id,))
-    if alert:
-        await _index_into_hashing({
-            "id": f"alt-{alert['id']}",
-            "summary": f"{alert['name']}。{alert['trigger'] or ''} {alert['description'] or ''}",
-            "alert_level": alert["level"],
-            "modality": "text",
-            "date": str(alert["created_at"])[:10] if alert["created_at"] else "",
-            # 预警是系统由筛查结果派生的数据，不含新的用户输入，无需再过人工审核
-            "scope": "public",
-        })
 
 
 async def _index_into_hashing(case_data: dict) -> None:

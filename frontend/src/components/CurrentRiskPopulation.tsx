@@ -19,7 +19,7 @@ export default function CurrentRiskPopulation(){
         <div>
           <h2 className="text-base font-semibold text-slate-800">当前综合状态 · 按用户统计</h2>
           <p className="mt-1.5 text-xs leading-5 text-slate-500">
-            采用统一近 30 天评估；历史预警保留事件发生时的等级与处置记录。
+            采用统一近 14 天评估；历史预警保留事件发生时的等级与处置记录。
           </p>
         </div>
         {data && (

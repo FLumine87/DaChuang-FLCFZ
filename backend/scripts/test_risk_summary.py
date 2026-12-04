@@ -1,4 +1,5 @@
 """Unified-risk regression suite: temporary databases, synthetic input, no model/network."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app.config import settings
 from app.core.exceptions import HttpError
 from app.db import database as db
-from app.services import risk_summary as risk, screening_assessment as rules
+from app.services import risk_queue, risk_summary as risk, screening_assessment as rules
 
 
 class RiskTests(unittest.IsolatedAsyncioTestCase):
@@ -73,7 +74,7 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pss_does_not_create_a_yellow_overall_grade(self):
         self.scale('PSS-10',score=40)
-        s=await self.state();self.assertEqual(s['level'],'unknown')
+        s=await self.state();self.assertEqual(s['level'],'green')
         stress = next(item for item in s['dimensions'] if item['code'] == 'PSS-10')
         self.assertIsNotNone(stress['score'])
         self.assertEqual(stress['level'], 'unknown')
@@ -87,6 +88,7 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         state = await self.state()
         self.assertEqual(state['level'], 'green')
         self.assertEqual(state['label'], '正常')
+        self.assertEqual(state['decisions'][0]['missing'], [])
 
     async def test_retrieval_similarity_cannot_prove_low_or_high_risk(self):
         self.media(kind='image',assessment={'analysisMode':'retrieval','level':'green','conclusion':'参考积极'})
@@ -94,23 +96,32 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         self.media(kind='audio',assessment={'analysisMode':'retrieval','level':'red'})
         self.assertEqual((await self.state())['level'],'unknown')
         self.media(kind='text',assessment={'analysisMode':'retrieval','level':'yellow'})
-        self.assertEqual((await self.state())['level'],'yellow')
+        self.assertEqual((await self.state())['level'],'green')
+
+    async def test_duplicate_media_does_not_meet_minimum_assessment_count(self):
+        for day in (0, 1, 2):
+            self.media('开心', days=day)
+        s = await self.state()
+        self.assertEqual(s['coverage']['independent_multimodal'], 1)
+        self.assertEqual(s['level'], 'unknown')
 
     async def test_retrieval_safety_is_not_lost(self):
         self.media(kind='audio',assessment={'analysisMode':'retrieval','level':'red','safetyStatus':'needs_review'})
-        s=await self.state();self.assertEqual(s['level'],'orange');self.assertEqual(s['safety']['status'],'needs_review')
+        s=await self.state();self.assertEqual(s['level'],'unknown');self.assertEqual(s['safety']['status'],'needs_review')
 
     async def test_safety_not_overridden_by_low_new_score_or_ordinary_alert_resolution(self):
         self.scale(score=0,item9=1,days=4);self.scale(score=0,days=0)
         db.execute("INSERT INTO alerts(alert_id,user_id,name,level,status) VALUES ('ALT-TEST',?,'测试','orange','resolved')",(self.uid,))
-        s=await self.state();self.assertEqual(s['level'],'orange');self.assertEqual(len(s['safety']['flags']),1)
+        s=await self.state();self.assertEqual(s['level'],'yellow');self.assertEqual(len(s['safety']['flags']),1)
         flag=s['safety']['flags'][0]
         await risk.review(self.uid,{'item_id':flag['id'],'source_hash':flag['source_hash'],'action':'resolve_safety','note':'合成复核：确认需解除该条历史提示'},999)
-        self.assertEqual((await self.state())['level'],'green')
+        self.assertEqual((await self.state())['safety']['status'],'not_identified')
 
     async def test_direct_current_safety_is_distinct_from_old_unresolved_prompt(self):
         self.media('我现在想伤害自己',days=1)
-        self.assertEqual((await self.state())['level'],'red')
+        current = await self.state()
+        self.assertEqual(current['level'], 'unknown')
+        self.assertTrue(current['safety']['urgent'])
         s=await risk.summary(self.uid,now=self.now+timedelta(days=31))
         self.assertEqual(s['level'],'unknown');self.assertEqual(s['safety']['status'],'needs_review')
         self.assertFalse(s['safety']['flags'][0]['recent'])
@@ -124,11 +135,13 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):self.media('我有些难过',days=0)
         self.assertEqual((await self.state())['level'],'yellow')
         self.media('我很难过',days=1);self.media('我很难过',days=2);self.media('我很开心',days=0)
-        self.assertEqual((await self.state())['level'],'orange')
+        self.assertEqual((await self.state())['level'],'yellow')
 
     async def test_all_modalities_own_text_and_functional_impact(self):
         self.media('严重影响工作，我很焦虑',kind='audio')
-        s=await self.state();self.assertEqual(s['level'],'orange')
+        self.assertEqual((await self.state())['level'], 'unknown')
+        self.media(kind='audio', assessment={'followupAnswers': {'confirmedTranscript': '我很焦虑，严重影响工作'}})
+        s=await self.state();self.assertEqual(s['level'],'yellow')
         self.assertTrue(any('生活影响' in x['text'] for x in s['reasons']))
 
     async def test_owner_isolation_and_cross_user_review_rejection(self):
@@ -174,7 +187,9 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('level',s['ai']['findings'][0])
         item=s['ai']['findings'][0]
         await risk.review(self.uid,{'item_id':item['id'],'source_hash':item['source_hash'],'action':'confirm_finding','note':'合成人工确认生活影响线索'},999)
-        self.assertEqual((await self.state())['level'],'orange')
+        confirmed = await self.state()
+        self.assertEqual(confirmed['level'], 'unknown')
+        self.assertEqual(confirmed['ai']['findings'][0]['status'], 'confirm_finding')
 
     async def test_source_edit_delete_and_prompt_version_invalidate_ai(self):
         _,sid=self.media('最初的合成原文');await self.grant()
@@ -227,6 +242,7 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         from app.services import agent_workspace,case_service
         from app.handlers.admin import _admin_case_dict
         _,sid=self.scale(score=0)
+        self.media('我近期没有情绪低落')
         case=db.query_one('SELECT * FROM cases WHERE case_id=?',(self.case,))
         personal=await self.state()
         item=await _admin_case_dict(case,[])
@@ -254,7 +270,154 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_safety_after_six_thousand_characters_is_not_skipped(self):
         self.media('普通的合成文字。'*1000+'我现在想伤害自己')
-        self.assertEqual((await self.state())['level'],'red')
+        self.assertTrue((await self.state())['safety']['urgent'])
+
+    async def test_severe_lone_scale_and_wrong_domain_stay_yellow(self):
+        self.scale(score=20)
+        severe = await self.state()
+        self.assertEqual(severe['level'], 'yellow')
+        self.assertEqual(severe['decisions'][0]['scale']['severity'], '重度症状')
+        self.scale('GAD-7', score=17)
+        for day, detail in enumerate(('入睡困难', '早醒', '夜间醒来')):
+            self.media(f'我持续两周{detail}，严重影响学习', days=day)
+        result = await self.state()
+        self.assertEqual(result['level'], 'yellow')
+        self.assertEqual(result['decisions'][1]['qualifying_days'], 0)
+        self.assertEqual(result['decisions'][2]['qualifying_days'], 3)
+
+    async def test_beijing_14_day_window_and_incomplete_new_scale(self):
+        self.scale('GAD-7', score=13, days=13)
+        _, incomplete = self.scale('GAD-7', score=0)
+        db.execute('UPDATE screenings SET answers=? WHERE id=?', ('{}', incomplete))
+        self.media('我持续一周反复担忧课程', days=13)
+        self.media('我几乎每天感到焦虑', days=0)
+        self.assertEqual((await self.state())['level'], 'orange')
+        tomorrow = self.now.replace(hour=0) + timedelta(days=1)
+        expired = await risk.summary(self.uid, now=tomorrow.astimezone(timezone.utc))
+        self.assertEqual(expired['level'], 'yellow')
+        self.assertIsNone(expired['decisions'][1]['scale'])
+
+    async def test_source_duplicates_and_same_day_submissions_cannot_escalate(self):
+        self.scale('GAD-7', score=17)
+        self.media('我持续两周反复担忧', days=2)
+        self.media('我持续两周反复担忧！', days=1)
+        self.media(kind='audio', assessment={'followupAnswers': {'confirmedTranscript': '我持续两周反复担忧。'}})
+        self.media('我最近每天焦虑', days=2)
+        self.assertEqual((await self.state())['decisions'][1]['qualifying_days'], 1)
+        self.media('我几乎每天紧张', days=1)
+        self.assertEqual((await self.state())['level'], 'orange')
+        self.media('我的同学最近持续三周焦虑，严重影响学习')
+        self.media('我最近焦虑，离买书还有两周')
+        self.media('我最近两周偶尔焦虑')
+        self.assertEqual((await self.state())['decisions'][1]['qualifying_days'], 2)
+
+    async def test_corrected_transcript_links_prior_text_and_duplicate_audio(self):
+        self.scale('GAD-7', score=13)
+        statement = '我持续两周反复担忧课程'
+        self.media(statement, days=3)
+        for day, content in ((2, '我持续两周很焦虑'), (1, statement)):
+            _, sid = self.media(kind='audio', days=day, assessment={'followupAnswers': {'confirmedTranscript': content}})
+            db.execute("UPDATE screening_supplements SET url='/uploads/same-recording' WHERE id=?", (sid,))
+        checked = await self.state()
+        self.assertEqual(checked['decisions'][1]['qualifying_days'], 1)
+        self.assertEqual(checked['level'], 'yellow')
+
+    async def test_reuploaded_photo_only_contributes_one_source_when_user_answers(self):
+        self.scale('ISI', score=22)
+        answers = {'followupAnswers': {'symptomDomain': 'ISI', 'symptomStatus': 'present', 'duration': 'two_weeks_or_more'}}
+        for i in range(2):
+            _, sid = self.media(kind='image', days=i, assessment=answers)
+            url = f'/uploads/photo-{i}'
+            db.execute('UPDATE screening_supplements SET url=? WHERE id=?', (url, sid))
+            db.execute('INSERT INTO risk_media_fingerprints(user_id,file_path,digest) VALUES(?,?,?)', (self.uid, url, 'same-content'))
+        result = await self.state()
+        self.assertEqual(result['decisions'][2]['qualifying_days'], 1)
+        self.assertEqual(result['level'], 'yellow')
+
+    async def test_queue_updates_in_place_and_retains_history_when_deleted(self):
+        from app.core.auth import RequestContext
+        from app.services.notifications import list_notices
+        from app.services.screening_service import delete_supplement
+        staff = db.query_one("SELECT id FROM users WHERE role='admin' AND is_active=1 ORDER BY id LIMIT 1")['id']
+        db.execute('UPDATE cases SET counselor_id=? WHERE case_id=?', (staff, self.case))
+        inbox = RequestContext('GET', '/api/notifications'); inbox.user = {'sub': str(staff), 'role': 'admin'}
+        self.scale('GAD-7', score=13)
+        self.media('我持续一周反复担忧课程', days=2)
+        first, _ = self.media('我几乎每天都焦虑，很难放松', days=1)
+        self.assertEqual((await self.state())['level'], 'orange')
+        with patch.object(settings, 'RISK_ROUTINE_ALERTS_ENABLED', False):
+            self.assertIsNone(await risk_queue.refresh(self.uid, source_id=first, now=self.now))
+        with patch.object(settings, 'RISK_ROUTINE_ALERTS_ENABLED', True):
+            results = await asyncio.gather(*(risk_queue.refresh(self.uid, source_id=first, now=self.now) for _ in range(4)))
+            alert_id = results[0]
+            self.assertIsNotNone(alert_id)
+            self.assertEqual(results, [alert_id] * 4)
+            self.assertEqual([item['path'] for item in (await list_notices(inbox))['items']], [f'/admin/alerts?alert={alert_id}'])
+            self.scale('GAD-7', score=17, days=0)
+            scale = db.query_one('SELECT MAX(id) AS id FROM screenings')['id']
+            # The more recent complete result on this day supersedes the earlier one.
+            db.execute('UPDATE screenings SET screening_date=? WHERE id=?', ((self.now + timedelta(minutes=1)).isoformat(), scale))
+            third, sid = self.media('我持续两周难以控制担忧，严重影响学习')
+            red = await self.state()
+            self.assertEqual(red['level'], 'red')
+            self.assertEqual(await risk_queue.refresh(self.uid, source_id=third, now=self.now), alert_id)
+            self.assertEqual(db.query_one('SELECT COUNT(*) AS n FROM risk_review_tasks')['n'], 1)
+            self.assertEqual((await list_notices(inbox))['unread'], 1)
+            self.assertEqual(db.query_one('SELECT level FROM alerts WHERE alert_id=?', (alert_id,))['level'], 'red')
+            with patch('app.engines.get_hashing_engine'):
+                await delete_supplement(sid, user_id=self.uid)
+            self.assertEqual((await self.state())['level'], 'orange')
+            live = db.query_one(f'SELECT {risk_queue.CURRENT_LEVEL} AS level FROM alerts a '
+                                'JOIN risk_review_tasks t ON t.alert_id=a.alert_id WHERE a.alert_id=?', (alert_id,))
+            self.assertEqual(live['level'], 'orange')
+            with patch('app.engines.get_hashing_engine'):
+                await delete_supplement(int(first.split(':')[1]), user_id=self.uid)
+            self.assertEqual((await self.state())['level'], 'yellow')
+            retained = db.query_one('SELECT current FROM risk_review_tasks WHERE alert_id=?', (alert_id,))
+            self.assertEqual(retained['current'], 0)
+            self.assertEqual((await list_notices(inbox))['unread'], 0)
+
+    async def test_safety_queue_is_independent_and_resolved_once(self):
+        from app.services.alert_service import update_alert
+        admin = db.query_one("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1")['id']
+        self.scale(item9=1)
+        prior, _ = self.media('我以前有自杀想法，目前没有这种想法。')
+        direct, _ = self.media('我此刻有自伤念头，需要帮助。')
+        self.assertEqual((await self.state())['level'], 'yellow')
+        urgent = await risk_queue.refresh(self.uid, source_id=direct, now=self.now)
+        self.assertIsNotNone(urgent)
+        self.assertEqual(await risk_queue.refresh(self.uid, source_id=direct, now=self.now), urgent)
+        self.assertNotEqual(await risk_queue.refresh(self.uid, source_id=prior, now=self.now), urgent)
+        queue = db.query('SELECT a.id,a.alert_id,a.level,t.track FROM alerts a JOIN risk_review_tasks t ON a.alert_id=t.alert_id')
+        self.assertEqual(len(queue), 3)
+        self.assertTrue(all(row['track'] == 'safety' for row in queue))
+        urgent_task = next(row for row in queue if row['alert_id'] == urgent)
+        self.assertEqual(urgent_task['level'], 'red')
+        await update_alert(urgent_task['id'], {'status': 'processing'}, admin)
+        for _ in range(2):
+            await update_alert(urgent_task['id'], {'status': 'resolved', 'follow_up_notes': '合成测试已核实'}, admin)
+        self.assertFalse((await self.state())['safety']['urgent'])
+        self.assertIsNone(await risk_queue.refresh(self.uid, source_id=direct, now=self.now))
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS n FROM alert_events WHERE alert_id=? AND to_status='resolved'", (urgent_task['id'],))['n'], 1)
+
+    async def test_compatible_saved_item_nine_needs_review_even_if_whole_scale_is_incomplete(self):
+        _, sid = self.scale()
+        db.execute('UPDATE screenings SET answers=? WHERE id=?', (json.dumps({'9': 1}), sid))
+        state = await self.state()
+        self.assertEqual(state['level'], 'unknown')
+        self.assertEqual(state['coverage']['incompatible'], 1)
+        self.assertEqual(state['safety']['flags'][0]['kind'], 'scale')
+        self.assertFalse(state['safety']['urgent'])
+
+    async def test_migration_reuses_safety_review_recorded_under_old_rule(self):
+        src, _ = self.scale(item9=1)
+        ledger = next(item for item in await risk.sources(self.uid) if item['id'] == src)
+        old_hash = ledger['legacy_safety_hash']
+        old_id = 'safety:' + risk.digest([src, old_hash, 'scale'])[:24]
+        db.execute('INSERT INTO risk_reviews(user_id,item_id,source_hash,action,note,actor_id,created_at) VALUES (?,?,?,?,?,?,?)',
+                   (self.uid, old_id, old_hash, 'resolve_safety', '旧版复核已完成', 1, self.now.isoformat()))
+        self.assertEqual((await self.state())['safety']['flags'][0]['status'], 'resolved')
+        self.assertIsNone(await risk_queue.refresh(self.uid, source_id=src, now=self.now))
 
 
 if __name__=='__main__':unittest.main()

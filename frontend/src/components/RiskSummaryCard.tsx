@@ -42,6 +42,7 @@ const flagLabels: Record<string, string> = {
   historical: '既往安全相关线索',
   scale: '量表安全相关条目',
   saved: '已保存的安全复核提示',
+  unclear: '安全相关表达需要澄清',
 };
 
 export function RiskBadge({ level }: { level: RiskLevel }) {
@@ -161,6 +162,12 @@ export default function RiskSummaryCard({
       {/* 左侧实色条：一眼看到强度，又不让整块背景变重 */}
       {!column && <span aria-hidden="true" className={`absolute left-0 top-0 h-full w-1 ${accents[data.level] || accents.unknown}`} />}
 
+      {recentFlags.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        <p className="font-semibold">{recentFlags.some((flag) => flag.urgent) ? '安全线索待及时核实' : '安全线索待核实'}</p>
+        <p className="mt-1">{caseId ? '请在安全线索队列查看并安排核实。' : recentFlags.some((flag) => flag.urgent)
+          ? '请现在联系可信任的人或专业人员获得支持。' : '建议尽快与专业人员沟通，核实当前情况。'}</p>
+        {caseId && <Link className="mt-1 inline-block underline" to="/admin/alerts?track=safety">查看安全线索队列</Link>}
+      </div>}
       {column ? (
         <>
           <p className="text-[15px] font-semibold text-slate-700">近期综合风险</p>
@@ -174,7 +181,7 @@ export default function RiskSummaryCard({
                 {riskLabels[data.level]}
               </h3>
             </div>
-            <p className="mt-2 text-[12.5px] text-slate-400">筛查参考 · 近30天 · {data.coverage.records}条筛查</p>
+            <p className="mt-2 text-[12.5px] text-slate-400">近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录</p>
             <p className="mt-4 text-[13px] leading-6 text-slate-500">{riskOverview(data)}</p>
           </div>
         </>
@@ -186,7 +193,7 @@ export default function RiskSummaryCard({
                 近期综合风险{!summaryOnly && '（筛查参考）'}
                 <span
                   className="cursor-help opacity-60"
-                  title="综合近 30 天的量表与多模态记录得出，用于提示关注程度，不等同于诊断，也不替代专业评估。"
+                  title="按近期同一方向的量表和本人记录安排人工复核，门槛为项目试行规则。"
                 >
                   ⓘ
                 </span>
@@ -197,7 +204,7 @@ export default function RiskSummaryCard({
               </h3>
             </div>
             <span className="shrink-0 rounded-full bg-white/60 px-2 py-0.5 text-[11px] opacity-70">
-              近30天 · {data.coverage.records}条筛查
+              近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录
             </span>
           </div>
           <p className="mt-2 text-xs leading-6 opacity-90">{riskOverview(data)}</p>
@@ -218,6 +225,22 @@ export default function RiskSummaryCard({
               覆盖{data.coverage.dimension_count}/{data.dimensions.length}个量表维度；缺少的维度不等同于正常。
             </p>
 
+            {data.decisions && <ul aria-label="综合判定依据" className="grid gap-2 sm:grid-cols-2">
+              {data.decisions.map((decision) => {
+                const reference = data.evidence.find((item) => item.id === decision.scale?.source_id)?.reference;
+                return <li key={decision.code} className="rounded-lg border border-current/10 bg-white/70 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <strong>{decision.label}</strong><RiskBadge level={decision.level} />
+                  </div>
+                  {decision.scale && <p className="mt-1">{decision.code} · {decision.scale.score}/{decision.scale.max_score} 分 · {decision.scale.severity}</p>}
+                  {decision.level !== 'unknown' && decision.level !== 'green' && <p className="mt-1">符合联合复核条件的记录 {decision.qualifying_days} 天</p>}
+                  {decision.qualifying_days > 0 && <p className="mt-1 opacity-70">{decision.record_days.filter((item) => item.weight >= 2).map((item) => item.date).join('、')}</p>}
+                  {!!decision.missing.length && <p className="mt-1 opacity-70">{decision.missing.join('。')}。</p>}
+                  {caseId && decision.scale && <p className="mt-1 opacity-70">量表版本 {decision.scale.version}</p>}
+                  {!caseId && decision.scale?.weight === 3 && reference && <Link className="mt-2 inline-block underline" to={`/personal/records?record=${encodeURIComponent(reference)}`}>查看量表和专业支持建议</Link>}
+                </li>;
+              })}
+            </ul>}
             <div className="grid gap-2 sm:grid-cols-2">
               {data.dimensions.map((d) => (
                 <div key={d.code} className="rounded-lg bg-white/70 p-2.5">
@@ -228,8 +251,8 @@ export default function RiskSummaryCard({
                     {d.score === undefined ? '资料不足' : `${d.score}/${d.max_score} · ${d.severity}`}
                     {d.trend ? ` · ${d.trend.label} ${Math.abs(d.trend.delta)} 分` : ''}
                   </p>
-                  {d.code === 'PSS-10' && (
-                    <p className="mt-1 opacity-65">压力是连续分数，不设置诊断界值，也不单凭总分决定综合等级。</p>
+                  {d.score !== undefined && ['PSS-10', 'PSQI', 'UCLA-3', 'SAS'].includes(d.code) && (
+                    <p className="mt-1 opacity-65">用于了解该方面的分数与变化，综合升档权重为 0。</p>
                   )}
                 </div>
               ))}

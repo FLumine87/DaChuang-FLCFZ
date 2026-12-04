@@ -15,6 +15,8 @@ export interface ScreeningRecord {
 }
 
 export interface AlertRecord {
+  reviewTrack?: 'routine' | 'safety' | null;
+  staleEvidence?: boolean;
   id: string;
   screeningId: string;
   name: string;

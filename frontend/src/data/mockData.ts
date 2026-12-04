@@ -99,6 +99,8 @@ export interface PersonalScreeningRecord {
 export type ScreeningRecord = PersonalScreeningRecord;
 
 export interface WarningEvent {
+  reviewTrack?: 'routine' | 'safety' | null;
+  staleEvidence?: boolean;
   id: string;
   level: AlertLevel;
   title: string;

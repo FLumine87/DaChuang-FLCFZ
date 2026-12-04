@@ -11,6 +11,7 @@ import AdminStatusBadge from '../components/AdminStatusBadge';
 import { MasterDetail, DetailPanel } from '../../components/MasterDetail';
 import UnsavedChangesDialog from '../../components/UnsavedChangesDialog';
 import CurrentRiskPopulation from '../../components/CurrentRiskPopulation';
+import { reviewTaskLabel } from '../../services/riskSummary';
 
 const nextStatus: Record<AlertRecord['status'], AlertRecord['status'] | null> = {
   pending: 'processing', processing: 'resolved', resolved: 'closed', closed: null,
@@ -32,6 +33,8 @@ function pageList(current: number, total: number): number[] {
 
 export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId: string) => void }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const requestedAlert = searchParams.get('alert');
+  const track = searchParams.get('track') ?? '';
   const [keyword, setKeyword] = useState('');
   const [level, setLevel] = useState('');
   const [status, setStatus] = useState('');
@@ -74,12 +77,12 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
 
   useEffect(() => {
     let active = true;
-    listAdminAlerts({ keyword: keyword.trim(), level, status, page, pageSize: PAGE_SIZE })
+    listAdminAlerts({ keyword: keyword.trim(), level, status, track, page, pageSize: PAGE_SIZE })
       .then((items) => { if (active) { setResult(items); setListError(''); } })
       .catch((reason: unknown) => { if (active) { setResult(null); setListError(reason instanceof Error ? reason.message : '加载失败'); } })
       .finally(() => { if (active) setListLoading(false); });
     return () => { active = false; };
-  }, [keyword, level, status, page, reload]);
+  }, [keyword, level, status, track, page, reload]);
 
   useEffect(() => {
     if (!selectedId) { setDetail(null); return; }
@@ -102,6 +105,16 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
     // choose 是稳定的一次性动作，这里只跟随列表结果变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
+
+  useEffect(() => {
+    if (requestedAlert && requestedAlert !== selectedId) {
+      keepDeepLink.current = true;
+      userClosed.current = false;
+      choose(requestedAlert);
+    }
+    // URL changes (including notifications) select an exact alert, even on another page of the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedAlert]);
 
   function choose(id: string) {
     if (id === selectedId) return;
@@ -220,6 +233,15 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
         <option value="">全部处理状态</option>{Object.entries(statusLabel).map(([value, label]) =>
           <option key={value} value={value}>{label}</option>)}
       </select></label>
+      <label className="sm:w-44"><span className="sr-only">复核类型</span><select className={inputClass} value={track}
+        onChange={(event) => {
+          const next = new URLSearchParams(searchParams);
+          if (event.target.value) next.set('track', event.target.value);
+          else next.delete('track');
+          setPage(1); resetAutoSelect(); setSearchParams(next, { replace: true });
+        }}>
+        <option value="">全部复核类型</option><option value="safety">安全线索</option><option value="routine">综合筛查复核</option>
+      </select></label>
       {USE_MOCK && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">演示数据，操作仅在本页有效</span>}
     </div>
     {listError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
@@ -241,10 +263,14 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
               className={'w-full cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-sm transition ' +
                 (selectedId === alert.id ? 'border-primary-500 ring-1 ring-primary-200' : 'border-slate-200 hover:border-primary-300 hover:shadow')}>
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex items-center gap-2"><AdminAlertBadge level={alert.level} />
+                <div className="flex items-center gap-2"><AdminAlertBadge level={alert.level} label={reviewTaskLabel(alert)} />
                   <div><p className="font-medium text-slate-900">{alert.name || '未填写姓名'}</p>
                     <p className="text-xs text-slate-500">{alert.id} · {alert.screeningId || '无关联筛查'}</p></div></div>
-                <AdminStatusBadge status={alert.status} />
+                <div className="flex flex-wrap items-center gap-2">
+                  {alert.reviewTrack === 'safety' && <span className="text-xs font-medium text-rose-700">安全线索</span>}
+                  {alert.staleEvidence && <span className="text-xs text-slate-500">综合依据已变化</span>}
+                  <AdminStatusBadge status={alert.status} />
+                </div>
               </div>
               <p className="mt-2 line-clamp-2 text-sm text-slate-600">{alert.trigger || alert.description || '无触发说明'}</p>
               <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
@@ -292,7 +318,7 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
           selectionKey={selectedId}
           title={selectedId ?? '预警详情'}
           subtitle={detail ? `${detail.name} · ${detail.screeningId || '无关联筛查'}` : selectedRow ? `${selectedRow.name} · ${selectedRow.screeningId || '无关联筛查'}` : undefined}
-          meta={detail ? <AdminAlertBadge level={detail.level} /> : selectedRow ? <AdminAlertBadge level={selectedRow.level} /> : undefined}
+          meta={detail ? <AdminAlertBadge level={detail.level} label={reviewTaskLabel(detail)} /> : selectedRow ? <AdminAlertBadge level={selectedRow.level} label={reviewTaskLabel(selectedRow)} /> : undefined}
           onClose={closeDetail}
           loading={detailLoading}
           error={detailError}
@@ -304,8 +330,14 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
             <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
               <p><span className="text-slate-500">触发原因：</span>{detail.trigger || '未填写'}</p>
               <p><span className="text-slate-500">描述：</span>{detail.description || '未填写'}</p>
+              {detail.reviewEvidence ? <>
+                <p>同方向量表：{detail.reviewEvidence.code} · {detail.reviewEvidence.scale?.score}/{detail.reviewEvidence.scale?.max_score} 分 · {detail.reviewEvidence.scale?.version}</p>
+                <p>有效记录日期：{detail.reviewEvidence.record_days.filter((item) => item.weight >= 2).map((item) => item.date).join('、')}</p>
+                <p>判定规则：{detail.reviewEvidence.rule_version}</p>
+              </> : <>
               <p><span className="text-slate-500">量表：</span>{detail.questionnaire || '无关联量表'}</p>
               <p><span className="text-slate-500">得分：</span>{detail.score == null ? '暂无' : detail.score + ' / ' + (detail.maxScore ?? '—')}</p>
+              </>}
               <p><span className="text-slate-500">创建时间：</span>{detail.createdAt}</p>
               {onOpenCase && !USE_MOCK && detail.screeningId &&
                 <button type="button" className="font-medium text-primary-700 hover:underline"
@@ -365,7 +397,10 @@ export default function AdminAlerts({ onOpenCase }: { onOpenCase?: (screeningId:
       }
       onSave={() => void saveAndLeave()}
       onDiscard={discardAndLeave}
-      onContinue={() => setPendingLeave(null)}
+      onContinue={() => {
+        setPendingLeave(null);
+        if (requestedAlert !== selectedId) setAlertParam(selectedId ?? undefined);
+      }}
     />
   </div>;
 }

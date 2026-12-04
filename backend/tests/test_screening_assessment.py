@@ -59,7 +59,7 @@ class PolicyTests(unittest.TestCase):
         rows += [rows[0]] * 12
         rows += [{"kind": "text", "text": "我很难过", "created_at": (now - timedelta(days=30)).isoformat()}]
         self.assertEqual(service.repeated_negative(rows)["count"], 3)
-        self.assertEqual(service.build_assessment("开心", observations=rows)["level"], "orange")
+        self.assertIsNone(service.build_assessment("开心", observations=rows)["level"])
         self.assertFalse(service.repeated_negative([rows[0]] * 12)["triggered"])
 
     def test_negation_other_people_and_search_are_not_personal_observations(self):
@@ -72,9 +72,10 @@ class PolicyTests(unittest.TestCase):
 
     def test_historical_safety_is_not_current_red(self):
         result = service.build_assessment("去年想死，现在没有这种想法")
-        self.assertEqual(result["level"], "orange")
+        self.assertIsNone(result['level'])
         self.assertEqual(result["safetyStatus"], "needs_review")
-        self.assertEqual(service.build_assessment("我现在想死")["level"], "red")
+        self.assertFalse(result['safetyUrgent'])
+        self.assertTrue(service.build_assessment('我现在想死')['safetyUrgent'])
 
     def test_phq_safety_item_is_independent_of_total(self):
         answers = {str(i): 0 for i in range(1, 10)}
@@ -82,9 +83,12 @@ class PolicyTests(unittest.TestCase):
         result = service.score_questionnaire("PHQ-9", answers)
         self.assertEqual(result["score"], 1)
         self.assertEqual(result["safetyStatus"], "needs_review")
-        self.assertEqual(result["level"], "orange")
+        self.assertEqual(result["level"], "green")
+        self.assertTrue(result['requiresHumanReview'])
         answers = {str(i): 3 for i in range(1, 10)}
-        self.assertEqual(service.score_questionnaire("PHQ-9", answers)["level"], "orange")
+        high = service.score_questionnaire("PHQ-9", answers)
+        self.assertEqual(high['level'], 'yellow')
+        self.assertEqual(high['symptomSeverity'], '重度症状')
 
     def test_pss_raw_options_reverse_exactly_once_and_no_clinical_cutoff(self):
         answers = {str(i): 0 for i in range(1, 11)}
@@ -121,12 +125,12 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(report["recommendations"], suggestions)
         self.assertIn("为个人首页", service.assessment_prompt(assessment, "", personal_home=True))
 
-    def test_significant_impact_and_scale_contradiction_require_review(self):
+    def test_single_significant_impact_retains_conflict_evidence(self):
         scale = {"status": "completed", "questionnaire_code": "PHQ-9", "answers": {str(i): 0 for i in range(1, 10)}}
         result = service.build_assessment("我连续三周每天失眠，无法工作", screening=scale)
         self.assertEqual(result["scaleResult"]["score"], 0)
-        self.assertEqual(result["status"], "needs_human_review")
-        self.assertEqual(result["level"], "orange")
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["level"], "yellow")
         self.assertTrue(result["evidenceConflicts"])
 
     def test_unrelated_scale_does_not_gate_input_analysis(self):
@@ -145,10 +149,10 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(result["scaleResult"])
         self.assertEqual(result["nextAction"]["type"], "finish")
 
-    def test_persistent_personal_distress_can_trigger_review_without_scale(self):
+    def test_persistent_personal_distress_shows_concern_without_a_scale(self):
         result = service.build_assessment("我连续三周每天失眠")
-        self.assertEqual(result["status"], "needs_human_review")
-        self.assertEqual(result["level"], "orange")
+        self.assertEqual(result["status"], "needs_followup")
+        self.assertEqual(result["level"], "yellow")
         self.assertIsNone(result["scaleResult"])
 
     def test_positive_and_media_only_finish_without_forced_scale(self):
@@ -160,7 +164,8 @@ class PolicyTests(unittest.TestCase):
 
     def test_free_text_followup_safety_and_unknown_are_not_ignored(self):
         safety = service.build_assessment("我最近睡不好", hits=[HIT], followup_answers={"sleepPattern": "我现在想死"})
-        self.assertEqual(safety["level"], "red")
+        self.assertIsNone(safety['level'])
+        self.assertTrue(safety['safetyUrgent'])
         unknown = service.build_assessment("我最近睡不好", hits=[HIT], followup_answers={"duration": "unknown", "sleepPattern": "不知道"})
         self.assertIn("duration", unknown["missingFields"])
         self.assertIn("sleepPattern", unknown["missingFields"])
@@ -225,14 +230,15 @@ class PersistedFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(submitted["score"], 12)
             linked = (await personal.personal_retrieval_assessment(self.ctx({"supplementId": sup, "screeningId": submitted["id"]})))["data"]["assessment"]
             self.assertEqual(linked["scaleResult"]["score"], 12)
-            self.assertEqual(linked["status"], "needs_human_review")
+            self.assertEqual(linked["status"], "ready")
+            self.assertEqual(linked["level"], "yellow")
             self.assertEqual(linked["followupAnswers"], answered["followupAnswers"])
             self.assertIn("Q-SLEEP-PATTERN", linked["references"][0]["questionIds"])
             stored = db.query_one("SELECT screening_id,analysis FROM screening_supplements WHERE id=?", (sup,))
             self.assertEqual(stored["screening_id"], submitted["id"])
             self.assertEqual(json.loads(stored["analysis"])["assessment"]["scaleResult"]["score"], 12)
             await personal.personal_retrieval_assessment(self.ctx({"supplementId": sup}))
-            self.assertEqual(db.query_one("SELECT COUNT(*) AS n FROM alerts WHERE trigger=?", (f"筛查证据复核 · 补充#{sup}",))["n"], 1)
+            self.assertEqual(db.query_one("SELECT COUNT(*) AS n FROM alerts")["n"], 0)
             listing = (await personal.get_personal_screenings(self.ctx({})))["data"]
             self.assertEqual(listing[0]["answers"], raw)
             self.assertEqual(listing[0]["questionnaireVersion"], service.QUESTIONNAIRE_VERSION)
@@ -253,7 +259,7 @@ class PersistedFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.query_one("SELECT COUNT(*) AS n FROM screening_supplements")["n"], 0)
 
     async def test_admin_and_personal_scale_rules_agree(self):
-        self.assertEqual(await screening_service._calculate_alert_level(1, 22), "orange")
+        self.assertEqual(await screening_service._calculate_alert_level(1, 22), "yellow")
         self.assertEqual(await screening_service._calculate_alert_level(2, 40), "yellow")
 
     async def test_explicit_empty_screening_unlinks_owned_supplement(self):

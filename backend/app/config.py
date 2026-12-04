@@ -50,6 +50,8 @@ class Settings:
     R2_PUBLIC_BASE_URL: str = ""
 
     ENABLE_MOCK_ENGINES: bool = True
+    # Enable ordinary automated review tasks only after the campus pilot has been reviewed.
+    RISK_ROUTINE_ALERTS_ENABLED: bool = False
 
     # 用户端 RAG 报告是否允许外部模型；管理端「预警研判与处置」不看这个开关，
     # 以账号设置页里存库的模型开关（agent_model_settings）为准。
@@ -205,10 +207,11 @@ class Settings:
         vars/secrets 在 Worker env 上以同名字段暴露（纯字符串）；
         D1/R2 等非字符串绑定不经此处理（见 app.core.runtime）。
         """
-        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING",
+        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING", "RISK_ROUTINE_ALERTS_ENABLED",
                      "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED"}
         for key in (
             "SECRET_KEY", "DEBUG", "ENABLE_MOCK_ENGINES", "AGENT_ALLOW_EXTERNAL_LLM",
+            "RISK_ROUTINE_ALERTS_ENABLED",
             "AGENT_DEMO_DEEPSEEK_ENABLED",
             "AGENT_PSEUDONYM_KEY", "AGENT_RULESET_VERSION",
             "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",

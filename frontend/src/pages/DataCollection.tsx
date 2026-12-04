@@ -13,6 +13,7 @@ import {
 import { requestConsent } from '../services/consent';
 import ScreeningWorkspace from './ScreeningWorkspace';
 import Retrieval from './Retrieval';
+import CurrentSafetyNotice from '../components/CurrentSafetyNotice';
 import { RetainedView } from '../components/RetainedWorkspace';
 import { usePageActive } from '../services/pageActivity';
 
@@ -728,6 +729,7 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
         placeholder="今天感觉……最近睡眠……人际上……"
         className="mt-4 w-full flex-1 min-h-32 p-3 border border-slate-200 rounded-lg text-sm text-slate-700 resize-none focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
       />
+      {!saved && <CurrentSafetyNotice draft={freeText} />}
       <div className="flex flex-wrap items-center justify-between gap-3 mt-auto pt-3">
         <p className="text-xs leading-5 text-slate-500">
           这段文字会保存到您的档案，仅用于自我回顾与检索分析。

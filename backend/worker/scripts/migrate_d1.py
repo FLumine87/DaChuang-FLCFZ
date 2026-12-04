@@ -313,6 +313,13 @@ class Migrator:
         for ddl in KG_DDL:
             self.execute(ddl, note="确保 Agent 知识图谱表存在" if "TABLE" in ddl else None)
 
+    def migrate_review_queue(self) -> None:
+        for filename in ('009_web_notifications.sql', '010_risk_review_tasks.sql'):
+            sql = (WORKER_DIR / 'seed' / filename).read_text(encoding='utf-8')
+            for statement in sql.split(';'):
+                if statement.strip():
+                    self.execute(statement.strip())
+
     def migrate_supplements(self) -> None:
         table = "screening_supplements"
         if not self.table_exists(table):
@@ -530,6 +537,7 @@ class Migrator:
         self.migrate_supplements()
         self.migrate_alerts()
         self.migrate_alert_events()
+        self.migrate_review_queue()
         self.seed_demo_accounts()
         if self.dry_run:
             log(f"dry-run 完成：计划执行 {len(self.actions)} 处变更")

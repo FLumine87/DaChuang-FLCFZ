@@ -15,9 +15,10 @@ from app.config import settings
 from app.core.exceptions import HttpError
 from app.engines.hashing.label_provenance import reference_labels
 from app.services.agent_ai import scrub_pii
-from app.services.screening_assessment import build_assessment, extract_signals
+from app.services import risk_policy
+from app.services.screening_assessment import build_assessment, extract_signals, merge_followups
 
-VERSION = "retrieval-evidence-v1"
+VERSION = "retrieval-evidence-v2"
 MIN_SIMILARITY = .60  # engineering relevance gate, not a clinical threshold
 MAX_REFERENCE_TEXTS = 3
 REFERENCE_TEXT_LIMIT = 240
@@ -28,7 +29,8 @@ POLARITY = {
     "neutral": "neutral", "中性": "neutral", "surprise": "neutral", "playfulness": "positive",
 }
 FIELDS = ("id", "record_id", "recordId", "modality", "similarity", "summary", "tags", "emotion_label",
-          "emotionLabel", "pairing_type", "pairingType", "label_source", "labelSource", "media_meta", "mediaMeta")
+          "emotionLabel", "pairing_type", "pairingType", "label_source", "labelSource", "media_meta", "mediaMeta",
+          "dataset", "label_validity", "labelValidity")
 
 
 def snapshot(query, hits, modality):
@@ -62,7 +64,7 @@ def _public_dataset_unit(unit, record_id):
 
 def reference_texts(assessment, units):
     """Resolve adopted references to short public text excerpts in the current index."""
-    refs = sorted(assessment["references"], key=lambda ref: ref["similarity"], reverse=True)
+    refs = sorted(assessment["references"], key=lambda ref: (ref.get("referenceWeight", 0), ref["similarity"]), reverse=True)
     excerpts, seen = [], set()
     for ref in refs:
         record_id = ref["recordId"]
@@ -90,97 +92,136 @@ def reference_texts(assessment, units):
     return excerpts
 
 
-def build_retrieval_screening(query, hits, *, modality="text", supplement_id=None, observations=None):
-    result = build_assessment("", observations=observations, supplement_id=supplement_id)
-    weights = defaultdict(lambda: defaultdict(float))
-    topics = defaultdict(set)
-    refs, used, modalities = [], [], set()
+REFERENCE_QUESTIONS = {
+    'sleep': ('sleepPattern', 'Q-SLEEP-PATTERN', '近期是否反复入睡困难、夜间醒来或早醒，是否影响日常生活？'),
+    'interest': ('interestChange', 'Q-INTEREST-CHANGE', '近期是否对平时喜欢的活动失去兴趣，持续了多久？'),
+    'low_mood': ('symptomStatus', 'Q-LOW-MOOD', '这是您最近反复出现的情绪低落吗？'),
+    'anxiety': ('symptomStatus', 'Q-ANXIETY', '您近期是否反复感到紧张，或难以控制担忧？'),
+}
+
+
+def build_retrieval_screening(query, hits, *, modality='text', supplement_id=None, observations=None,
+                              previous=None, followup_answers=None):
+    answers = merge_followups((previous or {}).get('followupAnswers'), followup_answers)
+    own_text = query if modality == 'text' else answers.get('confirmedTranscript', '') if modality == 'audio' else ''
+    own_text = '。'.join((own_text, answers.get('sleepPattern', ''), answers.get('interestChange', '')))
+    personal, _ = risk_policy.personal_observations(own_text, answers)
+    result = build_assessment('', observations=observations, supplement_id=supplement_id)
+    candidates, refs = {}, []
     for hit in hits:
-        unit = str(hit.get("id") or "")
-        rid = str(hit.get("record_id") or hit.get("recordId") or unit)
-        if not unit or not rid or rid.startswith(("sup-", "scr-", "alt-", "case-")):
-            continue  # current input / runtime decisions must not echo into evidence
+        unit = str(hit.get('id') or '')
+        rid = str(hit.get('record_id') or hit.get('recordId') or unit)
+        if not unit or not rid or rid.startswith(('sup-', 'scr-', 'alt-', 'case-')):
+            continue
         try:
-            sim = float(hit.get("similarity") or 0)
+            similarity = float(hit.get('similarity') or 0)
         except (ValueError, TypeError):
-            sim = 0
-        if not math.isfinite(sim):
-            sim = 0
-        sim = max(0., min(1., sim))
-        tags = [str(t) for t in hit.get("tags", []) if not str(t).startswith("SDS-")]
-        emotion = str(hit.get("emotion_label") or hit.get("emotionLabel") or "").lower()
+            similarity = 0
+        similarity = max(0., min(1., similarity)) if math.isfinite(similarity) else 0.
+        tags = [str(tag) for tag in hit.get('tags', []) if not str(tag).startswith('SDS-')]
+        emotion = str(hit.get('emotion_label') or hit.get('emotionLabel') or '').lower()
         if not emotion:
-            emotion = next((tag.removeprefix("情绪-") for tag in tags if tag.startswith("情绪-")), "")
+            emotion = next((tag.removeprefix('情绪-') for tag in tags if tag.startswith('情绪-')), '')
         polarity = POLARITY.get(emotion)
-        dimensions = extract_signals(str(hit.get("summary") or "") + "；" + "；".join(tags))["dimensions"]
-        qualified = sim >= MIN_SIMILARITY and bool(polarity or dimensions)
-        mode = str(hit.get("modality") or "text")
-        reason = "低相关或没有可解释标签，不参与初筛汇总"
-        if qualified:
-            # Conflicting views remain visible; three units never become three people.
-            if polarity:
-                weights[rid][polarity] = max(weights[rid][polarity], sim)
-            topics[rid].update(dimensions)
-            modalities.add(mode)
-            used.append(unit)
-            reason = "用于初筛结论：" + "、".join(([emotion] if polarity else []) + dimensions) + "；同记录去重，不沿用风险颜色或量表标签"
-        refs.append({"id": unit, "recordId": rid, "modality": mode, "similarity": sim,
-                     "usage": "screening" if qualified else "candidate", "matchedDimensions": dimensions,
-                     "reason": reason, "questionIds": []})
+        summary = str(hit.get('summary') or '')
+        text_topics = extract_signals(summary)['dimensions']
+        dimensions = extract_signals(summary + '；' + '；'.join(tags))['dimensions']
+        mode = str(hit.get('modality') or 'text')
+        pairing = str(hit.get('pairing_type') or hit.get('pairingType') or '')
+        metadata = hit.get('media_meta') or hit.get('mediaMeta') or {}
+        dataset = hit.get('dataset') or (metadata.get('dataset') if isinstance(metadata, dict) else None)
+        labelled_source = hit.get('label_source') or hit.get('labelSource') or ''
+        traceable = dataset or str(labelled_source).startswith(('EATD-Corpus/', 'AVDD-TCMI/', 'CSEMOTIONS/'))
+        has_original = mode == 'text' or (mode == 'audio' and pairing == 'same_source_text_audio')
+        direct = traceable and has_original and not pairing.startswith('weak') and text_topics
+        weight = (2 if direct else 1) if similarity >= MIN_SIMILARITY and (polarity or dimensions) else 0
+        ref = {'id': unit, 'recordId': rid, 'modality': mode, 'similarity': similarity, 'usage': 'candidate',
+               'referenceWeight': weight, 'matchedDimensions': dimensions, 'questionIds': [],
+               'reason': '低相关或缺少可解释标签' if not weight else '候选参考'}
+        refs.append(ref)
+        if not weight:
+            continue
+        entry = (ref, polarity, text_topics)
+        old = candidates.get(rid)
+        if old is None or (weight, similarity) > (old[0]['referenceWeight'], old[0]['similarity']):
+            if old:
+                old[0].update(referenceWeight=0, reason='同源重复，已采用该来源的较强证据')
+            candidates[rid] = entry
+        else:
+            ref.update(referenceWeight=0, reason='同源重复，已采用该来源的较强证据')
+
     totals = defaultdict(float)
-    for values in weights.values():
-        total = sum(values.values())
-        if total:
-            cap = max(values.values())
-            for key, value in values.items():
-                totals[key] += cap * value / total
+    topics, modalities, question_refs = set(), set(), defaultdict(list)
+    for ref, polarity, text_topics in candidates.values():
+        ref['usage'] = 'screening'
+        ref['reason'] = '可追溯的主题原文，可优先用于选追问' if ref['referenceWeight'] == 2 else '情绪标签或弱配对，仅作参考'
+        if polarity:
+            totals[polarity] += ref['similarity'] * ref['referenceWeight']
+        topics.update(ref['matchedDimensions'])
+        modalities.add(ref['modality'])
+        if ref['referenceWeight'] == 2:
+            for topic in text_topics:
+                if topic in REFERENCE_QUESTIONS:
+                    ref['questionIds'].append(REFERENCE_QUESTIONS[topic][1])
+                    question_refs[topic].append(ref['id'])
+    questions = []
+    for topic, ref_ids in question_refs.items():
+        field, key, prompt = REFERENCE_QUESTIONS[topic]
+        if not answers.get(field):
+            questions.append({'id': key, 'field': field, 'domain': risk_policy.DOMAIN_FOR_SIGNAL[topic],
+                              'prompt': prompt, 'referenceIds': ref_ids, 'triggerRule': 'traceable-reference'})
+
     total = sum(totals.values())
-    shares = {key: round(totals[key] / total, 4) if total else 0 for key in ("positive", "negative", "neutral")}
-    topic_counts = defaultdict(int)
-    for dimensions in topics.values():
-        for dimension in dimensions:
-            topic_counts[dimension] += 1
-    names = {"sleep": "睡眠困扰", "interest": "兴趣下降", "low_mood": "低落情绪", "anger": "愤怒烦躁",
-             "anxiety": "紧张担忧", "energy": "精力不足", "stress": "压力困扰"}
-    matched_topics = [names[key] for key in sorted(topic_counts)]
-    count = len(topics)
-    level, label, status = None, "依据不足", "ready"
-    if not used:
-        conclusion = "本次检索缺少相关且可解释的参考结果，暂不能形成可靠的心理初筛结论。可更换输入或补充同一近况的其他模态。"
-    elif shares["positive"] >= .6 and shares["negative"] < .25 and not matched_topics:
-        level, label = "green", "积极情绪匹配"
-        conclusion = "本次多模态检索以积极情绪参考模式为主，暂未检出明显负性情绪匹配。该结论仅针对本次匹配，不代表已排除心理问题。"
-    elif shares["negative"] >= .6:
-        level, label = "yellow", "负性情绪线索 · 建议关注"
-        conclusion = "本次多模态检索以负性情绪参考模式为主，提示可能存在需要关注的情绪困扰线索。建议结合实际感受持续观察，困扰持续或影响生活时寻求专业支持。"
-    elif shares["positive"] >= .25 and shares["negative"] >= .25:
-        level, label = "yellow", "匹配结果存在分歧"
-        conclusion = "本次检索同时命中积极和负性情绪模式，匹配依据存在分歧，暂不归为单一状态；建议补充同一近况的其他模态以核实。"
+    shares = {key: totals[key] / total if total else 0 for key in ('positive', 'negative', 'neutral')}
+    names = {'sleep': '睡眠困扰', 'interest': '兴趣下降', 'low_mood': '低落情绪', 'anger': '愤怒烦躁',
+             'anxiety': '紧张担忧', 'energy': '精力不足', 'stress': '压力困扰'}
+    matched_topics = [names[key] for key in sorted(topics)]
+    count = len(candidates)
+    if shares['positive'] >= .6 and not matched_topics:
+        label, conclusion = '积极情绪匹配', '本次检索以积极情绪参考模式为主。'
+    elif shares['positive'] >= .25 and shares['negative'] >= .25:
+        label, conclusion = '匹配结果存在分歧', '本次同时匹配到积极和负性情绪参考。'
     elif matched_topics:
-        level, label = "yellow", "心理相关线索 · 建议关注"
-        conclusion = "本次检索集中匹配到" + "、".join(matched_topics) + "相关模式，初步建议关注这些方面；匹配到参考模式不等于已确认本人存在相同症状。"
+        label, conclusion = '相关主题参考', '本次检索匹配到' + '、'.join(matched_topics) + '相关参考。'
+    elif shares['negative'] >= .6:
+        label, conclusion = '负性情绪匹配', '本次检索以负性情绪参考为主，可以结合本人近况进一步核实。'
     else:
-        label = "中性或不明确的匹配"
-        conclusion = "本次检索主要匹配中性或不明确的情绪模式，尚未形成明确的风险指向；可保留本次结果观察变化。"
-    if extract_signals(query)["safetySignal"]:
-        level, label, status = "red", "安全线索待及时复核", "needs_human_review"
-        result["safetyStatus"] = "needs_review"
-        conclusion = "本人输入包含需要及时核实的安全线索，应优先由专业人员评估；检索匹配不能覆盖该线索。"
-    elif result["repeatedNegative"].get("triggered"):
-        level, label, status = "orange", "重复负面记录 · 待复核", "needs_human_review"
-        conclusion += "本人近期多个不同日期的负面记录另达到关注规则，建议人工复核。"
-    distribution = [{"label": name, "support": shares[key]} for key, name in (("positive", "积极"), ("negative", "负性"), ("neutral", "中性"))]
-    result.update({"analysisMode": "retrieval", "queryModality": modality, "level": level, "levelLabel": label,
-        "status": status, "conclusion": conclusion, "questions": [], "missingFields": [], "recommendedScales": [],
-        "screeningId": None, "scaleResult": None, "ruleVersion": VERSION,
-        "references": refs, "retrievalContribution": f"采用{len(used)}个检索单元、按{count}条来源记录去重汇总情绪和心理相关模式，直接形成上方初筛结论。",
-        "nextAction": {"type": "review" if status == "needs_human_review" else "finish", "label": "查看专业复核建议" if status == "needs_human_review" else "保留本次初筛结果，按需补充其他模态观察变化"},
-        "evidence": [{"id": "references", "label": "采用的检索结果", "value": f"{len(used)}个单元 / {count}条来源记录", "source": "本次实际命中，经来源去重"},
-                     {"id": "coverage", "label": "检索模态覆盖", "value": "、".join(sorted(modalities)) or "暂无可用参考", "source": "命中单元，不代表本人同时提交这些模态"},
-                     {"id": "topics", "label": "心理相关参考主题", "value": "、".join(matched_topics) or "未匹配明确的困扰主题", "source": "检索样本内容与标签"},
-                     {"id": "patterns", "label": "参考模式支持占比", "value": "；".join(f"{item['label']} {item['support']:.0%}" for item in distribution), "source": "相似度加权、同记录去重；不是患病概率"}],
-        "trace": [{"step": "本次实际检索", "detail": f"输入模态{modality}；汇总该次返回结果，不重新用文字替代图像或语音检索"},
-                  {"step": "筛选与去重", "detail": f"相关性门槛{MIN_SIMILARITY}，同源记录总权重受限；弱配对不视为本人证据", "referenceIds": used},
-                  {"step": "初筛结论", "detail": "根据参考情绪标签和心理相关模式汇总；不读取量表答案、分数或参考风险颜色"},
-                  {"step": "适用局限", "detail": "工程原型尚未验证临床效度；样本配对及标注质量会影响结论，不能据此确诊或排除疾病"}]})
+        label, conclusion = '资料不足', '本次匹配仅提供有限的情绪或主题参考。'
+    level, status = None, 'ready'
+    if personal:
+        level, label, status = 'yellow', '本人线索 · 建议关注', 'needs_followup' if questions else 'ready'
+        conclusion += ' 本人已报告近期困扰，可按需补充持续时间、频率和生活影响。'
+    else:
+        conclusion += ' 本次个人证据不足，您可以按需补充近况。'
+    safety = risk_policy.safety_observation(own_text)
+    if safety:
+        urgent = safety == 'current'
+        label, status = ('安全线索待及时核实' if urgent else '安全线索待核实'), 'needs_human_review'
+        result['safetyStatus'] = 'needs_review'
+        result['safetyUrgent'] = urgent
+        conclusion = ('本次表达涉及当下的安全线索，请现在联系可信任的人或专业人员获得支持。' if urgent
+                      else '本次表达中有需要澄清的安全线索，建议尽快联系专业人员进一步核实。')
+
+    reference_ids = [entry[0]['id'] for entry in candidates.values()]
+    result.update({
+        'analysisMode': 'retrieval', 'queryModality': modality, 'level': level, 'levelLabel': label,
+        'status': status, 'conclusion': conclusion, 'screeningId': None, 'scaleResult': None, 'ruleVersion': VERSION,
+        'questions': questions, 'missingFields': list(dict.fromkeys(item['field'] for item in questions)),
+        'followupAnswers': answers, 'references': refs, 'referencesUsed': reference_ids,
+        'retrievalContribution': f'采用 {count} 条同源去重参考用于说明匹配主题或选择追问。',
+        'nextAction': {'type': 'review' if status == 'needs_human_review' else 'finish',
+                       'label': '查看安全复核提示' if status == 'needs_human_review' else '可自愿补充本人近况'},
+        'evidence': [
+            {'id': 'references', 'label': '采用的检索来源', 'value': f'{count} 条', 'source': '本次真实命中，按来源去重'},
+            {'id': 'coverage', 'label': '检索模态', 'value': '、'.join(sorted(modalities)) or '暂无参考', 'source': '检索样本的模态'},
+            {'id': 'topics', 'label': '参考主题', 'value': '、'.join(matched_topics) or '暂无明确主题', 'source': '样本原文或标签'},
+            {'id': 'patterns', 'label': '参考情绪分布', 'value': (f'积极 {shares["positive"]:.0%}、负性 {shares["negative"]:.0%}、中性 {shares["neutral"]:.0%}'
+             if total else '暂无可比较的情绪标签'), 'source': '仅统计采用的样本参考'},
+        ],
+        'trace': [
+            {'step': '本次参考', 'detail': f'按原输入模态检索，同源只采用一条，相关性门槛 {MIN_SIMILARITY}。', 'referenceIds': reference_ids},
+            {'step': '参考权重', 'detail': '有主题原文的参考优先用于追问，情绪标签用于匹配说明。两者的综合升档权重均为 0。'},
+            {'step': '本人证据', 'detail': '本人输入及自愿补充的回答用于记录个人线索。系统在档案中按同一维度核对近期证据。'},
+        ],
+    })
     return result

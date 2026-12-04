@@ -199,3 +199,55 @@ CREATE TABLE IF NOT EXISTS screening_supplements (
 );
 CREATE INDEX IF NOT EXISTS ix_screening_supplements_sid ON screening_supplements(screening_id);
 CREATE INDEX IF NOT EXISTS ix_screening_supplements_uid ON screening_supplements(user_id);
+
+-- Website notification state and user action plans (009_web_notifications.sql).
+CREATE TABLE IF NOT EXISTS action_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT,
+    source TEXT NOT NULL DEFAULT 'user',
+    rule_key TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    due_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS ix_action_plans_user ON action_plans(user_id, status);
+CREATE INDEX IF NOT EXISTS ix_action_plans_rule ON action_plans(user_id, rule_key);
+
+CREATE TABLE IF NOT EXISTS web_notification_reads (
+    recipient_id INTEGER NOT NULL,
+    notice_id TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipient_id, notice_id)
+);
+CREATE TABLE IF NOT EXISTS risk_review_notices (
+    id TEXT PRIMARY KEY,
+    recipient_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_notices_recipient ON risk_review_notices(recipient_id, created_at);
+
+CREATE TABLE IF NOT EXISTS risk_review_tasks (
+    alert_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    track TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    latest_day TEXT NOT NULL,
+    valid_until TEXT,
+    current INTEGER NOT NULL DEFAULT 1,
+    evidence TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_tasks_subject ON risk_review_tasks(user_id, track, subject, latest_day);
+CREATE TABLE IF NOT EXISTS risk_task_sync (
+    user_id INTEGER PRIMARY KEY,
+    revision TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_media_fingerprints (
+    user_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (user_id, file_path)
+);

@@ -17,7 +17,7 @@ export async function sendReview(data: { task_id: string; title: string; instruc
 }
 export const staffReviewAction = (item: ReviewRequest, action: 'review' | 'cancel', note: string) =>
   request.put<ReviewRequest>(`/api/admin/reviews/${encodeURIComponent(item.id)}`, { action, version: item.version, note });
-export interface Notice { id: string; request_id: string; message: string; read_at: string | null; created_at: string; path: string }
+export interface Notice { id: string; request_id: string | null; message: string; read_at: string | null; created_at: string; path: string; link_label?: string }
 export async function loadNotices(): Promise<{ unread: number; items: Notice[] }> {
   if (USE_MOCK) return { unread: 0, items: [] };
   return request.get('/api/notifications');
