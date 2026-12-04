@@ -524,7 +524,7 @@ export async function submitScreening(data: {
       maxScore: data.maxScore,
     };
   }
-  /* 上传同意已在提交前的弹窗里确认过；后端仍会再校验一次 consent === true */
+  /* 调用方已确认同意或读取了账号的免确认设置。 */
   return request.post('/api/personal/screenings', { ...data, consent: true });
 }
 
@@ -590,7 +590,7 @@ export async function saveScreeningSupplement(
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     `/api/personal/screenings/${encodeURIComponent(recordId)}/supplement`,
-    supplement,
+    { ...supplement, consent: true },
   );
   return data?.report ?? null;
 }

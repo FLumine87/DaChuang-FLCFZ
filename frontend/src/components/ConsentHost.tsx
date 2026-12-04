@@ -5,7 +5,7 @@ import { getConsentState, settleConsent, subscribeConsent } from '../services/co
 
 /*
  * 同意弹窗宿主：挂在 App 顶层，全局唯一。
- * 提交类操作调用 services/consent 的 requestConsent() 就会弹出来，
+ * 提交类操作调用 requestConsent()，需要逐次确认时才显示弹窗。
  * 用户点「同意并提交」返回 true，「不同意，不提交」返回 false。
  */
 export default function ConsentHost() {
@@ -61,7 +61,7 @@ export default function ConsentHost() {
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] leading-5 text-slate-500">
           不想每次都被询问？可以在「账号设置 → 数据与隐私」开启
           <span className="font-medium text-slate-600">「提交时不再询问」</span>
-          —— 开启后不再询问，也不会提交。
+          ，之后点击提交或选择将检索存入档案时会直接保存。
           <button
             type="button"
             onClick={() => {

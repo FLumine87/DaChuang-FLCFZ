@@ -22,6 +22,7 @@ async function setup(page: Page, history = false, ragResponse: (body: Record<str
   await page.addInitScript((token) => localStorage.setItem('psych_token_persistent', token), `${b64({alg:'HS256'})}.${b64({username:'test',role:'user',exp:9999999999})}.sig`);
   const requests: {path: string; body: Record<string, unknown>}[] = [];
   let saved = 0;
+  let submitWithoutPrompt = false;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const body = route.request().postDataJSON() as Record<string, unknown> || {};
@@ -37,7 +38,10 @@ async function setup(page: Page, history = false, ragResponse: (body: Record<str
       const token = String(body.retrievalToken || 'snapshot-history');
       data = { assessment: assessment(token.includes('text-text') ? 'negative' : 'positive', token, body.supplementId as number | undefined) };
     } else if (path === '/api/personal/rag-report') data = await ragResponse(body);
-    else if (path === '/api/account/consent-prompt') data = {promptDisabled:false};
+    else if (path === '/api/account/consent-prompt') {
+      if (route.request().method() === 'PUT') submitWithoutPrompt = body.submitWithoutPrompt === true;
+      data = {submitWithoutPrompt};
+    }
     else if (path === '/api/v1/steward') {
       await route.fulfill({json:{settings:{enabled:false}}});
       return;
@@ -50,6 +54,42 @@ async function setup(page: Page, history = false, ragResponse: (body: Record<str
   await expect(page.getByPlaceholder(hint)).toBeVisible();
   return { requests, saved:()=>saved };
 }
+
+test('设置开启后检索直接存档，关闭后恢复询问，关闭归档时仅检索', async ({page}) => {
+  const calls = await setup(page);
+  const settings = '/#/personal/settings';
+  const preference = page.getByRole('checkbox', {name:'提交时不再询问（直接提交）', exact:true});
+  const search = async (text: string) => {
+    await page.goto('/#/personal/screening?tab=retrieval');
+    await page.getByPlaceholder(hint).fill(text);
+    await page.getByRole('button', {name:'开始检索', exact:true}).click();
+    await expect(page.getByTestId('retrieval-assessment')).toBeVisible();
+  };
+
+  await page.goto(settings);
+  await expect(preference).not.toBeChecked();
+  await preference.check();
+  await expect(page.getByText('已开启免确认，点击提交后会直接保存。')).toBeVisible();
+  await search('同意直接保存');
+  await expect.poll(calls.saved).toBe(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(calls.requests.find(r=>r.path==='/api/personal/supplements' && r.body.text==='同意直接保存')?.body).toMatchObject({consent:true});
+
+  await page.goto(settings);
+  await expect(preference).toBeChecked();
+  await page.getByRole('checkbox',{name:/送入检索数据/}).uncheck();
+  await search('只做检索');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(calls.saved()).toBe(1);
+
+  await page.goto(settings);
+  await page.getByRole('checkbox',{name:/送入检索数据/}).check();
+  await preference.uncheck();
+  await expect(page.getByText('已恢复每次提交前确认。')).toBeVisible();
+  await search('恢复询问');
+  await page.getByRole('button',{name:'仅检索', exact:true}).click();
+  expect(calls.saved()).toBe(1);
+});
 
 test('检索结果直接形成置顶初筛结论，全程没有量表或追问入口', async ({page}) => {
   const calls = await setup(page);
@@ -371,9 +411,10 @@ for (const modality of ['text', 'audio', 'image'] as const) {
     await expect(consent).toHaveCount(0);
     await expect(card).toHaveCount(0);
     expect(submissions).toHaveLength(0);
+    await page.route('**/api/account/consent-prompt', route => route.fulfill({json:{code:0,data:{submitWithoutPrompt:true}}}));
     await submit.click();
-    await consent.getByRole('button',{name:'同意并提交',exact:true}).click();
     await expect(card.getByRole('heading',{name:'多模态心理筛查结论',exact:true})).toBeVisible();
+    await expect(consent).toHaveCount(0);
     await expect(card.getByText('采集记录的大模型综合结论',{exact:true})).toBeVisible();
     await expect(card.getByTestId('psychological-advice')).toContainText('记录情绪变化并安排适当休息。');
     await expect(page.getByText('本次采集的参考素材',{exact:true})).toBeVisible();
