@@ -1,10 +1,6 @@
 """在 App 里拉起主后端（只监听 127.0.0.1）。
 
-为什么 chdir：
-    后端配置里 DATABASE_URL = "sqlite:///./data/dev.db" 是**相对路径**，
-    .env 也是按包目录去找的。Chaquopy 把 python 源码解到应用私有目录，
-    进程的 CWD 并不是这里 —— 不 chdir 的话数据库找不到、表建不出来，
-    登录会直接 500。所以进 run_server 之前先把工作目录切到本文件所在目录。
+运行目录由 Android 传入，数据库和上传文件写入应用的私有存储。
 
 为什么不用 uvicorn：
     **主后端根本不是 FastAPI**。它是 app/server.py 里基于标准库
@@ -17,7 +13,6 @@
 """
 
 import os
-import sys
 import threading
 import traceback
 
@@ -26,23 +21,18 @@ _LOCK = threading.Lock()
 _LAST_ERROR = ""
 
 
-def _here() -> str:
-    return os.path.dirname(os.path.abspath(__file__))
+def _prepare(storage_dir: str) -> None:
+    """为后端的相对数据库路径设置可写的工作目录。"""
+    runtime_dir = os.path.join(storage_dir, "embedded-backend")
+    os.makedirs(runtime_dir, exist_ok=True)
+    os.chdir(runtime_dir)
 
 
-def _prepare() -> None:
-    """切工作目录 + 把源码目录放进 sys.path（chdir 之后相对导入才成立）。"""
-    here = _here()
-    os.chdir(here)
-    if here not in sys.path:
-        sys.path.insert(0, here)
-
-
-def start(port: int = 8000) -> str:
+def start(port: int, storage_dir: str) -> str:
     """在当前线程启动服务（阻塞，供后台线程调用）。"""
     global _LAST_ERROR
     try:
-        _prepare()
+        _prepare(storage_dir)
         from app.server import run_server
 
         run_server(host="127.0.0.1", port=int(port))
@@ -52,14 +42,14 @@ def start(port: int = 8000) -> str:
         return "error: " + _LAST_ERROR[-400:]
 
 
-def start_background(port: int = 8000) -> str:
+def start_background(port: int, storage_dir: str) -> str:
     """后台线程启动，不阻塞 App 启动。重复调用只启一次。"""
     global _STARTED
     with _LOCK:
         if _STARTED:
             return "already running"
         _STARTED = True
-    threading.Thread(target=start, args=(port,), daemon=True).start()
+    threading.Thread(target=start, args=(port, storage_dir), daemon=True).start()
     return "starting on 127.0.0.1:%d" % port
 
 
@@ -67,9 +57,9 @@ def last_error() -> str:
     return _LAST_ERROR
 
 
-def smoke() -> str:
+def smoke(storage_dir: str) -> str:
     """冒烟测试：不启服务，只确认依赖与后端能 import、能建库。"""
-    _prepare()
+    _prepare(storage_dir)
     msgs = []
     for name in ("numpy", "PIL", "sqlalchemy"):
         try:

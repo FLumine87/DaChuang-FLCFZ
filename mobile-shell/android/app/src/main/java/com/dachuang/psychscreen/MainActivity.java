@@ -55,12 +55,12 @@ public class MainActivity extends BridgeActivity {
                 public void run() {
                     try {
                         Object mod = getModule.invoke(py, "start_server");
-                        Method smoke = mod.getClass().getMethod("callAttr", String.class);
-                        Object smokeOut = smoke.invoke(mod, "smoke");
+                        Method callAttr = mod.getClass().getMethod("callAttr", String.class, Object[].class);
+                        String storageDir = getFilesDir().getAbsolutePath();
+                        Object smokeOut = callAttr.invoke(mod, "smoke", (Object) new Object[]{storageDir});
                         Log.i(TAG, "后端自检: " + String.valueOf(smokeOut));
-                        Object started = mod.getClass()
-                                .getMethod("callAttr", String.class, Object[].class)
-                                .invoke(mod, "start_background", new Object[]{new Object[]{8000}});
+                        Object started = callAttr.invoke(
+                                mod, "start_background", (Object) new Object[]{8000, storageDir});
                         Log.i(TAG, "后端启动: " + String.valueOf(started));
                     } catch (Throwable t) {
                         Log.e(TAG, "后端线程异常", t);
