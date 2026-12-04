@@ -198,6 +198,18 @@ function alertStatusLabel(status: WarningEvent['status']): string {
   return status === 'resolved' ? '已处置' : status === 'tracking' ? '跟踪中' : '待处置';
 }
 
+/** 同一筛查可能挂着多条预警（量表 / 多模态 / 复核），合并成一个汇总徽标，避免一行刷屏 */
+function alertSummaryLabel(list: WarningEvent[]): string {
+  if (list.length === 1) return `预警 · ${alertStatusLabel(list[0].status)}`;
+  const open = list.filter((a) => a.status !== 'resolved').length;
+  return open > 0 ? `预警 ${list.length} 条 · ${open} 条待处置` : `预警 ${list.length} 条 · 均已处置`;
+}
+
+/** 鼠标悬停时仍能看到每一条预警的来源与状态 */
+function alertSummaryTitle(list: WarningEvent[]): string {
+  return list.map((a) => `${a.id} · ${a.title}（${alertStatusLabel(a.status)}）`).join('\n');
+}
+
 export default function Cases() {
   const [screeningRecords, setScreeningRecords] = useState<PersonalScreeningRecord[]>([]);
   const [warningEvents, setWarningEvents] = useState<WarningEvent[]>([]);
@@ -522,18 +534,17 @@ export default function Cases() {
                         <td className={tdCls}>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <AlertBadge level={item.level} size="sm" />
-                            {/* 这次筛查产生的预警，直接附在这一行上 */}
-                            {linked.map((a) => (
+                            {/* 这次筛查产生的预警，合并成一个汇总徽标挂在这一行上 */}
+                            {linked.length > 0 && (
                               <Link
-                                key={a.id}
                                 to="/personal/alerts"
-                                title={`${a.id} · ${a.title}`}
+                                title={alertSummaryTitle(linked)}
                                 className="inline-flex items-center gap-1 text-[11px] font-medium text-danger-600 hover:underline"
                               >
                                 <AlertTriangle className="h-3 w-3" />
-                                预警 · {alertStatusLabel(a.status)}
+                                {alertSummaryLabel(linked)}
                               </Link>
-                            ))}
+                            )}
                           </div>
                         </td>
                         <td className={`${tdCls} whitespace-nowrap text-right`}>

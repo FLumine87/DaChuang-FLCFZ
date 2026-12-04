@@ -1,0 +1,1267 @@
+/* ==========================================================================
+   登录前移动端界面：首页 + 「了解平台」五章 + 登录页共用控件
+   —— 尺度来自 2026-12-04 最新渲染图实测（390×844 @2x）：
+      · 眉标 16px/600/0.2em，起点 y=112，标题起点 y=144（五章齐平）
+      · 章节标题 26px/1.25/600/0.25px；首页标题 30px
+      · 正文 17px/1.82；表单与图示标签 13–14px
+      · 内容左右留白 30px，卡片再外扩 5px（与旧宣传页一致）
+   颜色全部走 index.css 语义令牌，深浅色由 .dark 翻转；
+   背景沿用项目的 <Aurora variant="calm">。
+   ========================================================================== */
+
+.mi-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 100vh;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--color-slate-900);
+  font-family: var(--font-sans);
+  background: var(--color-page);
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mi-home-bar,
+.mi-home-body,
+.mi-login-body,
+.mi-bar,
+.mi-scroll,
+.mi-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.mi-page *,
+.mi-page *::before,
+.mi-page *::after {
+  box-sizing: border-box;
+}
+
+/* :where() 降到 0 权重，避免压过 .mi-panel 等类规则的内边距 */
+.mi-page :where(h1, h2, h3, p, ul, ol, dl, dt, dd) {
+  margin: 0;
+  padding: 0;
+}
+
+.mi-page button {
+  font: inherit;
+  color: inherit;
+}
+
+.mi-page svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* ---------- 品牌标记（与 BrandLogo 的蓝底脉搏图标同源） ---------- */
+
+.mi-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--color-primary-500);
+  color: #fff;
+}
+
+.mi-mark svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.5;
+}
+
+.mi-mark-lg {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.mi-mark-lg svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* ---------- 顶栏小控件（细线小框，命中区 ≥ 44px） ---------- */
+
+.mi-frame-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-slate-600);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.mi-frame-button::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border: 1px solid var(--color-slate-300);
+  border-radius: 9px;
+  pointer-events: none;
+}
+
+.mi-frame-button:hover::before {
+  border-color: var(--color-slate-400);
+}
+
+.mi-frame-button:active::before {
+  background: color-mix(in srgb, var(--color-slate-500) 10%, transparent);
+}
+
+.mi-frame-button:focus-visible {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: 2px;
+}
+
+.mi-action-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--color-slate-300);
+  flex: none;
+}
+
+/* ==========================================================
+   首页
+   ========================================================== */
+
+.mi-home-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 62px;
+  padding: 0 16px;
+}
+
+.mi-home-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 30px calc(28px + env(safe-area-inset-bottom));
+}
+
+/* 内容整体上移：标记块距顶栏 40px，而不是垂直居中 */
+.mi-hero {
+  flex: none;
+  padding-top: 40px;
+}
+
+.mi-hero h1 {
+  margin-top: 26px;
+  font-size: 1.875rem; /* 30px */
+  font-weight: 600;
+  line-height: 1.27;
+  letter-spacing: 0.25px;
+  color: var(--color-slate-900);
+  text-wrap: balance;
+}
+
+.mi-hero p {
+  margin-top: 33px;
+  font-size: 1.0625rem; /* 17px */
+  line-height: 1.82;
+  color: var(--color-slate-600);
+}
+
+/* 轻量插画：放在说明与按钮之间，四边渐隐，高度受控 */
+.mi-hero-art {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 10px 0;
+}
+
+.mi-hero-art img {
+  display: block;
+  width: auto;
+  max-width: min(74%, 280px);
+  max-height: 100%;
+  object-fit: contain;
+  /* closest-side 让渐隐正好落在图片盒子的四边，深色下不会露出矩形硬边 */
+  -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 42%, transparent 100%);
+}
+
+.mi-home-actions {
+  display: grid;
+  gap: 12px;
+  flex: none;
+}
+
+.mi-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 24px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  font-size: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+.mi-btn:active {
+  transform: scale(0.985);
+}
+
+.mi-btn-primary {
+  background: var(--color-primary-500);
+  color: #fff;
+  box-shadow: 0 14px 30px -20px rgba(70, 95, 255, 0.75);
+}
+
+.mi-btn-secondary {
+  background: var(--color-white);
+  color: var(--color-primary-600);
+  border-color: var(--color-slate-200);
+}
+
+.dark .mi-btn-secondary {
+  color: var(--color-primary-300);
+}
+
+/* ==========================================================
+   介绍页骨架
+   ========================================================== */
+
+.mi-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 62px;
+  padding: 0 30px 0 16px;
+  border-bottom: 1px solid var(--color-slate-200);
+}
+
+.mi-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-slate-900);
+}
+
+.mi-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mi-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+}
+
+.mi-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 每章都装得下一屏时切到强制吸附：配合 scroll-snap-stop: always，
+   一次滑动（或一次滚轮/按键）只前进一页，不会一口气滑到底。
+   有章节比视口高（小屏/大字号）时自动退回 proximity，避免卡住看不全。 */
+.mi-scroll.is-paging {
+  scroll-snap-type: y mandatory;
+}
+
+.mi-chapter {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 46px 30px 18px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+/* 眉标槽位固定：没有眉标的「平台简介」也占同样高度，五章标题因此齐平 */
+.mi-kicker {
+  min-height: 22px;
+  margin-bottom: 10px;
+  color: var(--color-primary-500);
+  font-size: 1rem; /* 16px */
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.2em;
+}
+
+.mi-chapter h2 {
+  font-size: 1.625rem; /* 26px */
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.25px;
+  color: var(--color-slate-900);
+  text-wrap: balance;
+}
+
+.mi-lead {
+  margin-top: 23px;
+  font-size: 1.0625rem; /* 17px */
+  line-height: 1.82;
+  color: var(--color-slate-600);
+}
+
+.mi-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.mi-chapter-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 120px;
+  border: 0;
+  background: none;
+  color: var(--color-slate-500);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.mi-chapter-link[data-back] svg {
+  transform: rotate(180deg);
+}
+
+/* ---------- 卡片 ---------- */
+
+.mi-panel {
+  margin-top: 26px;
+  padding: 18px 18px 16px;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 18px;
+  background: var(--color-white);
+  box-shadow: var(--card-shadow, 0 18px 33px -31px rgba(16, 24, 40, 0.42));
+}
+
+.mi-panel h3 {
+  font-size: 0.9375rem; /* 15px */
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-slate-900);
+}
+
+/* 卡片比正文左右各外扩 5px，与旧宣传页的观感一致 */
+.mi-overview-figure,
+.mi-chapter > .mi-panel:not(.mi-checklist) {
+  margin-inline: -5px;
+}
+
+.mi-panel-note {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-slate-200);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-slate-600);
+}
+
+/* 卡片外的补充条目（勾选式小字） */
+.mi-aside {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.mi-aside li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-slate-600);
+}
+
+.mi-aside li svg {
+  margin-top: 3px;
+  color: var(--color-success-600);
+}
+
+/* ---------- 第一章：平台简介 ---------- */
+
+.mi-overview-copy {
+  margin-top: 22px;
+}
+
+/* 第一段紧接标题，只有段与段之间才留 20px（否则首段会被推下 20px） */
+.mi-overview-copy .mi-lead {
+  margin-top: 0;
+}
+
+.mi-overview-copy .mi-lead + .mi-lead {
+  margin-top: 8px;
+}
+
+.mi-overview-figure {
+  display: grid;
+  gap: 14px;
+  margin-top: 26px;
+}
+
+.mi-overview-figure > .mi-panel {
+  margin-top: 0;
+}
+
+.mi-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 14px;
+  list-style: none;
+}
+
+.mi-steps li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 10px;
+  color: var(--color-primary-600);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.dark .mi-steps li {
+  color: var(--color-primary-300);
+}
+
+.mi-step-mark {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 13px;
+  background: var(--color-primary-50);
+  color: inherit;
+}
+
+.mi-step-mark svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.8;
+}
+
+.mi-steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 21px;
+  right: -6px;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--color-slate-400);
+  border-right: 1.5px solid var(--color-slate-400);
+  transform: rotate(45deg);
+}
+
+.mi-steps li > span:last-child {
+  color: var(--color-slate-900);
+  white-space: nowrap;
+}
+
+.mi-inputs ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+  list-style: none;
+}
+
+.mi-inputs li {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 84px;
+  padding: 10px 4px;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 12px;
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
+  font-size: 13px;
+}
+
+.dark .mi-inputs li {
+  background: var(--color-slate-100);
+}
+
+.mi-inputs li svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.7;
+  color: var(--color-primary-600);
+}
+
+.dark .mi-inputs li svg {
+  color: var(--color-primary-300);
+}
+
+/* ---------- 第二章：核心技术 ---------- */
+
+.mi-tech-copy {
+  margin-top: 23px;
+}
+
+.mi-tech-copy p + p {
+  margin-top: 8px;
+}
+
+.mi-tech-figure {
+  margin-top: 32px;
+}
+
+.mi-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+  list-style: none;
+}
+
+.mi-metrics li {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 108px;
+  padding: 14px 6px;
+  border-radius: 12px;
+  background: var(--color-primary-50);
+  text-align: center;
+}
+
+.mi-metrics strong {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-primary-600);
+}
+
+.dark .mi-metrics strong {
+  color: var(--color-primary-300);
+}
+
+.mi-metrics span {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-slate-600);
+}
+
+/* ---------- 第三章：状态评估 ---------- */
+
+.mi-channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+  list-style: none;
+}
+
+.mi-channels li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.mi-channels li:nth-child(1) {
+  color: var(--color-success-600);
+  background: var(--color-success-50);
+}
+
+.mi-channels li:nth-child(2) {
+  color: var(--color-primary-600);
+  background: var(--color-primary-50);
+}
+
+.mi-channels li:nth-child(3) {
+  color: var(--color-orange-600);
+  background: var(--color-orange-50);
+}
+
+.dark .mi-channels li:nth-child(1) {
+  color: #9debc7;
+}
+
+.dark .mi-channels li:nth-child(2) {
+  color: var(--color-primary-300);
+}
+
+.dark .mi-channels li:nth-child(3) {
+  color: #ffd09b;
+}
+
+.mi-scales {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-slate-200);
+}
+
+.mi-scales dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  margin: 12px 0 10px;
+}
+
+.mi-scales dl > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-slate-200);
+}
+
+.mi-scales dt {
+  min-width: 46px;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-slate-900);
+}
+
+.mi-scales dd {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--color-slate-600);
+}
+
+.mi-scales > p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-slate-500);
+}
+
+/* ---------- 第四章：预警处置 ---------- */
+
+.mi-levels {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.mi-levels span {
+  padding: 7px 2px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: nowrap;
+}
+
+[data-level='green'] {
+  color: var(--color-success-600);
+  background: var(--color-success-50);
+}
+
+[data-level='yellow'] {
+  color: var(--color-warning-600);
+  background: var(--color-warning-50);
+}
+
+[data-level='orange'] {
+  color: var(--color-orange-600);
+  background: var(--color-orange-50);
+}
+
+[data-level='red'] {
+  color: var(--color-danger-600);
+  background: var(--color-danger-50);
+}
+
+.dark [data-level='green'] {
+  color: #9debc7;
+}
+
+.dark [data-level='yellow'] {
+  color: #ffe09b;
+}
+
+.dark [data-level='orange'] {
+  color: #ffd09b;
+}
+
+.dark [data-level='red'] {
+  color: #ffb4ad;
+}
+
+.mi-checklist {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+  list-style: none;
+}
+
+.mi-checklist > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+}
+
+.mi-checklist > li + li {
+  padding-top: 16px;
+  border-top: 1px solid var(--color-slate-200);
+}
+
+.mi-checklist > li > svg {
+  margin-top: 4px;
+  color: var(--color-success-600);
+}
+
+.mi-checklist h3 {
+  font-size: 0.9375rem; /* 15px */
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--color-slate-900);
+}
+
+.mi-checklist strong {
+  font-weight: 600;
+}
+
+.mi-checklist b {
+  font-weight: 650;
+  color: var(--color-primary-600);
+}
+
+.dark .mi-checklist b {
+  color: var(--color-primary-300);
+}
+
+.mi-checklist p {
+  margin-top: 5px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--color-slate-600);
+}
+
+/* ---------- 第五章：隐私安全 ---------- */
+
+.mi-architecture table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--color-slate-600);
+  text-align: left;
+}
+
+.mi-architecture :is(th, td) {
+  padding: 10px 7px;
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.mi-architecture th:first-child {
+  width: 40%;
+}
+
+.mi-architecture thead {
+  color: var(--color-primary-600);
+  background: var(--color-primary-50);
+}
+
+.mi-architecture tbody th {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-slate-900);
+}
+
+.mi-architecture tbody tr {
+  border-bottom: 1px solid var(--color-slate-200);
+}
+
+/* ==========================================================
+   入场：正文 → 第一组图示 → 第二组
+   ========================================================== */
+
+@keyframes mi-appear {
+  from {
+    opacity: 0.25;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mi-chapter.is-entering .mi-rise {
+  animation: mi-appear var(--mi-duration, 220ms) cubic-bezier(0.22, 0.61, 0.36, 1)
+    var(--mi-delay, 0ms) both;
+}
+
+.mi-rise {
+  --mi-duration: 220ms;
+  --mi-delay: 0ms;
+}
+
+.mi-lead.mi-rise {
+  --mi-duration: 180ms;
+}
+
+.mi-flow,
+.mi-metrics li:nth-child(1) {
+  --mi-delay: 45ms;
+}
+
+.mi-metrics li:nth-child(2) {
+  --mi-delay: 80ms;
+}
+
+.mi-metrics li:nth-child(3) {
+  --mi-delay: 115ms;
+}
+
+.mi-flow + .mi-inputs,
+.mi-overview-figure .mi-inputs {
+  --mi-delay: 90ms;
+  --mi-duration: 230ms;
+}
+
+.mi-tech-figure {
+  --mi-delay: 55ms;
+  --mi-duration: 230ms;
+}
+
+.mi-alert-levels {
+  --mi-delay: 45ms;
+}
+
+.mi-alert .mi-checklist li:nth-child(1) {
+  --mi-delay: 80ms;
+}
+
+.mi-alert .mi-checklist li:nth-child(2) {
+  --mi-delay: 115ms;
+}
+
+.mi-architecture {
+  --mi-delay: 55ms;
+  --mi-duration: 230ms;
+}
+
+/* ==========================================================
+   窄屏适配
+   ========================================================== */
+
+@media (max-width: 360px) {
+  .mi-chapter h2 {
+    font-size: 1.5rem; /* 24px */
+  }
+
+  .mi-hero h1 {
+    font-size: 1.625rem; /* 26px */
+  }
+
+  .mi-chapter {
+    padding-inline: 22px;
+  }
+
+  .mi-home-body {
+    padding-inline: 22px;
+  }
+
+  .mi-bar {
+    padding-left: 12px;
+    padding-right: 22px;
+  }
+
+  .mi-panel {
+    padding: 18px 14px 16px;
+  }
+
+  .mi-steps li {
+    font-size: 11.5px;
+  }
+
+  .mi-step-mark {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mi-steps li:not(:last-child)::after {
+    top: 18px;
+  }
+
+  .mi-inputs li {
+    min-height: 80px;
+  }
+
+  .mi-lead,
+  .mi-hero p {
+    font-size: 1rem; /* 16px */
+  }
+}
+
+/* 横屏 / 极短屏：去掉整屏吸附，避免章节卡在一半 */
+@media (max-height: 560px) {
+  .mi-scroll {
+    scroll-snap-type: none;
+  }
+
+  .mi-chapter {
+    min-height: auto;
+    padding-block: 24px;
+  }
+
+  .mi-hero {
+    padding-top: 16px;
+  }
+
+  .mi-hero-art {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mi-scroll {
+    scroll-behavior: auto;
+  }
+
+  .mi-chapter.is-entering .mi-rise {
+    animation: none;
+  }
+
+  .mi-btn {
+    transition: none;
+  }
+}
+
+/* ==========================================================
+   登录页（手机端一屏布局）
+   —— 与介绍页共用顶栏与品牌标记；卡片在矮屏或系统大字号下自身可滚动
+   ========================================================== */
+
+.mi-brand-page {
+  margin-left: 2px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-slate-500);
+}
+
+.mi-login-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  /* 内容比视口矮时居中（margin:auto），比视口高时正常滚动而不是上下同时被裁 */
+  overflow-y: auto;
+  padding: 8px 30px calc(14px + env(safe-area-inset-bottom));
+}
+
+.mi-login-card {
+  width: 100%;
+  max-width: 100%;
+  margin: auto;
+  overflow-x: hidden;
+  padding: 18px 18px 12px;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 22px;
+  background: var(--color-white);
+  box-shadow: var(--card-shadow, 0 18px 40px -34px rgba(16, 24, 40, 0.5));
+}
+
+.mi-login-title {
+  font-size: 1.625rem; /* 26px */
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.25px;
+  color: var(--color-slate-900);
+}
+
+.mi-login-sub {
+  margin-top: 10px;
+  font-size: 0.9375rem; /* 15px */
+  line-height: 1.7;
+  color: var(--color-slate-600);
+}
+
+.mi-login-note {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning-500);
+  border-radius: 8px;
+  background: var(--color-warning-50);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-warning-600);
+}
+
+.mi-login-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--color-slate-100);
+}
+
+.mi-login-tabs button {
+  flex: 1;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-slate-500);
+  cursor: pointer;
+}
+
+.mi-login-tabs button[aria-selected='true'] {
+  background: var(--color-white);
+  color: var(--color-slate-900);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+}
+
+.mi-login-form {
+  display: grid;
+  /* 必须显式写 minmax(0, 1fr)：默认的 auto 列会按 max-content 撑开，
+     验证码那一行（输入框 min-content + 固定宽度换图按钮）会把整列顶宽，
+     窄屏上输入框就会冲出卡片右边距 —— 真机 392px 宽时实测列宽 301 > 容器 294。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mi-field,
+.mi-field-wrap,
+.mi-input,
+.mi-submit,
+.mi-demo {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mi-field > span {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 13.5px;
+  color: var(--color-slate-700);
+}
+
+.mi-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mi-field-head em {
+  font-size: 11.5px;
+  font-style: normal;
+}
+
+.mi-field-wrap {
+  position: relative;
+  display: block;
+}
+
+.mi-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--color-slate-300);
+  border-radius: 10px;
+  background: var(--color-white);
+  color: var(--color-slate-900);
+  font-size: 15px;
+  font-family: inherit;
+}
+
+.mi-input-eye {
+  padding-right: 44px;
+}
+
+.mi-input::placeholder {
+  color: var(--color-slate-400);
+}
+
+.mi-input:focus {
+  outline: none;
+  border-color: var(--color-primary-500);
+  box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.15);
+}
+
+.mi-eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-slate-500);
+  cursor: pointer;
+}
+
+.mi-login-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  color: var(--color-slate-600);
+}
+
+.mi-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.mi-remember input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary-500);
+}
+
+.mi-secure {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-success-600);
+  font-size: 13px;
+}
+
+.mi-alert {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.mi-alert-error {
+  border: 1px solid var(--color-danger-500);
+  background: var(--color-danger-50);
+  color: var(--color-danger-600);
+}
+
+.mi-alert-ok {
+  border: 1px solid var(--color-success-500);
+  background: var(--color-success-50);
+  color: var(--color-success-600);
+}
+
+.mi-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 46px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--color-primary-500);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mi-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mi-demo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 40px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 10px;
+  background: var(--color-white);
+  font-size: 13.5px;
+  color: var(--color-slate-500);
+  cursor: pointer;
+}
+
+.mi-demo-fill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-primary-600);
+}
+
+.mi-admin-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  margin-top: 4px;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  color: var(--color-slate-600);
+  cursor: pointer;
+}
+
+.mi-login-foot {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-slate-200);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--color-slate-500);
+}
+
+.mi-login-foot svg {
+  margin-top: 2px;
+  color: var(--color-slate-400);
+}
