@@ -12,6 +12,7 @@ Worker：保持 503 占位——R2 尚未激活（wrangler.toml 中 r2_buckets �
 整条采集链路在真实模式下不可用（2026-10-14 修复）。
 """
 import os
+import hashlib
 import re
 import time
 import uuid
@@ -158,13 +159,17 @@ async def upload_file(ctx: RequestContext):
         uploaded_by = int((ctx.user or {}).get("sub"))
     except (TypeError, ValueError):
         pass
-    await db.execute_a(
+    file_url = f"/uploads/{kind_dir}/{stored_name}"
+    writes = [(
         "INSERT INTO media_files (file_id, screening_id, file_type, file_name, file_path, "
         "file_size, mime_type, description, analysis_result, uploaded_by) "
         "VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (file_id, kind_dir, _safe_name(filename), f"/uploads/{kind_dir}/{stored_name}",
-         len(payload), mime, analysis, analysis, uploaded_by),
-    )
+        (file_id, kind_dir, _safe_name(filename), file_url, len(payload), mime, analysis, analysis, uploaded_by),
+    )]
+    if uploaded_by is not None and kind_dir in ('images', 'audio'):
+        writes.append(('INSERT INTO risk_media_fingerprints(user_id,file_path,digest) VALUES (?,?,?)',
+                       (uploaded_by, file_url, hashlib.sha256(payload).hexdigest())))
+    await db.batch_a(writes)
 
     return success_response(data={
         "file_id": file_id,

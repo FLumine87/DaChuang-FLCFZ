@@ -104,7 +104,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Exception):
             review_service.score_answers('PSS-10', answers)
         safety = {str(i): (1 if i == 9 else 0) for i in range(1, 10)}
-        self.assertEqual(review_service.score_answers('PHQ-9', safety), (1, 27, 'orange'))
+        self.assertEqual(review_service.score_answers('PHQ-9', safety), (1, 27, 'green'))
 
     async def test_review_notification_and_internal_note_are_private(self):
         item = await self.send()
@@ -120,7 +120,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         staff_list = (await self.call("GET", "/api/admin/reviews", query="case=CASE-REVIEW"))[1]["data"]
         self.assertEqual(staff_list[0]["review_notes"], "内部复核")
         self.assertEqual(staff_list[0]["score"], 18)
-        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM alerts")["c"], 1)
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM risk_review_tasks WHERE track='safety'")["c"], 1)
         notices = (await self.call("GET", "/api/notifications", who="user"))[1]["data"]
         self.assertEqual(len(notices["items"]), 2)
         nid = notices["items"][0]["id"]

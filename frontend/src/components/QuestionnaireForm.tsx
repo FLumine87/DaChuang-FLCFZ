@@ -391,7 +391,8 @@ export default function QuestionnaireForm({
                   />
                 </div>
               </div>
-              <AlertBadge level={result.level} />
+              <AlertBadge level={result.level === 'green' ? 'green' : 'yellow'}
+                label={result.level === 'green' ? '本量表分数较低' : '本量表需要关注'} />
             </div>
             <div>
               <p className="text-sm font-semibold text-slate-800">

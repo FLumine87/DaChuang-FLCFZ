@@ -1,16 +1,18 @@
 import { Link } from 'react-router-dom';
 import { ClipboardList, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import type { RetrievalAnalysisReport, RetrievalAssessment } from '../services/screeningAssessment';
+import ScreeningFollowup from './ScreeningFollowup';
 
-export default function RetrievalAssessmentCard({ assessment, loading = false, error, report, reportPhase = 'idle', onRefresh, onSave, onRetryReport }: {
+export default function RetrievalAssessmentCard({ assessment, loading = false, error, report, reportPhase = 'idle', onRefresh, onSave, onRetryReport, onFollowup }: {
   assessment: RetrievalAssessment | null; loading?: boolean; error?: string | null;
   report?: RetrievalAnalysisReport | null; reportPhase?: 'idle' | 'thinking' | 'done';
   onRefresh?: () => void; onSave?: () => void;
   onRetryReport?: () => void;
+  onFollowup?: (answers: Record<string, string>) => void;
 }) {
   const adopted = assessment?.references.filter((ref) => ref.usage === 'screening') ?? [];
   const completed = reportPhase === 'done' ? report : null;
-  const conclusion = completed?.summary || assessment?.conclusion;
+  const conclusion = assessment?.safetyStatus === 'needs_review' ? assessment.conclusion : completed?.summary || assessment?.conclusion;
   const reference = completed?.sections.find((item) => item.title === '参考依据')?.content
     || assessment?.evidence.filter((item) => item.id !== 'coverage').slice(0, 3).map((item) => `${item.label}：${item.value}`).join('；');
   const recommendations = completed && !completed.mock ? completed.recommendations.filter((item) => item !== assessment?.nextAction.label && !/(?:跳转|打开|进入|点击|查看).{0,16}(?:预警|复核|页面|档案)/.test(item)) : [];
@@ -23,6 +25,10 @@ export default function RetrievalAssessmentCard({ assessment, loading = false, e
       {loading && !assessment && <p className="mt-4 flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />正在汇总本次命中的情绪与心理相关参考…</p>}
       {error && <p role="alert" className="mt-3 text-sm text-danger-600">{error}{onRefresh && <button type="button" onClick={onRefresh} className="ml-2 underline">重试分析</button>}</p>}
       {assessment && <>
+        {assessment.safetyStatus === 'needs_review' && <div role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+          <strong>{assessment.safetyUrgent ? '安全线索待及时核实' : '安全线索待核实'}</strong>
+          <p>{assessment.conclusion}</p>
+        </div>}
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Sparkles className="h-4 w-4 text-primary-500" />
           <span>{completed ? completed.mock ? '检索证据说明' : '大模型综合分析' : '检索筛查结果'}</span>
@@ -60,6 +66,7 @@ export default function RetrievalAssessmentCard({ assessment, loading = false, e
           {assessment.status === 'needs_human_review' && assessment.supplementId && <Link to="/personal/alerts" className="rounded-lg border border-orange-200 px-4 py-2 text-sm text-orange-700">查看预警与复核建议</Link>}
           {onRefresh && <button type="button" disabled={loading} onClick={onRefresh} className="inline-flex items-center gap-1.5 text-xs text-slate-500"><RefreshCw className="h-3.5 w-3.5" />更新检索分析</button>}
         </div>
+        {assessment.supplementId && onFollowup && <ScreeningFollowup assessment={assessment} busy={loading} save={onFollowup} />}
         <details className="mt-4 border-t border-slate-100 pt-3"><summary className="cursor-pointer text-xs text-slate-500">查看检索到结论的依据链</summary>
           {conclusion !== assessment.conclusion && <div className="mt-3 text-xs leading-5"><p className="font-medium text-slate-700">原检索筛查结论</p><p className="text-slate-500">{assessment.conclusion}</p></div>}
           <dl className="mt-3 space-y-2 text-xs">{assessment.evidence.map((item) => <div key={item.id}><dt className="font-medium text-slate-700">{item.label}</dt><dd className="text-slate-500">{item.value} · {item.source}</dd></div>)}</dl>

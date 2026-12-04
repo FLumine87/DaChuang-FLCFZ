@@ -186,8 +186,6 @@ export default function Dashboard() {
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const sampleMonth = latestSampleMonth && latestSampleMonth !== currentMonth ? latestSampleMonth : "";
 
-    const warning = (data.warningEvents ?? []).find((w) => w.status !== "resolved");
-
     /* 行动计划已改为独立组件 ActionPlanCard（后端 action_plans 表落库，
        支持自己写计划、手动完成、归档与截止时间）。这里不再拼 levelPlan /
        planItems —— 那套"按预警等级补一条 + 静态三条"的口径已被取代，
@@ -266,7 +264,6 @@ export default function Dashboard() {
       result,
       counts,
       maxCount,
-      warning,
       monthWarnings,
       displayWarnings,
       warningPeriodLabel,
@@ -399,7 +396,6 @@ export default function Dashboard() {
     );
   }
 
-  const level = view.last?.level ?? "green";
   const hasVoiceOrImage = view.counts["语音"] + view.counts["图像"] > 0;
 
   /* 仅展示这条输入的实时结果或其保存的分析，禁止使用其他记录的样例。
@@ -659,13 +655,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-              <span className="text-[12.5px] text-slate-400">
-                {view.warning
-                  ? `已同步给值班咨询师 · ${view.warning.createdAt}`
-                  : "尚未达到需要人工介入的等级"}
-              </span>
-              <span className="flex items-center gap-3">
+            <div className="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
                 {/* 两个入口与卡内三栏一一对应：
                     「检索到了什么 / RAG 解释与建议」→ 检索与分析；
                     「近期综合风险」→ 左栏展开维度与依据；单次量表分数仍可在本次报告中查看 */}
@@ -689,7 +679,6 @@ export default function Dashboard() {
                 >
                   {view.input.recordId ? "查看本次报告" : "查看本次记录"}
                 </Link>
-              </span>
             </div>
           </>
         ) : (
@@ -709,15 +698,7 @@ export default function Dashboard() {
       {/* ============ ② 近期（左） + 最近预警（右） ============ */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
         <section className="ui-card p-5 sm:p-6">
-          <div className="flex items-baseline justify-between gap-4">
-            <span className="text-[13px] text-slate-400">最近 30 天</span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-md bg-slate-50 px-2.5 py-1 text-[13px] font-medium ${LEVEL_TEXT[level]}`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${LEVEL_DOT[level]}`} />
-              {LEVEL_LABEL[level]}
-            </span>
-          </div>
+          <span className="text-[13px] text-slate-400">最近 30 天</span>
 
           <p className="mt-3 text-[24px] font-semibold leading-[1.3] text-slate-900">
             这 30 天您完成了 {view.totalRecords} 次筛查

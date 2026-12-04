@@ -36,13 +36,16 @@ async def _steward_context(uid):
         return ''
 
 
-async def personal_context(uid):
-    memory=await _steward_context(uid)
+async def personal_context(uid, *, include_memory=True):
+    memory=await _steward_context(uid) if include_memory else ''
     try:
         from app.services.risk_summary import summary
         risk=await summary(uid)
         canonical={'level':risk['level'],'label':risk['label'],'safety_status':risk['safety']['status'],
-                   'rule_version':risk['rule_version'],'data_version':risk['data_version']}
+                   'rule_version':risk['rule_version'],'data_version':risk['data_version'],
+                   'window_days':risk['window_days'],'urgent_safety':risk['safety']['urgent'],
+                   'review_reasons':[item['text'] for item in risk['reasons'][:4]],
+                   'qualifying_days':{item['code']:item['qualifying_days'] for item in risk['decisions']}}
         return '服务端统一近期综合等级（与本次检测结果分别解释，不得改写，不代表诊断或自伤概率）：'+json.dumps(canonical,ensure_ascii=False)+'\n'+memory
     except Exception:
         return '统一近期综合等级暂不可用，不得自行补造等级。\n'+memory

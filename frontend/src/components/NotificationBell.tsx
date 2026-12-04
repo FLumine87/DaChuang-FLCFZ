@@ -29,6 +29,15 @@ export default function NotificationBell() {
     window.addEventListener('focus', refresh);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [location.pathname, reload, pageActive]);
+  async function markRead(item: Notice) {
+    try {
+      await readNotice(item.id);
+      setReload((n) => n + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '标记失败');
+    }
+  }
+
   return <div className="relative">
     <button type="button" aria-label={data?.unread ? `站内通知，${data.unread} 条未读` : '站内通知'} aria-expanded={open}
       className="ui-button relative" onClick={() => { setOpen(!open); setReload((n) => n + 1); }}><Bell className="h-4 w-4" />
@@ -44,11 +53,11 @@ export default function NotificationBell() {
       {data?.items.map((item) => <div key={item.id} className="space-y-2 border-t border-slate-100 pt-2 text-sm">
         <p className="text-slate-700">{!item.read_at && <span className="text-primary-600">未读 · </span>}{item.message}</p>
         <p className="text-xs text-slate-500">{item.created_at}</p>
-        <Link className="text-primary-600 hover:underline" to={item.path} onClick={() => setOpen(false)}>查看相关任务 →</Link>
-        {!item.read_at && <button className="ml-3 text-xs text-slate-500" onClick={async () => {
-          try { await readNotice(item.id); setReload((n) => n + 1); }
-          catch (reason) { setError(reason instanceof Error ? reason.message : '标记失败'); }
-        }}>标为已读</button>}
+        <Link className="text-primary-600 hover:underline" to={item.path} onClick={() => {
+          setOpen(false);
+          if (!item.read_at) void markRead(item);
+        }}>{item.link_label || '查看相关任务'} →</Link>
+        {!item.read_at && <button className="ml-3 text-xs text-slate-500" onClick={() => void markRead(item)}>标为已读</button>}
       </div>)}
     </section>, document.body)}
   </div>;

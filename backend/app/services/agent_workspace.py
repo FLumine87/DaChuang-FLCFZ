@@ -211,7 +211,7 @@ async def overview(scope):
         report['subjects']=await current_subjects(report.get('subjects',[]),scope)
         report['distribution']=dict(Counter(s['alert_level'] for s in report['subjects']))
         report['priority_count']=sum(s['alert_level'] in ('yellow','orange','red') for s in report['subjects'])
-        report['summary']='对象范围沿用最近一次运行；当前等级实时采用统一的近30天综合评估。'
+        report['summary']='对象范围沿用最近一次运行；当前等级实时采用统一的近14天综合评估。'
     return {
         "scope": scope, "mode": "workflow-preview", "model_connected": False,
         "model_available": (await agent_model.availability())["available"],
@@ -259,7 +259,7 @@ async def run(scope, days, department, actor):
         "priority_count": len(priority), "unlinked_count": missing,
         "summary": f"本次分析覆盖 {len(subjects)} 个对象，{distribution.get('red', 0) + distribution.get('orange', 0)} 个对象已有橙红预警，需要优先人工复核。",
         "limits": ["群体统计和随访草案均由规则生成。",
-                   "当前等级采用统一近30天评估；范围筛选用于选择对象。历史预警事件保持原始等级。",
+                   "当前等级采用统一近14天评估；范围筛选用于选择对象。历史预警事件保持原始等级。",
                    "时间窗口变化会影响样本组成，不自动解释为群体状况改善或恶化。"],
         "subjects": [{k: v for k, v in s.items() if k != "history"} for s in subjects],
         "trace": trace,

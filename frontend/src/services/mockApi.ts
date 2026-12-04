@@ -873,13 +873,13 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   }
 }
 
-export async function getWarnings(): Promise<WarningEvent[]> {
+export async function getWarnings(alertId?: string): Promise<WarningEvent[]> {
   if (USE_MOCK) {
     await delay();
     return [...warningEvents];
   }
   try {
-    return await request.get<WarningEvent[]>('/api/personal/warnings');
+    return await request.get<WarningEvent[]>('/api/personal/warnings', { params: { alert: alertId } });
   } catch (err) {
     /* 同 getDashboardData：演示会话拿不到真实预警时退回演示数据 */
     if (!fallbackToDemo(err)) throw err;

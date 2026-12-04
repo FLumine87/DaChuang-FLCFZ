@@ -81,12 +81,12 @@ function buildSummary(
     `最近一次${scaleName}（${latest.date}）得分 ${latest.score}/${latest.maxScore}，处于「${LEVEL_TEXT[latest.level] ?? latest.level}」区间。`,
   );
 
-  /* 单条量表的等级与「近 30 天综合风险」可能不同（最近一次可能刚好是绿色，
+  /* 单条量表的等级与「近 14 天综合风险」可能不同（最近一次可能刚好是绿色，
      但 30 天内其他量表偏高）。摘要要说清以哪个为准，否则会和档案状态打架。 */
   const overall = overallLevel ?? latest.level;
   if (overallLevel && overallLevel !== latest.level) {
     lines.push(
-      `不过按近 30 天的全部记录，综合风险为「${riskLabels[overallLevel] ?? overallLevel}」，以这一整体判断为准。`,
+      `不过按近 14 天的全部记录，综合风险为「${riskLabels[overallLevel] ?? overallLevel}」，以这一整体判断为准。`,
     );
   }
 
@@ -437,7 +437,7 @@ export default function Cases() {
                 <Link to="/personal/alerts" className="mx-1 font-medium text-primary-600 hover:text-primary-700">
                   预警中心
                 </Link>
-                的「近期综合风险」，按近 30 天记录综合得出
+                的「近期综合风险」，按近 14 天记录综合得出
                 {risk.data ? `（覆盖 ${risk.data.coverage.dimension_count}/${risk.data.dimensions.length} 个维度 · ${risk.data.coverage.records} 条记录）` : ''}
                 ，与下方单条记录的等级不是一回事。
               </p>

@@ -10,6 +10,7 @@ from app.core.exceptions import HttpError
 from app.core.auth import RequestContext
 from app.db import database as db
 from app.services import alert_service, screening_service
+from app.services.risk_queue import CURRENT_EVIDENCE, CURRENT_LEVEL, OPEN_TASK, STALE_EVIDENCE
 from app.engines import get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
 from app.handlers.upload import resolve_index_media
@@ -37,7 +38,8 @@ async def get_admin_dashboard(ctx: RequestContext):
         "SUM(CASE WHEN screening_id LIKE 'SEED-%' THEN 1 ELSE 0 END) AS seeded "
         "FROM screenings", (month_start,)) or {}
     pending = await db.query_one_a(
-        "SELECT COUNT(*) AS c FROM alerts WHERE status IN ('pending', 'processing')")
+        "SELECT COUNT(*) AS c FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE}")
     total = counts.get("total") or 0
     stats = {
         "totalScreenings": total,
@@ -282,8 +284,13 @@ async def delete_admin_supplement(ctx: RequestContext, supplement_id: str):
 async def get_admin_alerts(ctx: RequestContext):
     q = ctx.query_params
     where, params = [], []
+    if q.get('track') in ('safety', 'routine'):
+        where.append('t.track = ?')
+        params.append(q['track'])
+    if q.get('status') in ('pending', 'processing'):
+        where.append(CURRENT_EVIDENCE)
     if q.get("level") in ("green", "yellow", "orange", "red"):
-        where.append("a.level = ?")
+        where.append(f"({CURRENT_LEVEL}) = ?")
         params.append(q["level"])
     if q.get("status") in ("pending", "processing", "resolved", "closed"):
         where.append("a.status = ?")
@@ -303,12 +310,16 @@ async def get_admin_alerts(ctx: RequestContext):
     except (ValueError, TypeError):
         page_size = 50
     page_size = max(1, min(100, page_size))
-    total_row = await db.query_one_a("SELECT COUNT(*) AS c FROM alerts a" + clause, params)
+    total_row = await db.query_one_a("SELECT COUNT(*) AS c FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause, params)
     rows = await db.query_a(
-        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name "
+        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name, t.track, "
+        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level "
         "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "LEFT JOIN users u ON a.assignee_id = u.id" + clause +
-        " ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?",
+        "LEFT JOIN users u ON a.assignee_id = u.id LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause +
+        " ORDER BY (COALESCE(t.track,'')='safety' AND a.status IN ('pending','processing')) DESC, "
+        "(COALESCE(t.track,'')='safety' AND a.level='red') DESC, "
+        f"({OPEN_TASK} AND {CURRENT_EVIDENCE} AND ({CURRENT_LEVEL})='red') DESC, "
+        "a.created_at DESC, a.id DESC LIMIT ? OFFSET ?",
         params + [page_size, (page - 1) * page_size])
     return success_response(data={
         "items": [_admin_alert_dict(a) for a in rows],
@@ -323,13 +334,14 @@ def _admin_alert_dict(a: dict) -> dict:
         "id": a.get("alert_id"),
         "screeningId": a.get("public_screening_id") or "",
         "name": a.get("name") or "",
-        "level": a.get("level") or "green",
+        "level": a.get('current_level') or a.get("level") or "green",
         "trigger": a.get("trigger") or "",
         "description": a.get("description") or "",
         "status": a.get("status") or "pending",
         "assignee": a.get("assignee_name") or "未分配",
         "assigneeId": a.get("assignee_id"),
         "followUpNotes": a.get("follow_up_notes") or "",
+        "reviewTrack": a.get("track"), "staleEvidence": bool(a.get("stale_evidence")),
         "createdAt": format_dt(a.get("created_at"), "%Y-%m-%d %H:%M"),
         "updatedAt": format_dt(a.get("updated_at"), "%Y-%m-%d %H:%M"),
     }
@@ -338,10 +350,12 @@ def _admin_alert_dict(a: dict) -> dict:
 async def get_admin_alert_detail(ctx: RequestContext, alert_id: str):
     row = await db.query_one_a(
         "SELECT a.*, s.screening_id AS public_screening_id, s.score, s.max_score, "
-        "q.name AS questionnaire_name, u.name AS assignee_name "
+        "q.name AS questionnaire_name, u.name AS assignee_name, t.track,t.evidence, "
+        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level "
         "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
         "LEFT JOIN questionnaires q ON s.questionnaire_id = q.id "
-        "LEFT JOIN users u ON a.assignee_id = u.id WHERE a.alert_id = ?", (alert_id,))
+        "LEFT JOIN users u ON a.assignee_id = u.id LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        "WHERE a.alert_id = ?", (alert_id,))
     if not row:
         raise HttpError(404, "预警不存在")
     history = await db.query_a(
@@ -353,6 +367,7 @@ async def get_admin_alert_detail(ctx: RequestContext, alert_id: str):
         **_admin_alert_dict(row),
         "score": row.get("score"), "maxScore": row.get("max_score"),
         "questionnaire": row.get("questionnaire_name") or "",
+        "reviewEvidence": json.loads(row['evidence']) if row.get('track') == 'routine' else None,
         "history": [{
             "id": event["id"], "fromStatus": event.get("from_status"),
             "toStatus": event["to_status"], "note": event.get("note") or "",
@@ -518,11 +533,12 @@ async def get_admin_work_queue(ctx: RequestContext):
     await agent_workspace.ensure_schema()
     today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
     counts = await db.query_one_a(
-        "SELECT COUNT(*) AS open, SUM(CASE WHEN assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned "
-        "FROM alerts WHERE status IN ('pending','processing')")
+        "SELECT COUNT(*) AS open, SUM(CASE WHEN a.assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned "
+        "FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE}")
     today_counts = await db.query_one_a(
-        "SELECT COUNT(*) AS n FROM alerts WHERE status IN ('pending','processing') "
-        "AND assignee_id IS NULL AND date(created_at)=?", (today,))
+        "SELECT COUNT(*) AS n FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE} AND a.assignee_id IS NULL AND date(a.created_at,'+8 hours')=?", (today,))
     tasks = await agent_workspace.tasks_for("live")
     active = [t for t in tasks if t["state"] not in ("completed", "rejected")]
     overdue = [t for t in active if t["due_at"] < today]

@@ -17,6 +17,7 @@ from app.handlers.upload import resolve_index_media
 from app.handlers.upload import resolve_upload_path as _resolve_upload_path
 from app.services import screening_assessment as assessment_service
 from app.services import retrieval_screening as retrieval_service
+from app.services.risk_queue import CURRENT_LEVEL, STALE_EVIDENCE
 
 
 def _warning_dict(a: dict) -> dict:
@@ -24,10 +25,12 @@ def _warning_dict(a: dict) -> dict:
               "closed": "resolved"}.get(a.get("status"), "new")
     return {
         "id": a.get("alert_id"),
-        "level": a.get("level"),
+        "level": a.get('current_level') or a.get('level'),
         "title": a.get("trigger") or "预警提醒",
         "reason": a.get("description") or "",
         "suggestion": "建议及时关注并处理",
+        "reviewTrack": a.get('review_track'),
+        "staleEvidence": bool(a.get('stale_evidence')),
         "status": status,
         "createdAt": format_dt(a.get("created_at"), "%Y-%m-%d %H:%M"),
         "updatedAt": format_dt(a.get("updated_at"), "%Y-%m-%d %H:%M"),
@@ -240,7 +243,7 @@ async def save_personal_supplement(ctx: RequestContext):
         assessment = retrieval_service.build_retrieval_screening(retrieval_source["query"], retrieval_source["hits"],
             modality=kind, supplement_id=row_id, observations=observations)
         assessment["retrievalToken"] = data["retrievalToken"]
-        report = await _collection_report(ctx, assessment, retrieval_source["hits"], {}, kind, retrieval_source["query"])
+        report = _collection_report(assessment, retrieval_source["hits"], {}, kind, retrieval_source["query"])
         report["retrievalSnapshot"] = retrieval_source
         await assessment_service.save_assessment({"id": row_id, "user_id": user_id}, assessment, report=report)
     else:
@@ -338,8 +341,11 @@ async def _analyze_collection(ctx: RequestContext, sup_id, kind: str, data: dict
                 "conclusion": "采集已保存。当前为演示检索，不生成业务风险结论或预警。",
                 "createdAt": datetime.now().strftime("%Y-%m-%d %H:%M"),
             }
-            await db.execute_a("UPDATE screening_supplements SET analysis=? WHERE id=?",
-                               (json.dumps(report, ensure_ascii=False), sup_id))
+            assessment = retrieval_service.build_retrieval_screening(query, [], modality=kind, supplement_id=sup_id)
+            if assessment['safetyStatus'] == 'needs_review':
+                report.update(level=assessment['level'], levelLabel=assessment['levelLabel'],
+                              conclusion=assessment['conclusion'])
+            await assessment_service.save_assessment({'id': sup_id, 'user_id': user_id}, assessment, report=report)
             return report
     except Exception:
         import traceback
@@ -352,7 +358,7 @@ async def _analyze_collection(ctx: RequestContext, sup_id, kind: str, data: dict
         source = retrieval_service.snapshot(query, hits, kind)
         assessment = retrieval_service.build_retrieval_screening(query, hits, modality=kind, supplement_id=sup_id, observations=observations)
         assessment["retrievalToken"] = retrieval_service.seal_snapshot(user_id, source)
-        report = await _collection_report(ctx, assessment, results, info, kind, query)
+        report = _collection_report(assessment, results, info, kind, query)
         report["hits"] = hits
         report["retrievalSnapshot"] = source
         await assessment_service.save_assessment(supplement, assessment, report=report)
@@ -362,29 +368,18 @@ async def _analyze_collection(ctx: RequestContext, sup_id, kind: str, data: dict
     previous = assessment_service._json(supplement.get("analysis"))
     assessment = assessment_service.build_assessment(query, screening=screening, observations=observations,
         hits=results, supplement_id=sup_id, previous=previous.get("assessment"))
-    report = await _collection_report(ctx, assessment, results, info, kind, query, previous)
+    report = _collection_report(assessment, results, info, kind, query, previous)
     await assessment_service.save_assessment(supplement, assessment, report=report)
     return report
 
 
-async def _collection_report(ctx, assessment, results, info, kind, query, previous=None):
+def _collection_report(assessment, results, info, kind, query, previous=None):
     previous = previous or {}
     previous_hits = {hit["id"]: hit for hit in previous.get("hits", []) if hit.get("id")}
     report_hits = [{**previous_hits.get(hit.get("id"), {}), **_report_hit(hit)} for hit in results]
     alert_id = previous.get("alertId")
-    if assessment["level"] in ("orange", "red"):
-        # One open assessment alert per supplement, even after repeated refresh/follow-up.
-        trigger = f"筛查证据复核 · 补充#{assessment['supplementId']}"
-        existing = await db.query_one_a("SELECT alert_id FROM alerts WHERE user_id=? AND trigger=? AND status IN ('pending','processing') ORDER BY id DESC LIMIT 1", (int(ctx.user["sub"]), trigger))
-        if existing:
-            alert_id = existing["alert_id"]
-        else:
-            alert_id = f"ALT-{uuid.uuid4().hex[:6].upper()}"
-            screening_pk = await db.query_one_a("SELECT id FROM screenings WHERE screening_id=? AND user_id=?", (assessment.get("screeningId"), int(ctx.user["sub"]))) if assessment.get("screeningId") else None
-            await db.execute_a("INSERT INTO alerts (alert_id, screening_id, user_id, name, level, trigger, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)",
-                (alert_id, screening_pk["id"] if screening_pk else None, int(ctx.user["sub"]), await _current_user_name(ctx) or "用户", assessment["level"], trigger, assessment["conclusion"]))
     return {"modality": kind, "query": query[:500], "level": assessment["level"] or "unknown",
-            "levelLabel": assessment["levelLabel"], "isAlert": assessment["level"] in ("orange", "red"),
+            "levelLabel": assessment["levelLabel"], "isAlert": bool(alert_id),
             "reason": assessment["retrievalContribution"], "conclusion": assessment["conclusion"],
             "hits": report_hits, "alertId": alert_id,
             "index": info, "assessment": assessment, "supplementId": assessment.get("supplementId"),
@@ -402,7 +397,8 @@ async def personal_retrieval_assessment(ctx: RequestContext):
     followups = data.get("followupAnswers") or {}
     if not isinstance(followups, dict) or set(followups) - assessment_service.FOLLOWUP_FIELDS:
         raise HttpError(400, "追问答案字段无效")
-    if any(not isinstance(value, str) or len(value) > 160 for value in followups.values()):
+    if any(not isinstance(value, str) or len(value) > (6000 if field == "confirmedTranscript" else 160)
+           for field, value in followups.items()):
         raise HttpError(400, "追问答案无效")
     if any(field in assessment_service.FOLLOWUP_OPTIONS and value not in assessment_service.FOLLOWUP_OPTIONS[field]
            for field, value in followups.items()):
@@ -410,8 +406,24 @@ async def personal_retrieval_assessment(ctx: RequestContext):
     screening, supplement, observations = await assessment_service.owned_context(user_id, data.get("screeningId"), supplement_id)
     if followups and not supplement:
         raise HttpError(400, "请先保存本次输入，再补充追问答案")
+    if 'confirmedTranscript' in followups and (not supplement or supplement['kind'] != 'audio'):
+        raise HttpError(400, "只有语音记录可确认转写")
+    if ('symptomDomain' in followups) != ('symptomStatus' in followups):
+        raise HttpError(400, "请选择困扰方向及近期情况")
     query = str(supplement.get("text") or "") if supplement else str(data.get("query") or "")[:6000]
     previous = assessment_service._json(supplement.get("analysis")) if supplement else {}
+    saved_snapshot = previous.get('retrievalSnapshot')
+    if supplement and (saved_snapshot or (previous.get('assessment') or {}).get('analysisMode') == 'retrieval'):
+        source = saved_snapshot or retrieval_service.snapshot(query, previous.get('hits') or [], supplement['kind'])
+        assessment = retrieval_service.build_retrieval_screening(source['query'], source['hits'],
+            modality=supplement['kind'], supplement_id=supplement_id, observations=observations,
+            previous=previous.get('assessment'), followup_answers=followups)
+        assessment['retrievalToken'] = retrieval_service.seal_snapshot(user_id, source)
+        if followups or not saved_snapshot:
+            report = _collection_report(assessment, source['hits'], previous.get('index') or {}, supplement['kind'], query, previous)
+            report['retrievalSnapshot'] = source
+            await assessment_service.save_assessment(supplement, assessment, report=report)
+        return success_response(data={'assessment': assessment})
     results = previous.get("hits") or []
     info = previous.get("index") or {}
     if not results:
@@ -423,7 +435,7 @@ async def personal_retrieval_assessment(ctx: RequestContext):
     assessment = assessment_service.build_assessment(query, screening=screening, observations=observations,
         hits=results, followup_answers=followups, supplement_id=supplement_id, previous=previous.get("assessment"))
     if supplement:
-        report = await _collection_report(ctx, assessment, results, info, supplement["kind"], query, previous)
+        report = _collection_report(assessment, results, info, supplement["kind"], query, previous)
         await assessment_service.save_assessment(supplement, assessment, report=report)
     return success_response(data={"assessment": assessment})
 
@@ -440,24 +452,28 @@ async def _retrieval_context(ctx):
         if not supplement:
             raise HttpError(404, "补充记录不存在或不属于本人")
     previous = assessment_service._json((supplement or {}).get("analysis"))
-    if data.get("retrievalToken"):
+    source = previous.get('retrievalSnapshot') if supplement else None
+    if not source and data.get("retrievalToken"):
         source = retrieval_service.open_snapshot(data["retrievalToken"], uid)
-    elif supplement:
-        source = previous.get("retrievalSnapshot") or retrieval_service.snapshot(
-            supplement.get("text") or "", previous.get("hits") or [], supplement["kind"])
-    else:
+        if supplement and (source['modality'] != supplement['kind'] or
+                           source['modality'] == 'text' and source['query'].strip() != str(supplement.get('text') or '').strip()):
+            raise HttpError(400, "保存内容与本次检索依据不一致，请重新检索")
+    if not source and supplement:
+        source = retrieval_service.snapshot(supplement.get("text") or "", previous.get("hits") or [], supplement["kind"])
+    if not source:
         raise HttpError(400, "请先执行多模态检索")
     observations = await db.query_a("SELECT kind,text,created_at FROM screening_supplements WHERE user_id=? ORDER BY id DESC LIMIT 500", (uid,))
     assessment = retrieval_service.build_retrieval_screening(source["query"], source["hits"],
-        modality=source["modality"], supplement_id=(supplement or {}).get("id"), observations=observations)
+        modality=source["modality"], supplement_id=(supplement or {}).get("id"), observations=observations,
+        previous=previous.get('assessment'))
     assessment["retrievalToken"] = retrieval_service.seal_snapshot(uid, source)
     return assessment, source, supplement, previous
 
 
 async def personal_retrieval_screening(ctx: RequestContext):
     assessment, source, supplement, previous = await _retrieval_context(ctx)
-    if supplement:
-        report = await _collection_report(ctx, assessment, source["hits"], {}, source["modality"], source["query"], previous)
+    if supplement and not previous.get('retrievalSnapshot'):
+        report = _collection_report(assessment, source["hits"], previous.get('index') or {}, source["modality"], source["query"], previous)
         report["retrievalSnapshot"] = source
         await assessment_service.save_assessment(supplement, assessment, report=report)
     return success_response(data={"assessment": assessment})
@@ -613,14 +629,13 @@ async def submit_personal_screening(ctx: RequestContext):
         "answers": json.dumps(stored_answers, ensure_ascii=False, sort_keys=True),
         "status": "completed",
         "alert_level": alert_level,
-        "screening_date": datetime.now(),
+        "screening_date": datetime.now(assessment_service.CHINA_TZ).isoformat(),
         # 同意了才写 agreed：AGENT_FOUNDATION.md 要求「只有真实完成同意流程的记录」才可被授权后台升级为 approved
         "consent_status": "agreed",
     })
     await case_service.sync_personal_case(user_id, row)
-    if alert_level in ("orange", "red"):
-        await screening_service._create_alert_if_needed(
-            await screening_service.get_screening_by_id(row["id"]))
+    from app.services.risk_queue import refresh
+    await refresh(user_id, source_id=f"scale:{row['id']}")
     return success_response(data={
         "id": row.get("screening_id"),
         "status": "success",
@@ -824,10 +839,14 @@ async def get_personal_dashboard(ctx: RequestContext):
 async def get_personal_warnings(ctx: RequestContext):
     uid = int(ctx.user["sub"])
     # 挂记录的预警按记录归属查；采集产生的用户名下预警（screening_id 为空）按 a.user_id 查
+    requested = str(ctx.query.get('alert') or '')
     alerts = await db.query_a(
-        "SELECT a.* FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC, a.id DESC LIMIT 100",
-        (uid, uid))
+        f"SELECT a.*, t.track AS review_track, {CURRENT_LEVEL} AS current_level, {STALE_EVIDENCE} AS stale_evidence "
+        "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
+        "LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id WHERE (s.user_id=? OR a.user_id=?) "
+        "ORDER BY (a.alert_id=?) DESC, (t.track='safety' AND a.status IN ('pending','processing')) DESC, "
+        "a.created_at DESC, a.id DESC LIMIT 100",
+        (uid, uid, requested))
     return success_response(data=[_warning_dict(a) for a in alerts])
 
 
@@ -1010,11 +1029,15 @@ async def personal_rag_report(ctx: RequestContext):
         if type(include_original) is not bool:
             raise HttpError(400, "原始输入分析开关必须为布尔值")
         # Use the owned snapshot's actual query, never a different browser-supplied query.
-        original_text = str(source.get("query") or "").strip()[:6000] if include_original else ""
+        original_text = ""
+        if include_original and source['modality'] == 'text':
+            original_text = source['query'].strip()[:6000]
+        elif include_original and source['modality'] == 'audio':
+            original_text = assessment['followupAnswers'].get('confirmedTranscript', '')
         engine = get_rag_engine()
         await engine.initialize()
         from app.services.steward_context import personal_context
-        context = await personal_context(ctx.user['sub']) if include_original or not personal_home else ""
+        context = await personal_context(ctx.user['sub'], include_memory=personal_home) if include_original else ""
         reference_texts = []
         if any(ref["usage"] == "screening" and ref["modality"] in ("text", "audio") for ref in assessment["references"]):
             hashing = get_hashing_engine()
@@ -1034,7 +1057,7 @@ async def personal_rag_report(ctx: RequestContext):
             if not include_original:
                 notice = "已关闭原始输入分析，仅依据检索筛查结果生成。"
             elif source["modality"] in ("image", "audio"):
-                notice = ("已结合附带文字；" if used else "") + "当前大模型不直接解读原始图片或语音，本次媒体线索依据检索结果分析。"
+                notice = ("已结合本人确认的语音文字。" if used else "") + "当前大模型不直接解读原始图片或语音，本次媒体线索依据检索结果分析。"
             elif used:
                 notice = "已结合本次原始文字与检索筛查结果分析。"
             else:
@@ -1163,9 +1186,11 @@ def _auto_plan_rules(screenings: list, supplements: list, alerts: list, current_
                     f"有 {len(pending)} 条预警还没有处置结果。", 1))
 
     # ④ 最近一次是高危
-    if current_risk and current_risk['level'] in ('orange','red'):
-        out.append(('auto-profile-review','及时核实安全状况' if current_risk['level']=='red' else '查看专业复核建议',
-                    '近期综合筛查提示需要人工复核，请联系可信任的人或专业人员了解当前支持需要；完成此计划不会解除安全提示。',0 if current_risk['level']=='red' else 1))
+    if current_risk and any(flag['recent'] and flag['status'] != 'resolved' for flag in current_risk['safety']['flags']):
+        out.append(('auto-profile-safety', '关注安全提示', '请联系可信任的人或专业人员，及时核实并获得支持。', 0))
+    if current_risk and current_risk['level'] in ('orange', 'red'):
+        out.append(('auto-profile-review', '查看专业复核建议', '近期筛查提示需要人工复核，可联系专业人员了解当前支持需要。',
+                    0 if current_risk['level'] == 'red' else 1))
 
     # ⑤ 到了该回看报告的时候
     if last_scr is not None and 7 <= last_scr < 14:

@@ -292,6 +292,42 @@ CREATE INDEX IF NOT EXISTS ix_action_plans_user ON action_plans(user_id, status)
 -- 去重逻辑放在代码里：同 rule_key 若还有待办、或完成未满冷却期，就跳过。
 CREATE INDEX IF NOT EXISTS ix_action_plans_rule ON action_plans(user_id, rule_key);
 
+CREATE TABLE IF NOT EXISTS web_notification_reads (
+    recipient_id INTEGER NOT NULL,
+    notice_id TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipient_id, notice_id)
+);
+CREATE TABLE IF NOT EXISTS risk_review_notices (
+    id TEXT PRIMARY KEY,
+    recipient_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_notices_recipient ON risk_review_notices(recipient_id, created_at);
+
+CREATE TABLE IF NOT EXISTS risk_review_tasks (
+    alert_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    track TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    latest_day TEXT NOT NULL,
+    valid_until TEXT,
+    current INTEGER NOT NULL DEFAULT 1,
+    evidence TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_tasks_subject ON risk_review_tasks(user_id, track, subject, latest_day);
+CREATE TABLE IF NOT EXISTS risk_task_sync (
+    user_id INTEGER PRIMARY KEY,
+    revision TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_media_fingerprints (
+    user_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (user_id, file_path)
+);
+
 -- 心理日记的「便签」：给某一条记录补一段自己的注解。
 -- 与记录分开存而不是加列到 screening_supplements，原因有两条：
 --   1) 不必给既有表做 ALTER，老库直接可用；
