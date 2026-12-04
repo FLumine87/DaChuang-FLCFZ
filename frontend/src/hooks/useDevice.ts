@@ -25,10 +25,13 @@ export interface DeviceStatusInfo {
   cam?: boolean;
   lcd?: boolean;
   mic?: boolean;
+  bench?: boolean;
 }
 
 export interface CapturedImage {
   url: string;
+  blob: Blob;
+  simulated: boolean;
   bytes: number;
   width: number;
   height: number;
@@ -37,6 +40,8 @@ export interface CapturedImage {
 
 export interface CapturedAudio {
   url: string;
+  blob: Blob;
+  simulated: boolean;
   bytes: number;
   samples: number;
   rate: number;
@@ -214,6 +219,9 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
   const pendingRef = useRef<PendingImage | null>(null);
   const audioPendingRef = useRef<PendingAudio | null>(null);
   const streamingRef = useRef(false);
+  const benchRef = useRef(false);
+  const captureWasSimulated = useRef(false);
+  const audioWasSimulated = useRef(false);
   const previewRef = useRef<string | null>(null);
   const capturedRef = useRef<string | null>(null);
   const audioRef = useRef<string | null>(null);
@@ -268,7 +276,13 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
         }
         case TYPE.STATUS: {
           const info = decodeJson<DeviceStatusInfo>(frame);
-          if (info) setStatus(info);
+          if (info) {
+            setStatus(info);
+            if (typeof info.bench === 'boolean') {
+              benchRef.current = info.bench;
+              setBench(info.bench);
+            }
+          }
           break;
         }
         case TYPE.ACK: {
@@ -306,6 +320,8 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
           } else {
             replaceCapture({
               url,
+              blob,
+              simulated: captureWasSimulated.current,
               bytes: pending.len,
               width: pending.w,
               height: pending.h,
@@ -348,6 +364,8 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
           const wav = pcmToWav(pcm, pending.rate, pending.channels, pending.bits);
           replaceAudio({
             url: URL.createObjectURL(wav),
+            blob: wav,
+            simulated: audioWasSimulated.current,
             bytes: pending.len,
             samples:
               pending.samples > 0
@@ -426,6 +444,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
 
     setError(null);
     replaceCapture(null);
+    captureWasSimulated.current = benchRef.current;
     setBusy(true);
 
     try {
@@ -488,6 +507,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
 
       setError(null);
       replaceAudio(null);
+      audioWasSimulated.current = benchRef.current;
 
       const keepStream = streamingRef.current;
       if (!keepStream) {
@@ -521,16 +541,18 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
     }
   }, []);
 
-  const toggleBench = useCallback(async () => {    const link = linkRef.current;
+  const toggleBench = useCallback(async () => {
+    const link = linkRef.current;
     if (!link) return;
-    const next = !bench;
+    const next = !benchRef.current;
     try {
       await link.sendCmd({ cmd: 'bench', on: next ? 1 : 0 });
+      benchRef.current = next;
       setBench(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [bench]);
+  }, []);
 
   // 连接期间每 3 秒要一次状态，兼作心跳
   useEffect(() => {

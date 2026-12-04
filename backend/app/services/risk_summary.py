@@ -263,10 +263,10 @@ async def summary(uid, *, now=None):
                 # Independent safety processing above owns the red/orange safety flags.
                 if rules.extract_signals(unit['text'])['dimensions'] and assessed['safetyStatus']!='needs_review':
                     raise_level(assessed['level'] or 'yellow',assessed['conclusion'],source['id'])
-        # A negative reference pattern can request attention, but never prove a
-        # symptom, a diagnosis, a green overall state or an orange/red grade.
+        # Image and acoustic-only matches stay in the source report. Personal
+        # statements and verified safety evidence are considered separately.
         a=source['assessment']
-        if a.get('analysisMode')=='retrieval' and a.get('level')=='yellow':
+        if source['kind']=='text' and a.get('analysisMode')=='retrieval' and a.get('level')=='yellow':
             raise_level('yellow','多模态检索存在需要核实的参考线索，不等于本人已存在相同症状。',source['id'])
         if not allowed(source,consent):continue
         for unit in chunks(source):

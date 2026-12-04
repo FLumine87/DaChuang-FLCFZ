@@ -176,10 +176,10 @@ def build_retrieval_screening(query, hits, *, modality="text", supplement_id=Non
         "references": refs, "retrievalContribution": f"采用{len(used)}个检索单元、按{count}条来源记录去重汇总情绪和心理相关模式，直接形成上方初筛结论。",
         "nextAction": {"type": "review" if status == "needs_human_review" else "finish", "label": "查看专业复核建议" if status == "needs_human_review" else "保留本次初筛结果，按需补充其他模态观察变化"},
         "evidence": [{"id": "references", "label": "采用的检索结果", "value": f"{len(used)}个单元 / {count}条来源记录", "source": "本次实际命中，经来源去重"},
-                     {"id": "coverage", "label": "检索模态覆盖", "value": "、".join(sorted(modalities)) or "暂无可用参考", "source": "命中单元，不代表本人同时提交这些模态"},
+                      {"id": "coverage", "label": "检索模态覆盖", "value": "、".join(sorted(modalities)) or "暂无可用参考", "source": "本次命中的参考样本"},
                      {"id": "topics", "label": "心理相关参考主题", "value": "、".join(matched_topics) or "未匹配明确的困扰主题", "source": "检索样本内容与标签"},
                      {"id": "patterns", "label": "参考模式支持占比", "value": "；".join(f"{item['label']} {item['support']:.0%}" for item in distribution), "source": "相似度加权、同记录去重；不是患病概率"}],
-        "trace": [{"step": "本次实际检索", "detail": f"输入模态{modality}；汇总该次返回结果，不重新用文字替代图像或语音检索"},
+        "trace": [{"step": "本次实际检索", "detail": f"输入模态{modality}，汇总本次检索返回的结果"},
                   {"step": "筛选与去重", "detail": f"相关性门槛{MIN_SIMILARITY}，同源记录总权重受限；弱配对不视为本人证据", "referenceIds": used},
                   {"step": "初筛结论", "detail": "根据参考情绪标签和心理相关模式汇总；不读取量表答案、分数或参考风险颜色"},
                   {"step": "适用局限", "detail": "工程原型尚未验证临床效度；样本配对及标注质量会影响结论，不能据此确诊或排除疾病"}]})

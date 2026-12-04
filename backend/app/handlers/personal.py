@@ -1064,7 +1064,8 @@ async def personal_rag_report(ctx: RequestContext):
             if not include_original:
                 notice = "已关闭原始输入分析，仅依据检索筛查结果生成。"
             elif source["modality"] in ("image", "audio"):
-                notice = ("已结合附带文字；" if used else "") + "当前大模型不直接解读原始图片或语音，本次媒体线索依据检索结果分析。"
+                media_label = "图片" if source["modality"] == "image" else "语音"
+                notice = ("已结合附带文字，" if used else "") + f"本次{media_label}线索依据检索结果分析，大模型不直接解读原件。"
             elif used:
                 notice = "已结合本次原始文字与检索筛查结果分析。"
             else:

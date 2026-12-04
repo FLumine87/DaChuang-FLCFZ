@@ -11,7 +11,7 @@ import {
   Usb,
 } from 'lucide-react';
 
-import { useDevice } from '../hooks/useDevice';
+import { useDevice, type CapturedAudio, type CapturedImage } from '../hooks/useDevice';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -53,8 +53,12 @@ const WB_MODES: [string, number][] = [
   ['家居', 4],
 ];
 
-export default function DeviceCapture() {
+export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
+  onScreenImage: (image: CapturedImage) => void;
+  onScreenAudio: (audio: CapturedAudio) => void;
+}) {
   const d = useDevice();
+  const { captured, audio } = d;
   const connected = d.linkState === 'connected';
   const shownUrl = d.previewUrl ?? d.captured?.url ?? null;
 
@@ -206,14 +210,17 @@ export default function DeviceCapture() {
           <button
             onClick={() => void d.record(5)}
             disabled={!connected || d.recording || d.busy}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-busy={d.recording}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:cursor-not-allowed ${
+              d.recording ? 'bg-primary-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40 cursor-pointer'
+            }`}
           >
             {d.recording ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
             {d.recording ? '录音中…' : d.streaming ? '边看边录 5 秒' : '录 5 秒'}
           </button>
           <button
             onClick={() => void d.toggleBench()}
-            disabled={!connected}
+            disabled={!connected || d.busy || d.recording}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               d.bench
                 ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
@@ -244,43 +251,55 @@ export default function DeviceCapture() {
           )}
         </div>
 
-        {d.captured && !d.streaming && (
-          <div className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-lg">
+        {captured && !d.streaming && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-lg">
             <div className="text-xs text-slate-500">
               <p className="text-slate-700 font-medium">
-                {d.captured.width}×{d.captured.height} · {formatBytes(d.captured.bytes)}
+                {captured.width}×{captured.height} · {formatBytes(captured.bytes)}
               </p>
-              <p className="mt-0.5">拍摄于 {new Date(d.captured.at).toLocaleTimeString('zh-CN')}</p>
+              <p className="mt-0.5">拍摄于 {new Date(captured.at).toLocaleTimeString('zh-CN')}</p>
             </div>
-            <a
-              href={d.captured.url}
-              download={`dc-cam-${d.captured.at}.jpg`}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-primary-50 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-100 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              下载照片
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              {captured.simulated ? <span className="text-xs text-slate-500">模拟数据仅用于设备调试</span> : (
+                <button type="button" className="ui-button ui-button-primary" onClick={() => onScreenImage(captured)}>
+                  用这张图片做筛查
+                </button>
+              )}
+              <a
+                href={captured.url}
+                download={`dc-cam-${captured.at}.jpg`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-primary-50 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-100 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                下载照片
+              </a>
+            </div>
           </div>
         )}
 
-        {d.audio && (
+        {audio && (
           <div className="p-3 bg-slate-50 rounded-lg space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-500">
               <span>
-                {formatDuration(d.audio.samples / d.audio.rate)}
+                {formatDuration(audio.samples / audio.rate)}
                 {' · '}
-                {formatBytes(d.audio.bytes)}
+                {formatBytes(audio.bytes)}
               </span>
               <a
-                href={d.audio.url}
-                download={`dc-audio-${d.audio.at}.wav`}
+                href={audio.url}
+                download={`dc-audio-${audio.at}.wav`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-50 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-100 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 下载 WAV
               </a>
             </div>
-            <audio controls src={d.audio.url} className="w-full" />
+            <audio controls src={audio.url} className="w-full" />
+            {audio.simulated ? <span className="text-xs text-slate-500">模拟数据仅用于设备调试</span> : (
+              <button type="button" className="ui-button ui-button-primary" onClick={() => onScreenAudio(audio)}>
+                用这段录音做筛查
+              </button>
+            )}
           </div>
         )}
 
@@ -366,7 +385,7 @@ export default function DeviceCapture() {
 
         <p className="text-xs text-slate-400 leading-5">
           921600 波特率下单帧约 0.08 秒，实时画面最高可到 6 fps；图像与录音可同时进行。
-          画面只在本页展示与下载，不会上传后端。
+          实时画面在本机预览。拍照或录音后，您可选择将本次文件用于筛查。
         </p>
       </div>
     </div>
