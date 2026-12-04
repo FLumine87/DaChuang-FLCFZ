@@ -32,8 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
     -- 是否同意把本人筛查数据用于模型训练：默认不同意，个人端设置页可开启
     training_consent    INTEGER DEFAULT 0,
     training_consent_at DATETIME,
-    -- 提交时是否不再询问上传同意（关闭后每次提交都弹一次；开启则直接不提交）
-    consent_prompt_disabled INTEGER DEFAULT 0,
+    submit_without_prompt INTEGER NOT NULL DEFAULT 0,
     created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -358,9 +357,9 @@ def init_db_sync() -> None:
             conn.execute("ALTER TABLE users ADD COLUMN training_consent INTEGER DEFAULT 0")
         if "training_consent_at" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN training_consent_at DATETIME")
-        # 「提交时不再询问」：默认 0 = 每次都问（问完不同意就不提交）
-        if "consent_prompt_disabled" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN consent_prompt_disabled INTEGER DEFAULT 0")
+        # 旧字段代表跳过提交，不能迁移为同意直接提交。
+        if "submit_without_prompt" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN submit_without_prompt INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_screenings_user_id ON screenings(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_cases_user_id ON cases(user_id)")
         # Agent 知识图谱迁移层（对应 worker/seed/002）：早期本地库缺这两列，

@@ -187,6 +187,27 @@ class PersistedFlowTests(unittest.IsolatedAsyncioTestCase):
         ctx.user = {"sub": str(uid), "role": "user"}
         return ctx
 
+    async def test_direct_submission_requires_new_account_opt_in(self):
+        db._local_conn.executescript("""
+            ALTER TABLE users DROP COLUMN submit_without_prompt;
+            ALTER TABLE users ADD COLUMN consent_prompt_disabled INTEGER DEFAULT 0;
+            UPDATE users SET consent_prompt_disabled=1 WHERE id=1;
+        """)
+        db.init_db_sync()
+        await self.assert_submission_preference(1, False)
+        for legacy_or_invalid in ({"promptDisabled": True}, {"submitWithoutPrompt": "false"}):
+            with self.assertRaises(HttpError):
+                await personal.set_consent_prompt(self.ctx(legacy_or_invalid))
+        await personal.set_consent_prompt(self.ctx({"submitWithoutPrompt": True}))
+        await self.assert_submission_preference(1, True)
+        await self.assert_submission_preference(2, False)
+        await personal.set_consent_prompt(self.ctx({"submitWithoutPrompt": False}))
+        await self.assert_submission_preference(1, False)
+
+    async def assert_submission_preference(self, uid, enabled):
+        result = await personal.get_consent_prompt(self.ctx({}, uid=uid))
+        self.assertIs(result["data"]["submitWithoutPrompt"], enabled)
+
     async def test_persist_followup_then_link_new_scale(self):
         sup = db.execute("INSERT INTO screening_supplements (user_id,kind,text) VALUES (1,'text','我最近睡不好，也提不起兴趣')")
         search = AsyncMock(return_value=([HIT], {}, "text", None))

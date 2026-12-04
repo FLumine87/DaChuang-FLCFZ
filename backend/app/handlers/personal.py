@@ -188,7 +188,7 @@ async def save_screening_supplement(ctx: RequestContext, screening_id):
     kind = data.get("kind")
     if kind not in ("text", "audio", "image"):
         raise HttpError(400, "补充类型必须是 text / audio / image")
-    # 上传同意闸门：前端问过「是否同意上传」并点了同意才会带 consent=true
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次记录未保存")
     user_id = int(ctx.user["sub"])
@@ -222,7 +222,7 @@ async def save_personal_supplement(ctx: RequestContext):
     kind = data.get("kind")
     if kind not in ("text", "audio", "image"):
         raise HttpError(400, "补充类型必须是 text / audio / image")
-    # 上传同意闸门：前端问过「是否同意上传」并点了同意才会带 consent=true
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次记录未保存")
     user_id = int(ctx.user["sub"])
@@ -587,8 +587,7 @@ async def delete_personal_supplement(ctx: RequestContext, supplement_id: str):
 async def submit_personal_screening(ctx: RequestContext):
     data = ctx.body
     user_id = int(ctx.user["sub"])
-    # 上传同意闸门：前端在提交前询问「是否同意上传本次作答与记录」，
-    # 不同意就根本不会调用到这里；这里再兜一次，避免绕过前端直接调接口。
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次作答未保存")
     user = await db.query_one_a("SELECT name FROM users WHERE id = ?", (user_id,))
@@ -1503,32 +1502,28 @@ async def set_training_consent(ctx: RequestContext):
 
 
 # ---------------------------------------------------------------- 提交时的上传同意
-#
-# 默认每次提交（量表 / 文字 / 语音 / 图片）都问一次「是否同意上传」，
-# 不同意就不提交。用户可以在设置页把这个询问关掉 —— 关掉后不再问，
-# 也就等于"自动不提交"（不询问 ≠ 默认同意）。
 async def get_consent_prompt(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
     u = await db.query_one_a(
-        "SELECT COALESCE(consent_prompt_disabled, 0) AS disabled FROM users WHERE id = ?",
+        "SELECT submit_without_prompt FROM users WHERE id = ?",
         (user_id,))
     if not u:
         raise HttpError(404, "账号不存在")
     return success_response(data={
-        "promptDisabled": bool(u["disabled"]),
-        "note": "默认关闭（每次提交都会询问）。开启后提交时不再询问，也不会提交。",
+        "submitWithoutPrompt": bool(u["submit_without_prompt"]),
+        "note": "默认逐次确认。开启后，主动提交或选择保存检索时会跳过确认并直接保存。",
     })
 
 
 async def set_consent_prompt(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
     data = ctx.body or {}
-    if "promptDisabled" not in data:
-        raise HttpError(400, "缺少 promptDisabled 参数")
-    disabled = 1 if data.get("promptDisabled") else 0
+    enabled = data.get("submitWithoutPrompt")
+    if not isinstance(enabled, bool):
+        raise HttpError(400, "submitWithoutPrompt 必须为布尔值")
     await db.execute_a(
-        "UPDATE users SET consent_prompt_disabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (disabled, user_id))
+        "UPDATE users SET submit_without_prompt = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (int(enabled), user_id))
     return await get_consent_prompt(ctx)
 
 

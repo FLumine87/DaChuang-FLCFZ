@@ -1,25 +1,31 @@
-import { getToken, request } from './http';
+import { getToken, getTokenUsername, request, USE_MOCK } from './http';
 
 /*
  * 提交时的「上传同意」
  * ====================
  * 默认：每次提交（量表 / 文字 / 语音 / 图片）都弹一次询问，同意才提交。
- * 用户可在「账号设置 → 数据与隐私」把询问关掉 —— 关掉后不再问，也就等于
- * "自动不提交"（不询问 ≠ 默认同意），这是需求明确要求的语义。
+ * 用户可在「账号设置 → 数据与隐私」开启免确认，之后主动提交或保存时直接继续。
  *
  * 弹窗本身由 components/ConsentHost.tsx 渲染，任何代码都可以：
  *   if (!(await requestConsent())) return;   // 不同意就停在这里
  */
 
 export interface ConsentPromptPref {
-  promptDisabled: boolean;
+  submitWithoutPrompt: boolean;
   note?: string;
 }
 
-const FALLBACK: ConsentPromptPref = { promptDisabled: false };
+const FALLBACK: ConsentPromptPref = { submitWithoutPrompt: false };
+
+function demoPreferenceKey(): string {
+  const username = getTokenUsername();
+  if (!username) throw new Error('请登录后修改提交设置');
+  return `psych_demo_submit_without_prompt:${username}`;
+}
 
 export async function loadConsentPrompt(): Promise<ConsentPromptPref> {
   try {
+    if (USE_MOCK) return { submitWithoutPrompt: localStorage.getItem(demoPreferenceKey()) === 'true' };
     const data = await request.get<ConsentPromptPref>('/api/account/consent-prompt');
     return data ?? FALLBACK;
   } catch {
@@ -28,11 +34,12 @@ export async function loadConsentPrompt(): Promise<ConsentPromptPref> {
   }
 }
 
-export async function saveConsentPrompt(promptDisabled: boolean): Promise<ConsentPromptPref> {
-  const data = await request.put<ConsentPromptPref>('/api/account/consent-prompt', {
-    promptDisabled,
-  });
-  return data ?? { promptDisabled };
+export async function saveConsentPrompt(submitWithoutPrompt: boolean): Promise<ConsentPromptPref> {
+  if (USE_MOCK) {
+    localStorage.setItem(demoPreferenceKey(), String(submitWithoutPrompt));
+    return { submitWithoutPrompt };
+  }
+  return request.put<ConsentPromptPref>('/api/account/consent-prompt', { submitWithoutPrompt });
 }
 
 /* ---------------- 全局询问队列（同一时刻只可能有一个弹窗） ---------------- */
@@ -67,7 +74,8 @@ export function getConsentState(): ConsentState {
 export async function requestConsent(purpose: ConsentPurpose = 'submit'): Promise<boolean> {
   const token = getToken();
   const pref = await loadConsentPrompt();
-  if (pref.promptDisabled || getToken() !== token || state.open) return false;
+  if (getToken() !== token || state.open) return false;
+  if (pref.submitWithoutPrompt === true) return true;
   return new Promise<boolean>((resolve) => {
     state = { open: true, purpose, resolve: (agree) => resolve(agree && getToken() === token) };
     emit();
