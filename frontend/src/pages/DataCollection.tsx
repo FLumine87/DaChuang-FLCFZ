@@ -664,7 +664,6 @@ function ImageTab({ onReport, onInputChange, devicePhoto }: CollectionInputProps
   );
 }
 
-// ─── Text Tab ─────────────────────────────────────────────────────────────────
 function DeviceRecordingScreening({ recording }: { recording: CapturedAudio }) {
   const pageActive = usePageActive();
   const previewUrl = useObjectUrl(recording.blob);
@@ -706,7 +705,7 @@ function DeviceRecordingScreening({ recording }: { recording: CapturedAudio }) {
     <>
       <section className="ui-card space-y-3 p-5" aria-label="设备录音筛查">
         <h3 className="font-semibold text-slate-800">设备录音</h3>
-        <p className="text-sm text-slate-500">可播放录音或提交语音筛查，也可在下方写下录音内容或当时的感受。</p>
+        <p className="text-sm text-slate-500">可试听设备录音并提交语音筛查。</p>
         {previewUrl && <audio ref={player} controls src={previewUrl} className="w-full max-w-md" />}
         <div>
           <button type="button" className="ui-button ui-button-primary" disabled={submitting || report !== undefined}
@@ -722,6 +721,7 @@ function DeviceRecordingScreening({ recording }: { recording: CapturedAudio }) {
   );
 }
 
+// ─── Text Tab ─────────────────────────────────────────────────────────────────
 function TextTab({ onReport, onInputChange }: CollectionInputProps) {
   const { revision, invalidate } = useCollectionRevision(onInputChange);
   const [freeText, setFreeText] = useState('');
@@ -846,7 +846,7 @@ function CollectionSession({ kind, devicePhoto, deviceRecording }: {
   }, [kind]);
   const inputProps = { onReport: receiveReport, onInputChange: clearReport };
   return <div className="space-y-6">
-    {kind === 'text' && deviceRecording && <DeviceRecordingScreening key={deviceRecording.at} recording={deviceRecording} />}
+    {kind === 'audio' && deviceRecording && <DeviceRecordingScreening key={deviceRecording.at} recording={deviceRecording} />}
     {kind === 'text' && <TextTab {...inputProps} />}
     {kind === 'image' && <ImageTab {...inputProps} devicePhoto={devicePhoto} />}
     {kind === 'audio' && <AudioTab {...inputProps} />}
@@ -887,8 +887,8 @@ export default function DataCollection() {
     { id: 'text', label: '文本采集', icon: FileText },
     { id: 'audio', label: '语音采集', icon: Mic },
     { id: 'image', label: '图像采集', icon: ImageIcon },
-    { id: 'device', label: '设备采集', icon: Usb },
     { id: 'scale', label: '量表填写', icon: ClipboardList },
+    { id: 'device', label: '设备采集', icon: Usb },
     { id: 'retrieval', label: '检索分析', icon: Search },
   ];
 
@@ -943,7 +943,7 @@ export default function DataCollection() {
       <RetainedView active={activeTab === 'device'}>
         <DeviceCapture
           onScreenImage={photo => { setDevicePhoto(photo); selectTab('image'); }}
-          onScreenAudio={recording => { setDeviceRecording(recording); selectTab('text'); }}
+          onScreenAudio={recording => { setDeviceRecording(recording); selectTab('audio'); }}
         />
       </RetainedView>
 

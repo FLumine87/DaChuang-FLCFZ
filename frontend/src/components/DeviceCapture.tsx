@@ -53,14 +53,40 @@ const WB_MODES: [string, number][] = [
   ['家居', 4],
 ];
 
+function RecordingPreview({ audio, onScreen }: { audio: CapturedAudio; onScreen: (audio: CapturedAudio) => void }) {
+  return (
+    <div className="p-3 bg-slate-50 rounded-lg space-y-2">
+      <div className="flex items-center justify-between text-xs text-slate-500">
+        <span>{formatDuration(audio.samples / audio.rate)} · {formatBytes(audio.bytes)}</span>
+        <a
+          href={audio.url}
+          download={`dc-audio-${audio.at}.wav`}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-50 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-100 transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" /> 下载 WAV
+        </a>
+      </div>
+      <audio controls src={audio.url} className="w-full" />
+      {audio.simulated ? <span className="text-xs text-slate-500">模拟数据仅用于设备调试</span> : (
+        <button type="button" className="ui-button ui-button-primary" onClick={() => onScreen(audio)}>
+          用这段录音做筛查
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
   onScreenImage: (image: CapturedImage) => void;
   onScreenAudio: (audio: CapturedAudio) => void;
 }) {
   const d = useDevice();
-  const { captured, audio } = d;
+  const { captured, audio, preview } = d;
   const connected = d.linkState === 'connected';
-  const shownUrl = d.previewUrl ?? d.captured?.url ?? null;
+  const shownUrl = preview?.url ?? (d.streaming ? null : captured?.url);
+  const liveAudio = audio?.live ? audio : null;
+  const liveFrame = liveAudio?.live?.image;
+  const screeningFrame = liveFrame ?? preview;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -196,18 +222,6 @@ export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
             {d.busy ? '拍照中…' : '拍一张'}
           </button>
           <button
-            onClick={() => void d.toggleStream()}
-            disabled={!connected || d.recording}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-              d.streaming
-                ? 'bg-danger-500 text-white hover:bg-danger-600'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            {d.streaming ? <Square className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            {d.streaming ? '停止实时画面' : '实时画面'}
-          </button>
-          <button
             onClick={() => void d.record(5)}
             disabled={!connected || d.recording || d.busy}
             aria-busy={d.recording}
@@ -217,6 +231,18 @@ export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
           >
             {d.recording ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
             {d.recording ? '录音中…' : d.streaming ? '边看边录 5 秒' : '录 5 秒'}
+          </button>
+          <button
+            onClick={() => void d.toggleStream()}
+            disabled={!connected || d.recording || d.busy}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              d.streaming
+                ? 'bg-danger-500 text-white hover:bg-danger-600'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            {d.streaming ? <Square className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            {d.streaming ? '停止实时画面' : '实时画面'}
           </button>
           <button
             onClick={() => void d.toggleBench()}
@@ -251,6 +277,27 @@ export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
           )}
         </div>
 
+        {(d.streaming || preview || liveAudio) && (
+          <section aria-label="实时画面筛查" className="space-y-3">
+            {screeningFrame && (screeningFrame.simulated ? (
+              <p className="text-xs text-slate-500">模拟画面仅用于设备调试</p>
+            ) : (
+              <button type="button" className="ui-button ui-button-primary" disabled={d.recording}
+                onClick={() => onScreenImage(screeningFrame)}>
+                {liveFrame ? '用录音期间的画面做筛查' : d.streaming ? '用当前画面做筛查' : '用最后一帧做筛查'}
+              </button>
+            ))}
+            {liveAudio ? <RecordingPreview audio={liveAudio} onScreen={onScreenAudio} /> : d.streaming && (
+              <div>
+                <button type="button" className={`ui-button ${d.recording ? 'ui-button-primary' : ''}`} disabled={!connected || d.recording || d.busy}
+                  aria-busy={d.recording} onClick={() => void d.record(5)}>
+                  {d.recording ? '正在录音…' : '录 5 秒用于筛查'}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {captured && !d.streaming && (
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-lg">
             <div className="text-xs text-slate-500">
@@ -277,31 +324,7 @@ export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
           </div>
         )}
 
-        {audio && (
-          <div className="p-3 bg-slate-50 rounded-lg space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>
-                {formatDuration(audio.samples / audio.rate)}
-                {' · '}
-                {formatBytes(audio.bytes)}
-              </span>
-              <a
-                href={audio.url}
-                download={`dc-audio-${audio.at}.wav`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-50 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-100 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                下载 WAV
-              </a>
-            </div>
-            <audio controls src={audio.url} className="w-full" />
-            {audio.simulated ? <span className="text-xs text-slate-500">模拟数据仅用于设备调试</span> : (
-              <button type="button" className="ui-button ui-button-primary" onClick={() => onScreenAudio(audio)}>
-                用这段录音做筛查
-              </button>
-            )}
-          </div>
-        )}
+        {audio && !liveAudio && <RecordingPreview audio={audio} onScreen={onScreenAudio} />}
 
         <div className="p-3 border border-dashed border-slate-300 rounded-lg space-y-2">
           <p className="text-xs font-medium text-slate-600">传感器调节（调试，边看边调）</p>
@@ -385,7 +408,7 @@ export default function DeviceCapture({ onScreenImage, onScreenAudio }: {
 
         <p className="text-xs text-slate-400 leading-5">
           921600 波特率下单帧约 0.08 秒，实时画面最高可到 6 fps；图像与录音可同时进行。
-          实时画面在本机预览。拍照或录音后，您可选择将本次文件用于筛查。
+          实时画面在本机预览。可选取画面或录音用于筛查。
         </p>
       </div>
     </div>

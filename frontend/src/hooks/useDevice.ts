@@ -29,7 +29,6 @@ export interface DeviceStatusInfo {
 }
 
 export interface CapturedImage {
-  url: string;
   blob: Blob;
   simulated: boolean;
   bytes: number;
@@ -37,6 +36,8 @@ export interface CapturedImage {
   height: number;
   at: number;
 }
+
+type ImagePreview = CapturedImage & { url: string };
 
 export interface CapturedAudio {
   url: string;
@@ -48,10 +49,12 @@ export interface CapturedAudio {
   channels: number;
   bits: number;
   at: number;
+  live?: { image: CapturedImage | null };
 }
 
 interface ImgBegin {
   id?: number;
+  seq?: number;
   len?: number;
   w?: number;
   h?: number;
@@ -63,6 +66,14 @@ interface PendingImage {
   h: number;
   parts: BlobPart[];
   got: number;
+  live: boolean;
+  simulated: boolean;
+}
+
+interface LiveRecording {
+  midpoint: number;
+  endsAt: number;
+  image: CapturedImage | null;
 }
 
 interface AudioBegin {
@@ -202,12 +213,13 @@ function decodeAdpcm(data: Uint8Array, totalSamples: number): Uint8Array<ArrayBu
   return bytes;
 }
 
-export function useDevice() {  const [linkState, setLinkState] = useState<LinkState>('idle');
+export function useDevice() {
+  const [linkState, setLinkState] = useState<LinkState>('idle');
   const [hello, setHello] = useState<DeviceHello | null>(null);
   const [status, setStatus] = useState<DeviceStatusInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [captured, setCaptured] = useState<CapturedImage | null>(null);
+  const [preview, setPreview] = useState<ImagePreview | null>(null);
+  const [captured, setCaptured] = useState<ImagePreview | null>(null);
   const [audio, setAudio] = useState<CapturedAudio | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -224,19 +236,20 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
   const audioWasSimulated = useRef(false);
   const previewRef = useRef<string | null>(null);
   const capturedRef = useRef<string | null>(null);
-  const audioRef = useRef<string | null>(null);
+  const audioRef = useRef<CapturedAudio | null>(null);
+  const liveRecordingRef = useRef<LiveRecording | null>(null);
   const captureTimer = useRef<number | null>(null);
   const recordTimer = useRef<number | null>(null);
 
-  const replacePreview = useCallback((url: string | null) => {
+  const replacePreview = useCallback((image: ImagePreview | null) => {
     if (previewRef.current) {
       URL.revokeObjectURL(previewRef.current);
     }
-    previewRef.current = url;
-    setPreviewUrl(url);
+    previewRef.current = image?.url ?? null;
+    setPreview(image);
   }, []);
 
-  const replaceCapture = useCallback((image: CapturedImage | null) => {
+  const replaceCapture = useCallback((image: ImagePreview | null) => {
     if (capturedRef.current) {
       URL.revokeObjectURL(capturedRef.current);
     }
@@ -246,9 +259,9 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
 
   const replaceAudio = useCallback((next: CapturedAudio | null) => {
     if (audioRef.current) {
-      URL.revokeObjectURL(audioRef.current);
+      URL.revokeObjectURL(audioRef.current.url);
     }
-    audioRef.current = next?.url ?? null;
+    audioRef.current = next;
     setAudio(next);
   }, []);
 
@@ -295,12 +308,17 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
         case TYPE.IMG_BEGIN: {
           const begin = decodeJson<ImgBegin>(frame);
           if (!begin || !begin.len) break;
+          const awaitingCapture = captureTimer.current !== null;
+          const live = streamingRef.current || (!awaitingCapture && begin.seq === 0);
+          if (!live && !awaitingCapture) break;
           pendingRef.current = {
             len: begin.len,
             w: begin.w ?? 0,
             h: begin.h ?? 0,
             parts: [],
             got: 0,
+            live,
+            simulated: live ? benchRef.current : captureWasSimulated.current,
           };
           break;
         }
@@ -312,21 +330,25 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
           if (pending.got < pending.len) break;
 
           pendingRef.current = null;
+          if (pending.live ? !streamingRef.current : captureTimer.current === null) break;
           const blob = new Blob(pending.parts, { type: 'image/jpeg' });
-          const url = URL.createObjectURL(blob);
-
-          if (streamingRef.current) {
-            replacePreview(url);
+          const image: CapturedImage = {
+            blob,
+            simulated: pending.simulated,
+            bytes: pending.len,
+            width: pending.w,
+            height: pending.h,
+            at: Date.now(),
+          };
+          const display = { ...image, url: URL.createObjectURL(blob) };
+          if (pending.live) {
+            replacePreview(display);
+            const live = liveRecordingRef.current;
+            // Keep one frame near the middle of the recording window.
+            if (live && !image.simulated && image.at <= live.endsAt
+                && (!live.image || live.image.at < live.midpoint)) live.image = image;
           } else {
-            replaceCapture({
-              url,
-              blob,
-              simulated: captureWasSimulated.current,
-              bytes: pending.len,
-              width: pending.w,
-              height: pending.h,
-              at: Date.now(),
-            });
+            replaceCapture(display);
             clearCaptureTimer();
             setBusy(false);
           }
@@ -334,7 +356,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
         }
         case TYPE.AUDIO_BEGIN: {
           const begin = decodeJson<AudioBegin>(frame);
-          if (!begin || !begin.len) break;
+          if (!begin || !begin.len || recordTimer.current === null) break;
           audioPendingRef.current = {
             len: begin.len,
             samples: begin.samples ?? 0,
@@ -362,6 +384,8 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
               : encoded;
 
           const wav = pcmToWav(pcm, pending.rate, pending.channels, pending.bits);
+          const live = liveRecordingRef.current;
+          liveRecordingRef.current = null;
           replaceAudio({
             url: URL.createObjectURL(wav),
             blob: wav,
@@ -375,6 +399,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
             channels: pending.channels,
             bits: pending.bits,
             at: Date.now(),
+            live: live ? { image: live.image } : undefined,
           });
           clearRecordTimer();
           setRecording(false);
@@ -436,6 +461,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
     replacePreview(null);
     pendingRef.current = null;
     audioPendingRef.current = null;
+    liveRecordingRef.current = null;
   }, [clearCaptureTimer, clearRecordTimer, replacePreview]);
 
   const capture = useCallback(async () => {
@@ -444,21 +470,24 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
 
     setError(null);
     replaceCapture(null);
+    replacePreview(null);
     captureWasSimulated.current = benchRef.current;
     setBusy(true);
+    clearCaptureTimer();
+    captureTimer.current = window.setTimeout(() => {
+      clearCaptureTimer();
+      setBusy(false);
+      setError((prev) => prev ?? '拍照超时：15 秒内没有收到图像');
+    }, 15000);
 
     try {
       await link.sendCmd({ cmd: 'capture', w: 320, h: 240, q: 12 });
-      clearCaptureTimer();
-      captureTimer.current = window.setTimeout(() => {
-        setBusy(false);
-        setError((prev) => prev ?? '拍照超时：15 秒内没有收到图像');
-      }, 15000);
     } catch (err) {
+      clearCaptureTimer();
       setBusy(false);
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [clearCaptureTimer, replaceCapture]);
+  }, [clearCaptureTimer, replaceCapture, replacePreview]);
 
   const toggleStream = useCallback(async () => {
     const link = linkRef.current;
@@ -466,6 +495,12 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
 
     const next = !streamingRef.current;
     setError(null);
+    if (next) {
+      replacePreview(null);
+      if (audioRef.current?.live) replaceAudio(null);
+    }
+    streamingRef.current = next;
+    setStreaming(next);
 
     try {
       await link.sendCmd({
@@ -476,12 +511,12 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
         w: 320,
         h: 240,
       });
-      streamingRef.current = next;
-      setStreaming(next);
     } catch (err) {
+      streamingRef.current = !next;
+      setStreaming(!next);
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [profile]);
+  }, [profile, replaceAudio, replacePreview]);
 
   const changeProfile = useCallback(async (next: 'smooth' | 'sharp') => {
     setProfileState(next);
@@ -510,20 +545,25 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
       audioWasSimulated.current = benchRef.current;
 
       const keepStream = streamingRef.current;
-      if (!keepStream) {
-        streamingRef.current = false;
-        setStreaming(false);
-      }
+      const now = Date.now();
+      liveRecordingRef.current = keepStream
+        ? { midpoint: now + seconds * 500, endsAt: now + seconds * 1000, image: null }
+        : null;
       setRecording(true);
+      clearRecordTimer();
+      recordTimer.current = window.setTimeout(() => {
+        clearRecordTimer();
+        audioPendingRef.current = null;
+        liveRecordingRef.current = null;
+        setRecording(false);
+        setError((prev) => prev ?? '录音超时：设备没有返回音频');
+      }, (seconds + 20) * 1000);
 
       try {
         await link.sendCmd({ cmd: 'record', sec: seconds, keep_stream: keepStream ? 1 : 0 });
-        clearRecordTimer();
-        recordTimer.current = window.setTimeout(() => {
-          setRecording(false);
-          setError((prev) => prev ?? '录音超时：设备没有返回音频');
-        }, (seconds + 20) * 1000);
       } catch (err) {
+        clearRecordTimer();
+        liveRecordingRef.current = null;
         setRecording(false);
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -580,7 +620,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
         URL.revokeObjectURL(capturedRef.current);
       }
       if (audioRef.current) {
-        URL.revokeObjectURL(audioRef.current);
+        URL.revokeObjectURL(audioRef.current.url);
       }
       const link = linkRef.current;
       linkRef.current = null;
@@ -596,7 +636,7 @@ export function useDevice() {  const [linkState, setLinkState] = useState<LinkSt
     hello,
     status,
     error,
-    previewUrl,
+    preview,
     captured,
     audio,
     streaming,
