@@ -50,6 +50,8 @@ class Settings:
     R2_PUBLIC_BASE_URL: str = ""
 
     ENABLE_MOCK_ENGINES: bool = True
+    # Enable ordinary automated review tasks only after the campus pilot has been reviewed.
+    RISK_ROUTINE_ALERTS_ENABLED: bool = False
 
     # 用户端 RAG 报告是否允许外部模型；管理端「预警研判与处置」不看这个开关，
     # 以账号设置页里存库的模型开关（agent_model_settings）为准。
@@ -115,17 +117,9 @@ class Settings:
     #   仅通道化            音搜文 0.5136
     #   通道化 + 分组监督   音搜文 0.5332（+2.0）
     HASHING_LAMBDA_STRONG: float = 1.0
-    # 主引擎的图像特征来源："hand" = 192 维手工描述子（强度分块 ⊕ HOG）；
-    # "cnn" = 微调 MobileNetV2 的 1280 维表情特征（models/mobilenetv2-fer.onnx）。
-    # 两者有真实权衡（实测同语料 653 查询）：
-    #   hand: 图搜图 0.197 / 图搜文 0.331 / 图搜音 0.257
-    #   cnn : 图搜图 0.362 / 图搜文 0.162 / 图搜音 0.132
-    # CNN 让图像自身检索大涨（同模态），却让图像查文本/语音崩塌 —— CNN 特征
-    # 由 FER 的 7 类表情定义，与文本语义空间不同构，强行放进共享码空间会偏。
-    # 因此主引擎默认保持 "hand"（队长原行为，跨模态可用），
-    # 图像单模态检索走独立图像库（image_index.py，CNN + PCA + ITQ）。
-    # 模型文件缺失或 onnxruntime 不可用时自动退回，不报错。
-    HASHING_IMAGE_FEATURE: str = "hand"
+    # 主引擎的图像特征来源：cnn 为 MobileNetV2-FER 1280 维，hand 为 HOG 192 维。
+    # 切换后端时应更新语料中的预存图像特征，并重新训练投影、编码索引。
+    HASHING_IMAGE_FEATURE: str = "cnn"
     # 无标签窗口的表权重下限：覆盖率 0 时打这个折扣，避免无监督模型与有监督同权
     HASHING_LABEL_COVERAGE_FLOOR: float = 0.55
     # 混合视图（未指定结果模态）是否按模态轮转交错排序：
@@ -213,10 +207,11 @@ class Settings:
         vars/secrets 在 Worker env 上以同名字段暴露（纯字符串）；
         D1/R2 等非字符串绑定不经此处理（见 app.core.runtime）。
         """
-        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING",
+        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING", "RISK_ROUTINE_ALERTS_ENABLED",
                      "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED"}
         for key in (
             "SECRET_KEY", "DEBUG", "ENABLE_MOCK_ENGINES", "AGENT_ALLOW_EXTERNAL_LLM",
+            "RISK_ROUTINE_ALERTS_ENABLED",
             "AGENT_DEMO_DEEPSEEK_ENABLED",
             "AGENT_PSEUDONYM_KEY", "AGENT_RULESET_VERSION",
             "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",

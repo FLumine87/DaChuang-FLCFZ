@@ -3,33 +3,51 @@ import { getToken, request } from './http';
 import { usePageActive } from './pageActivity';
 
 export type RiskLevel='unknown'|'green'|'yellow'|'orange'|'red';
-export const riskLabels:Record<RiskLevel,string>={unknown:'待评估',green:'现有记录未提示明显关注信号',yellow:'需要关注',orange:'建议人工复核',red:'需及时安全复核'};
+export const riskLabels:Record<RiskLevel,string>={unknown:'待评估',green:'正常',yellow:'需要关注',orange:'建议人工复核',red:'优先人工复核'};
+
+export function reviewTaskLabel(task: { level: RiskLevel; reviewTrack?: 'routine' | 'safety' | null; staleEvidence?: boolean }) {
+  if (task.staleEvidence) return '历史复核记录';
+  if (task.reviewTrack === 'safety') return task.level === 'red' ? '安全线索 · 优先核实' : '安全线索 · 人工核实';
+  if (task.reviewTrack === 'routine') return riskLabels[task.level];
+  return undefined;
+}
 export interface RiskItem { id:string; source_id:string; source_hash:string; at:string; status:string; label?:string; kind?:string; recent?:boolean; urgent?:boolean; feature?:string; quote?:string; certainty?:string }
+export interface RiskDecision {
+  code: string; label: string; level: RiskLevel; qualifying_days: number;
+  scale: { score: number; max_score: number; severity: string; at: string; source_id: string; version: string; weight: number } | null;
+  record_days: { date: string; source_id: string; weight: number; duration_days: number }[];
+  reasons: string[]; missing: string[]; valid_until: string | null; priority_until?: string | null; rule_version?: string;
+}
 export interface RiskSummary {
+  window_days?: number;
+  decisions?: RiskDecision[];
   review_history?:{item_id:string;action:string;note:string;actor_id:number;created_at:string}[];
   level:RiskLevel;label:string;rule_version:string;data_version:string;window_start:string;window_end:string;computed_at:string;notice:string;
   reasons:{text:string;source_ids:string[]}[];
   dimensions:{code:string;label:string;level:RiskLevel;severity:string;score?:number;max_score?:number;at?:string;count:number;trend:{delta:number;label:string;previous_at:string}|null}[];
   coverage:{records:number;scales:number;multimodal:number;incompatible:number;dimension_count:number};
-  safety:{status:string;flags:RiskItem[]};ai:{status:string;units:number;completed:number;failed:number;findings:RiskItem[]};
+  safety:{status:string;urgent?:boolean;flags:RiskItem[]};ai:{status:string;units:number;completed:number;failed:number;findings:RiskItem[]};
   evidence:{id:string;at:string;kind:string;reference:string}[];
 }
 
 /** A readable overview of the canonical result, without exposing workflow rules. */
-export function riskOverview(data:RiskSummary):string {
-  const safety=data.safety.flags.filter(item=>item.status!=='resolved');
-  if(data.level==='red')return '近期筛查中出现了需要及时了解的安全相关情况，建议现在就联系可信任的人或专业人员，一起确认当前状况并获得支持。';
-  if(safety.some(item=>item.recent))return '结合近期的筛查记录，目前有一些安全相关情况需要进一步了解，建议尽快与专业人员沟通，说明最近的感受和生活状况，获得适合您的支持。';
-  const domains=data.dimensions.filter(d=>d.code!=='PSS-10' && ['yellow','orange'].includes(d.level)).map(d=>d.label);
-  const focus=domains.length?`${domains.slice(0,2).join('、')}方面的筛查结果值得关注`:'近期的记录中有一些值得进一步了解的情况';
-  if(safety.length){
-    const recent=data.level==='unknown'?'近期的筛查信息还不充分，暂时无法完整判断目前的状态':data.level==='green'?'近期筛查尚未提示明显需要关注的新情况':focus;
-    return `${recent}。结合此前的记录，建议与专业人员一起回顾近况，进一步了解当前感受和支持需要。`;
+export function riskOverview(data: RiskSummary): string {
+  const checks = data.decisions?.filter((item) => item.level === data.level) ?? [];
+  const primary = checks[0];
+  if (data.level === 'green') {
+    const scope = checks.map((item) => item.label).join('、');
+    return scope ? `近期${scope}的量表分数较低，现有记录未提示明显需要关注的线索。` : '现有筛查记录未提示明显需要关注的线索。';
   }
-  if(data.level==='orange')return `综合近30天的记录，${focus}，建议联系专业人员进一步了解困扰的持续时间及其对日常生活的影响，并商量适合您的调整方式。`;
-  if(data.level==='yellow')return `综合近30天的记录，${focus}，可以继续留意自己的感受、睡眠和日常生活变化；如果困扰持续或影响生活，建议寻求专业支持。`;
-  if(data.level==='green')return '从近30天已有的筛查记录看，目前未发现明显需要关注的信号。可以继续保持适合自己的生活节奏，并留意感受和日常状态的变化。';
-  return '目前的近期筛查信息还不充分，暂时无法完整判断您的状态。可以结合实际需要补充近况或完成相关筛查，帮助更清楚地了解最近的感受与变化。';
+  if (data.level === 'orange' || data.level === 'red') {
+    const evidence = primary?.reasons.slice(0, 2).join('，') || '近期量表与多日本人记录相互支持';
+    return `${evidence}。${riskLabels[data.level]}。`;
+  }
+  if (data.level === 'yellow') {
+    if (!primary && data.safety.flags.some((flag) => flag.recent && flag.status !== 'resolved')) return '近期有安全线索待人工核实。';
+    const evidence = primary?.reasons[0] || '近期有本人报告的困扰线索';
+    return `${evidence}。可以自愿补充近况，困扰持续或影响生活时可联系专业人员。`;
+  }
+  return '近期还缺有效量表，独立的多模态筛查记录也少于 3 条。';
 }
 
 export function useRiskSummary(caseId?:string) {

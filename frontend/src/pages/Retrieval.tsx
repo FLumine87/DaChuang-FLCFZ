@@ -7,10 +7,10 @@ import {
   type Modality,
 } from '../data/corpusRecords';
 
-/** 语料记录等级外观：与全站 稳定/关注/警告/高危 同一套口径 */
+/** 语料记录的等级外观 */
 const LEVEL_NAME: Record<string, string> = {
   unknown: '未评估',
-  green: '稳定',
+  green: '正常',
   yellow: '关注',
   orange: '警告',
   red: '高危',
@@ -353,7 +353,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     });
   };
 
-  const refreshAssessment = async () => {
+  const refreshAssessment = async (followupAnswers?: Record<string, string>) => {
     const sequence = searchSeqRef.current;
     setAssessmentLoading(true); setAssessmentError(null);
     ++reportSeqRef.current;
@@ -362,10 +362,11 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
       const updated = await assessRetrieval({
         query: assessmentQueryRef.current, modality: assessmentInputRef.current.modality,
         supplementId: assessment?.supplementId,
-        retrievalToken: retrievalTokenRef.current,
+        retrievalToken: retrievalTokenRef.current, followupAnswers,
       });
       if (sequence !== searchSeqRef.current) return;
       setAssessment(updated);
+      if (followupAnswers) window.dispatchEvent(new Event('risk-summary-changed'));
       updateReport(assessmentQueryRef.current, results ?? [], updated);
     } catch (e) {
       if (sequence === searchSeqRef.current) setAssessmentError(e instanceof Error ? e.message : '评估更新失败，请重试');
@@ -985,6 +986,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
             report={report} reportPhase={reportPhase}
             onSave={() => void saveAssessmentInput()}
             onRefresh={() => void refreshAssessment()}
+            onFollowup={(answers) => void refreshAssessment(answers)}
             onRetryReport={() => { if (assessment) updateReport(assessmentQueryRef.current, results, assessment); }}
           />
           <div className="ui-card ">
@@ -1111,7 +1113,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
                     </div>
                     <p className="text-sm text-slate-600 mt-2">{result.summary}</p>
                     <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs leading-5">
-                      <p className="font-medium text-slate-700">本次用途：{reference?.usage === 'screening' ? '用于形成上方初筛结论' : reference?.usage === 'followup' ? '用于选择补充问题' : reference?.usage === 'explanation' ? '用于解释参考' : '候选参考，未用于风险定级'}</p>
+                      <p className="font-medium text-slate-700">本次用途：{reference?.usage === 'screening' ? reference.referenceWeight === 2 ? '主题原文参考，可用于选择追问' : '用于说明匹配情绪或主题' : reference?.usage === 'followup' ? '用于选择补充问题' : reference?.usage === 'explanation' ? '用于解释参考' : '候选参考，未用于风险定级'}</p>
                       {reference && <p className="mt-1 text-slate-500">{reference.reason}{reference.questionIds.length ? ` · 关联问题 ${reference.questionIds.join('、')}` : ''}</p>}
                       {!reference && <p className="mt-1 text-slate-500">相似度表示检索相关性，不是本人患病概率。</p>}
                     </div>

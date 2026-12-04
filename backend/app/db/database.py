@@ -32,8 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
     -- 是否同意把本人筛查数据用于模型训练：默认不同意，个人端设置页可开启
     training_consent    INTEGER DEFAULT 0,
     training_consent_at DATETIME,
-    -- 提交时是否不再询问上传同意（关闭后每次提交都弹一次；开启则直接不提交）
-    consent_prompt_disabled INTEGER DEFAULT 0,
+    submit_without_prompt INTEGER NOT NULL DEFAULT 0,
     created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -293,6 +292,42 @@ CREATE INDEX IF NOT EXISTS ix_action_plans_user ON action_plans(user_id, status)
 -- 去重逻辑放在代码里：同 rule_key 若还有待办、或完成未满冷却期，就跳过。
 CREATE INDEX IF NOT EXISTS ix_action_plans_rule ON action_plans(user_id, rule_key);
 
+CREATE TABLE IF NOT EXISTS web_notification_reads (
+    recipient_id INTEGER NOT NULL,
+    notice_id TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipient_id, notice_id)
+);
+CREATE TABLE IF NOT EXISTS risk_review_notices (
+    id TEXT PRIMARY KEY,
+    recipient_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_notices_recipient ON risk_review_notices(recipient_id, created_at);
+
+CREATE TABLE IF NOT EXISTS risk_review_tasks (
+    alert_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    track TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    latest_day TEXT NOT NULL,
+    valid_until TEXT,
+    current INTEGER NOT NULL DEFAULT 1,
+    evidence TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_tasks_subject ON risk_review_tasks(user_id, track, subject, latest_day);
+CREATE TABLE IF NOT EXISTS risk_task_sync (
+    user_id INTEGER PRIMARY KEY,
+    revision TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_media_fingerprints (
+    user_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (user_id, file_path)
+);
+
 -- 心理日记的「便签」：给某一条记录补一段自己的注解。
 -- 与记录分开存而不是加列到 screening_supplements，原因有两条：
 --   1) 不必给既有表做 ALTER，老库直接可用；
@@ -358,9 +393,9 @@ def init_db_sync() -> None:
             conn.execute("ALTER TABLE users ADD COLUMN training_consent INTEGER DEFAULT 0")
         if "training_consent_at" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN training_consent_at DATETIME")
-        # 「提交时不再询问」：默认 0 = 每次都问（问完不同意就不提交）
-        if "consent_prompt_disabled" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN consent_prompt_disabled INTEGER DEFAULT 0")
+        # 旧字段代表跳过提交，不能迁移为同意直接提交。
+        if "submit_without_prompt" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN submit_without_prompt INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_screenings_user_id ON screenings(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_cases_user_id ON cases(user_id)")
         # Agent 知识图谱迁移层（对应 worker/seed/002）：早期本地库缺这两列，
@@ -472,6 +507,10 @@ def init_db_sync() -> None:
         for statement in risk_schema:
             conn.execute(statement)
         _seed_demo_accounts(conn)
+        # 量表模板：个人端提交量表时按 code 查表，表空会报「问卷不存在」。
+        # 启动时补齐个人端的量表模板，保留现有模板及记录。
+        from app.db.questionnaires import seed_questionnaires
+        seed_questionnaires(conn)
         conn.commit()
 
 

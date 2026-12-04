@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useWorkspaceNavigate } from '../../services/useWorkspaceNavigate';
 import {
@@ -7,13 +7,14 @@ import {
   Check,
   ImagePlus,
   Info,
-  Loader2,
   Mic,
   Network,
   SquarePen,
   X,
 } from "lucide-react";
 import { saveScreeningSupplement, uploadFile } from "../../services/mockApi";
+import { requestConsent } from "../../services/consent";
+import { getToken } from "../../services/http";
 import { getDraft, saveDraft, type SupplementKind } from "../../services/firstRun";
 import FirstRunShell from "./FirstRunShell";
 import { firstRunSteps } from "./firstRunSteps";
@@ -34,20 +35,31 @@ export default function FirstRunSupplement() {
   const draft = getDraft();
   const [kind, setKind] = useState<SupplementKind>("text");
   const [text, setText] = useState(draft?.supplement?.text ?? "");
-  const [file, setFile] = useState<{ name: string; url: string; description?: string } | null>(
-    draft?.supplement?.url
+  const [file, setFile] = useState<{
+    kind: "audio" | "image";
+    name: string;
+    url: string;
+    description?: string;
+    pending?: File;
+  } | null>(
+    draft?.supplement?.url && draft.supplement.kind !== "text"
       ? {
+          kind: draft.supplement.kind,
           name: draft.supplement.filename ?? "已选择的文件",
           url: draft.supplement.url,
           description: draft.supplement.description,
         }
       : null,
   );
-  const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
+  const selectedFile = file?.kind === kind ? file : null;
+
+  useEffect(() => {
+    if (file?.pending) return () => URL.revokeObjectURL(file.url);
+  }, [file]);
 
   /* 没有 01 的作答结果就别停在这一页（直接刷新/手输地址进来的情况） */
   if (!draft?.recordId) {
@@ -73,38 +85,32 @@ export default function FirstRunSupplement() {
     );
   }
 
-  const pickFile = async (picked: File | undefined) => {
-    if (!picked) return;
+  const pickFile = (picked: File | undefined) => {
+    if (!picked || kind === "text") return;
     setError("");
-    setUploading(true);
-    try {
-      const result = await uploadFile(picked);
-      /* analysis 一起存下来：首页「最近一次输入」与检索历史都展示这段描述，
-         而不是只给一个文件名（用户 2026-10-14 明确要求两处一致） */
-      setFile({ name: result.filename, url: result.url, description: result.analysis });
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "上传失败，请重试");
-    } finally {
-      setUploading(false);
-    }
+    setFile({ kind, name: picked.name, url: URL.createObjectURL(picked), pending: picked });
   };
 
   const goResult = async (withSupplement: boolean) => {
-    if (savingRef.current || uploading) return;
-    const supplement = withSupplement
-      ? kind === "text"
-        ? text.trim()
-          ? { kind, text: text.trim() }
-          : undefined
-        : file
-          ? { kind, filename: file.name, url: file.url, description: file.description }
-          : undefined
-      : undefined;
+    if (savingRef.current) return;
+    const submittedText = withSupplement && kind === "text" ? text.trim() : "";
+    let submittedFile = withSupplement ? selectedFile : null;
     const recordId = draft?.recordId;
+    const session = getToken();
     savingRef.current = true;
     setSaving(true);
     setError("");
     try {
+      if ((submittedText || submittedFile) && !(await requestConsent())) return;
+      if (submittedFile?.pending) {
+        const result = await uploadFile(submittedFile.pending);
+        if (getToken() !== session) return;
+        submittedFile = { kind: submittedFile.kind, name: result.filename, url: result.url, description: result.analysis };
+        setFile(submittedFile);
+      }
+      const supplement = submittedText ? { kind: "text" as const, text: submittedText }
+        : submittedFile ? { kind: submittedFile.kind, filename: submittedFile.name, url: submittedFile.url, description: submittedFile.description }
+        : undefined;
       // Wait for storage and its hash analysis before the result page reads them.
       // Inference runs once on that page, after KG extraction and scale sync.
       const analysis = supplement && recordId
@@ -164,6 +170,7 @@ export default function FirstRunSupplement() {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                disabled={saving}
                 onClick={() => setKind(item.id)}
                 className={`flex flex-col items-center gap-2 rounded-2xl border px-3 py-4 text-[13px] transition-all duration-200 ${
                   active
@@ -190,6 +197,7 @@ export default function FirstRunSupplement() {
               <textarea
                 id="supplement-text"
                 value={text}
+                disabled={saving}
                 onChange={(event) => setText(event.target.value)}
                 rows={4}
                 maxLength={500}
@@ -211,14 +219,17 @@ export default function FirstRunSupplement() {
                 type="file"
                 accept={kind === "audio" ? "audio/*" : "image/*"}
                 className="hidden"
-                onChange={(event) => void pickFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  pickFile(event.target.files?.[0]);
+                  event.currentTarget.value = "";
+                }}
               />
-              {file ? (
+              {selectedFile ? (
                 <div className="mt-2.5 flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                   {kind === "image" ? (
                     <img
-                      src={file.url}
-                      alt={file.name}
+                      src={selectedFile.url}
+                      alt={selectedFile.name}
                       className="h-14 w-14 shrink-0 rounded-xl object-cover"
                     />
                   ) : (
@@ -228,13 +239,14 @@ export default function FirstRunSupplement() {
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-slate-700">
-                      {file.name}
+                      {selectedFile.name}
                     </p>
                     <p className="mt-1 text-[12px] text-slate-400">已就绪，提交后会一起保存。</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setFile(null)}
+                    disabled={saving}
                     aria-label="移除这个文件"
                     className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-white hover:text-slate-600"
                   >
@@ -244,16 +256,12 @@ export default function FirstRunSupplement() {
               ) : (
                 <button
                   type="button"
-                  disabled={uploading}
+                  disabled={saving}
                   onClick={() => inputRef.current?.click()}
                   className="mt-2.5 flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-4 py-7 text-[13px] text-slate-500 transition-colors hover:border-primary-300 hover:text-primary-600 disabled:opacity-60"
                 >
-                  {uploading ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : (
-                    <ImagePlus className="h-5 w-5" />
-                  )}
-                  {uploading ? "正在上传…" : "点击选择文件"}
+                  <ImagePlus className="h-5 w-5" />
+                  点击选择文件
                 </button>
               )}
             </>
@@ -273,7 +281,7 @@ export default function FirstRunSupplement() {
         <button
           type="button"
           onClick={() => goResult(true)}
-          disabled={uploading || saving}
+          disabled={saving}
           className="ui-button ui-button-primary mt-5 h-12 w-full rounded-xl disabled:cursor-not-allowed disabled:opacity-60"
         >
           {saving ? '正在保存补充…' : '提交补充并查看结果'}
@@ -282,7 +290,7 @@ export default function FirstRunSupplement() {
         <button
           type="button"
           onClick={() => goResult(false)}
-          disabled={uploading || saving}
+          disabled={saving}
           className="mt-3 h-12 w-full rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-700 transition-colors hover:border-primary-200 hover:text-primary-600"
         >
           跳过补充，查看量表结果

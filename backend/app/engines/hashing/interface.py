@@ -52,3 +52,7 @@ class HashingEngineInterface(BaseEngine):
             是否成功
         """
         pass
+
+    @abstractmethod
+    def delete_record_sync(self, record_id: str) -> None:
+        """Remove the record from all searchable indexes and pending training."""

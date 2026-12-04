@@ -7,12 +7,13 @@ import { Activity, ArrowRight, Bell, Check, ChevronRight, ClipboardCheck, FileTe
 import { analyseCase, loadCase, loadWorkspace, saveTask, startRun, type CaseDetail, type Scope,
   type Subject, type Task, type Workspace } from '../../services/workspaceApi';
 import { USE_MOCK } from '../../services/http';
+import { riskLabels } from '../../services/riskSummary';
 import RiskSummaryCard from '../../components/RiskSummaryCard';
 import OfflineBackendNotice from '../components/OfflineBackendNotice';
 import AdminAlerts from './AdminAlerts';
 import './agent-workspace.css';
 
-const levels: Record<string, string> = { red: '需及时安全复核', orange: '建议人工复核', yellow: '需要关注', green: '现有记录未提示明显关注信号', unknown:'待评估' };
+const levels: Record<string, string> = { red: riskLabels.red, orange: riskLabels.orange, yellow: riskLabels.yellow, green: riskLabels.green, unknown: riskLabels.unknown };
 const states: Record<string, string> = { proposed: '待审核', confirmed: '已分配', modified: '已调整', completed: '已完成', rejected: '已拒绝' };
 const actions: Record<string, string> = { confirm: '确认并分配', modify: '修改并分配', reject: '拒绝草案', complete: '完成任务', followup: '记录随访' };
 const aiLabels: Record<string, string> = {

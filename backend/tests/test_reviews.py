@@ -21,7 +21,6 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.uid = db.execute("INSERT INTO users(username,password_hash,name,role) VALUES('review-user','unused','测试成员','user')")
         self.other = db.execute("INSERT INTO users(username,password_hash,name,role) VALUES('review-other','unused','其他成员','user')")
         self.case = db.execute("INSERT INTO cases(case_id,user_id,name) VALUES('CASE-REVIEW',?,'测试成员')", (self.uid,))
-        db.execute("INSERT INTO questionnaires(code,name,max_score) VALUES('PHQ-9','PHQ-9',27)")
         await agent_workspace.ensure_schema()
         await review_service.ensure_schema()
         db.execute("INSERT INTO agent_workspace_tasks(id,scope,subject,kind,title,state,assignee,due_at,events,created_at,updated_at) "
@@ -105,7 +104,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Exception):
             review_service.score_answers('PSS-10', answers)
         safety = {str(i): (1 if i == 9 else 0) for i in range(1, 10)}
-        self.assertEqual(review_service.score_answers('PHQ-9', safety), (1, 27, 'orange'))
+        self.assertEqual(review_service.score_answers('PHQ-9', safety), (1, 27, 'green'))
 
     async def test_review_notification_and_internal_note_are_private(self):
         item = await self.send()
@@ -121,7 +120,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         staff_list = (await self.call("GET", "/api/admin/reviews", query="case=CASE-REVIEW"))[1]["data"]
         self.assertEqual(staff_list[0]["review_notes"], "内部复核")
         self.assertEqual(staff_list[0]["score"], 18)
-        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM alerts")["c"], 1)
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM risk_review_tasks WHERE track='safety'")["c"], 1)
         notices = (await self.call("GET", "/api/notifications", who="user"))[1]["data"]
         self.assertEqual(len(notices["items"]), 2)
         nid = notices["items"][0]["id"]

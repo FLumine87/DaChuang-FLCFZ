@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ChevronDown, ChevronRight, Clock, Filter, RotateCcw, ShieldAlert,
 } from 'lucide-react';
@@ -6,6 +7,7 @@ import { type WarningEvent } from '../data/mockData';
 import { getWarnings, updateWarningStatus } from '../services/mockApi';
 import AlertBadge from '../components/AlertBadge';
 import RiskSummaryCard from '../components/RiskSummaryCard';
+import { reviewTaskLabel } from '../services/riskSummary';
 import StatusBadge from '../components/StatusBadge';
 import { MasterDetail, DetailPanel } from '../components/MasterDetail';
 
@@ -21,6 +23,8 @@ import { MasterDetail, DetailPanel } from '../components/MasterDetail';
  *     并明确写出「左侧每一条都能点开」。
  */
 export default function Alerts() {
+  const [params] = useSearchParams();
+  const requestedAlert = params.get('alert');
   const [filterLevel, setFilterLevel] = useState<'all' | 'red' | 'orange' | 'yellow' | 'green'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'new' | 'tracking' | 'resolved'>('all');
   const [selectedAlert, setSelectedAlert] = useState<string | null>(null);
@@ -31,17 +35,24 @@ export default function Alerts() {
   const userClosed = useRef(false);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const data = await getWarnings();
-        setWarningEvents(data);
-      } catch (e) {
-        console.error('加载预警失败', e);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    let active = true;
+    setLoading(true);
+    if (requestedAlert) {
+      userClosed.current = false;
+      setFilterLevel('all');
+      setFilterStatus('all');
+      setSelectedAlert(requestedAlert);
+      setStatusNotice(null);
+    }
+    void getWarnings(requestedAlert ?? undefined).then((data) => {
+      if (active) setWarningEvents(data);
+    }).catch((error: unknown) => {
+      if (active) console.error('加载预警失败', error);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [requestedAlert]);
 
   const filtered = useMemo(
     () =>
@@ -101,10 +112,10 @@ export default function Alerts() {
   };
 
   const stats = [
-    { label: '新触发', count: warningEvents.filter((a) => a.status === 'new').length, tone: 'text-danger-600' },
-    { label: '跟踪中', count: warningEvents.filter((a) => a.status === 'tracking').length, tone: 'text-primary-600' },
-    { label: '已缓解', count: warningEvents.filter((a) => a.status === 'resolved').length, tone: 'text-success-600' },
-    { label: '高风险', count: warningEvents.filter((a) => a.level === 'red').length, tone: 'text-orange-600' },
+    { label: '待处理', count: warningEvents.filter((a) => a.status === 'new' && !a.staleEvidence).length, tone: 'text-danger-600' },
+    { label: '跟踪中', count: warningEvents.filter((a) => a.status === 'tracking' && !a.staleEvidence).length, tone: 'text-primary-600' },
+    { label: '已处理', count: warningEvents.filter((a) => a.status === 'resolved').length, tone: 'text-success-600' },
+    { label: '优先处理', count: warningEvents.filter((a) => a.level === 'red' && a.status !== 'resolved' && !a.staleEvidence).length, tone: 'text-orange-600' },
   ];
 
   const filterSelect = 'cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white py-2 pr-8 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500';
@@ -129,7 +140,7 @@ export default function Alerts() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                <AlertBadge level={alert.level} />
+                <AlertBadge level={alert.level} label={reviewTaskLabel(alert)} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-slate-800">{alert.title}</p>
                   <p className="mt-0.5 text-xs text-slate-400">{alert.id}</p>
@@ -184,7 +195,7 @@ export default function Alerts() {
             <option value="red">危险</option>
             <option value="orange">警告</option>
             <option value="yellow">关注</option>
-            <option value="green">稳定</option>
+            <option value="green">正常</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         </div>
@@ -249,7 +260,7 @@ export default function Alerts() {
                 </p>
                 <p className="mx-auto mt-1.5 max-w-[300px] text-xs leading-5 text-slate-400">
                   {warningEvents.length === 0
-                    ? '系统检测到“情绪持续下行、压力过载或睡眠显著下降”时，会在这里推送分级预警与建议。'
+                    ? '需要人工复核的筛查会在这里显示处理进度。'
                     : '试试把「等级」或「状态」改成全部。'}
                 </p>
               </div>
@@ -261,7 +272,7 @@ export default function Alerts() {
             selectionKey={selectedAlert}
             title={selected?.title}
             subtitle={selected ? `${selected.id} · ${selected.createdAt}` : undefined}
-            meta={selected ? <AlertBadge level={selected.level} /> : undefined}
+            meta={selected ? <AlertBadge level={selected.level} label={reviewTaskLabel(selected)} /> : undefined}
             onClose={() => {
               userClosed.current = true;
               setSelectedAlert(null);
@@ -271,8 +282,8 @@ export default function Alerts() {
             emptyTitle={warningEvents.length === 0 ? '暂时没有预警' : '选择一条预警查看详情'}
             emptyDescription={
               warningEvents.length === 0
-                ? '出现需要关注的信号时，这里会显示触发原因、建议动作，并支持标记为跟踪中或已缓解。'
-                : '左侧每一条都能点开：查看触发原因与建议动作，并标记为跟踪中或已缓解。'
+                ? '出现复核任务时，这里会显示触发原因、建议和处理进度。'
+                : '选择左侧记录可查看触发原因和处理进度。'
             }
           >
             {selected && (
@@ -295,7 +306,7 @@ export default function Alerts() {
                   ))}
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-slate-400">状态</dt>
-                    <dd><StatusBadge status={selected.status} /></dd>
+                    <dd>{selected.staleEvidence ? '综合依据已变化' : selected.reviewTrack && selected.status === 'resolved' ? '已复核' : <StatusBadge status={selected.status} />}</dd>
                   </div>
                 </dl>
 
@@ -305,7 +316,7 @@ export default function Alerts() {
                 </div>
 
                 <div className="flex gap-2">
-                  {selected.status === 'new' && (
+                  {!selected.reviewTrack && selected.status === 'new' && (
                     <button
                       onClick={() => handleStatusChange('tracking')}
                       disabled={statusNotice?.kind === 'busy'}
@@ -314,7 +325,7 @@ export default function Alerts() {
                       标记为跟踪中
                     </button>
                   )}
-                  {selected.status === 'tracking' && (
+                  {!selected.reviewTrack && selected.status === 'tracking' && (
                     <button
                       onClick={() => handleStatusChange('resolved')}
                       disabled={statusNotice?.kind === 'busy'}
@@ -328,7 +339,7 @@ export default function Alerts() {
                       {statusNotice.text}
                     </p>
                   )}
-                  {selected.status === 'resolved' && (
+                  {!selected.reviewTrack && selected.status === 'resolved' && (
                     /* 误点保护：回退按钮放在这条"已缓解"提示的右侧（详情底部），
                        而不是状态徽标旁边 —— 用户标记完看到的就是这里。 */
                     <div className="flex w-full items-center gap-3 rounded-lg bg-success-50 px-3 py-2">

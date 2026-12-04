@@ -13,7 +13,7 @@ export interface MultimodalHistoryItem { id: string; at: string; kind: 'text' | 
 export interface StewardState {
   indicators?: { risk: { level: RiskLevel; at?: string; evidence_id?: string; available?: boolean }; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] } | null };
   settings: StewardSettings; version: number; updated_at: string; status: string; error: string; evidence_count: number;
-  snapshot: { summary?: string; home_highlight?: { recent: string; advice: string; evidence_ids: string[] }; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
+  snapshot: { summary?: string; home_highlight?: { advice: string; evidence_ids: string[] }; window_start?: string; window_end?: string; observations?: Observation[]; changes?: Observation[]; questions?: Observation[]; portrait?: Observation[]; mbti?: { type: string; status: string; reason: string; evidence_ids: string[] }; source?: string; context_count?: number };
   memories: Memory[]; suggestions: Suggestion[];
   series: Record<string, { at: string; score: number; max: number; id: string; version?: string }[]>;
   multimodal_history?: MultimodalHistoryItem[];

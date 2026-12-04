@@ -374,7 +374,7 @@ export default function FirstRunResult() {
 
           {tab === "advice" && (
             <ul className="grid gap-4">
-              {adviceList(draft.level ?? result.level).map((item) => (
+              {adviceList(result.level).map((item) => (
                 <li key={item.title} className="flex items-start gap-3">
                   <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary-50 text-primary-600">
                     <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />

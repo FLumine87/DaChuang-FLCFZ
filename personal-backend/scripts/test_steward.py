@@ -139,7 +139,7 @@ class StewardTests(unittest.TestCase):
         self.enable(chat=True)
         recent = self.seed('chat')
         old = self.seed('chat', key='old', at='2020-01-01')
-        highlight = {'recent': '您最近提到入睡困难。', 'advice': '可以记下这几天的入睡时间。', 'evidence_ids': [recent]}
+        highlight = {'advice': '固定起床时间，观察睡眠。', 'evidence_ids': [recent]}
         value = {
             'observations': [{'text': '最近提到入睡困扰', 'evidence_ids': [recent, old]}],
             'portrait': [{'text': '您愿意说出最近的困扰', 'evidence_ids': [recent]}],
@@ -149,6 +149,7 @@ class StewardTests(unittest.TestCase):
             {**highlight, 'evidence_ids': [old]},
             {**highlight, 'evidence_ids': ['another-user']},
             {**highlight, 'advice': '可以记下感受。也可以做两件事。'},
+            {**highlight, 'advice': '固定起床时间，观察下睡眠'},
         ):
             output = service.parse_output(json.dumps({**value, 'home_highlight': invalid}),
                                           {recent, old}, recent_ids={recent})
@@ -161,7 +162,7 @@ class StewardTests(unittest.TestCase):
         model.assert_called_once()
         state = self.client.get('/steward').json()
         self.assertEqual(state['snapshot']['home_highlight'], {
-            'recent': '您最近提到入睡困难', 'advice': '可以记下这几天的入睡时间', 'evidence_ids': [recent],
+            'advice': '固定起床时间，观察睡眠', 'evidence_ids': [recent],
         })
         self.enable(chat=False)
         self.assertNotIn('home_highlight', self.client.get('/steward').json()['snapshot'])

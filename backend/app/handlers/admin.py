@@ -1,5 +1,7 @@
 """管理端接口 handler（保留前端响应字段结构，async）。"""
+import base64
 import json
+import mimetypes
 from datetime import datetime, timedelta, timezone
 
 from app.core.dates import format_dt
@@ -7,9 +9,11 @@ from app.core.responses import success_response
 from app.core.exceptions import HttpError
 from app.core.auth import RequestContext
 from app.db import database as db
-from app.services import alert_service
+from app.services import alert_service, screening_service
+from app.services.risk_queue import CURRENT_EVIDENCE, CURRENT_LEVEL, OPEN_TASK, STALE_EVIDENCE
 from app.engines import get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
+from app.handlers.upload import resolve_index_media
 
 
 async def _counselor_name(counselor_id):
@@ -34,7 +38,8 @@ async def get_admin_dashboard(ctx: RequestContext):
         "SUM(CASE WHEN screening_id LIKE 'SEED-%' THEN 1 ELSE 0 END) AS seeded "
         "FROM screenings", (month_start,)) or {}
     pending = await db.query_one_a(
-        "SELECT COUNT(*) AS c FROM alerts WHERE status IN ('pending', 'processing')")
+        "SELECT COUNT(*) AS c FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE}")
     total = counts.get("total") or 0
     stats = {
         "totalScreenings": total,
@@ -80,7 +85,7 @@ async def get_admin_dashboard(ctx: RequestContext):
         if row["level"] in monthly_alert_counts:
             monthly_alert_counts[row["level"]] = row["month_c"] or 0
     alert_distribution = [
-        {"name": "正常(绿)", "value": dist.get("green", 0), "color": "#22c55e"},
+        {"name": "正常", "value": dist.get("green", 0), "color": "#22c55e"},
         {"name": "关注(黄)", "value": dist.get("yellow", 0), "color": "#f59e0b"},
         {"name": "警告(橙)", "value": dist.get("orange", 0), "color": "#f97316"},
         {"name": "危险(红)", "value": dist.get("red", 0), "color": "#ef4444"},
@@ -153,11 +158,29 @@ async def get_admin_dashboard(ctx: RequestContext):
 
 
 async def get_admin_screenings(ctx: RequestContext):
+    from app.services.screening_assessment import build_symptom_query
     rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC LIMIT 100")
+    # 检索与分析页的「筛查记录」列表要用真实记录作为检索样例：
+    # 一次取回这批筛查的文本采集，再按 build_symptom_query 的同一口径
+    # 生成自述 + 量表作答的检索式（不含姓名、分数与预警等级）。
+    supplements: dict[str, list] = {}
+    codes = [s.get("screening_id") for s in rows if s.get("screening_id")]
+    if codes:
+        placeholders = ",".join("?" for _ in codes)
+        for sup in await db.query_a(
+            f"SELECT screening_id, kind, text FROM screening_supplements "
+            f"WHERE screening_id IN ({placeholders}) ORDER BY id DESC", codes):
+            supplements.setdefault(sup["screening_id"], []).append(sup)
     items = []
+    # build_symptom_query 在没有可用症状信息时返回这句固定占位话；
+    # 管理端样例列表里把它置空，避免管理员拿一句占位话当检索式。
+    no_text = "心理近况相关参考（本人症状信息尚未提供）"
     for s in rows:
         qn = await db.query_one_a("SELECT name FROM questionnaires WHERE id = ?", (s.get("questionnaire_id"),))
         counselor = await _counselor_name(s.get("counselor_id"))
+        screening = dict(s)
+        screening["questionnaire_name"] = qn["name"] if qn else ""
+        symptom_query = build_symptom_query(screening, supplements.get(s.get("screening_id"), []))
         items.append({
             "id": s.get("screening_id"),
             "name": s.get("name"),
@@ -170,6 +193,7 @@ async def get_admin_screenings(ctx: RequestContext):
             "alertLevel": s.get("alert_level"),
             "date": format_dt(s.get("screening_date") or s.get("created_at")),
             "counselor": counselor or "未分配",
+            "symptomQuery": "" if symptom_query == no_text else symptom_query,
         })
     return success_response(data=items)
 
@@ -201,19 +225,72 @@ async def get_admin_supplements(ctx: RequestContext):
     items = []
     for row in rows:
         item = _supplement_dict(row)
-        # 查询列表只返回记录与分析，文件取用沿用现有权限链路。
-        item.pop("url", None)
+        url = item.pop("url", None) or ""
+        item["hasMedia"] = item["kind"] in ("audio", "image") and url.startswith("/uploads/")
         item["name"] = row.get("owner_name") or "未关联账号"
         items.append(item)
     return success_response(data={"items": items, "total": count["c"] if count else 0,
                                   "page": page, "pageSize": 50})
 
 
+async def get_admin_supplement_media(ctx: RequestContext, supplement_id: int):
+    row = await db.query_one_a(
+        "SELECT user_id, kind, url FROM screening_supplements WHERE id = ?", (supplement_id,)
+    )
+    path = resolve_index_media(row["url"] or "", row["user_id"], row["kind"]) if row else None
+    if not path:
+        raise HttpError(404, "采集原文件不可用")
+    limit = 8 * 1024 * 1024
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise HttpError(404, "采集原文件不可用") from exc
+    if not data or len(data) > limit:
+        raise HttpError(400, "请选择大小在 0～8MB 之间的文件")
+    return success_response(data={
+        "content": base64.b64encode(data).decode("ascii"),
+        "mimeType": mimetypes.guess_type(path)[0] or "application/octet-stream",
+    })
+
+
+async def delete_admin_screening(ctx: RequestContext, screening_id: str):
+    """删除筛查管理里的一条筛查记录（按公开 screening_id 编码寻址）。
+
+    只删这条筛查本身：由它派生出的预警属于独立的临床留痕，予以保留；
+    挂在它名下的多模态采集是独立条目，可在多模态列表中单独删除。
+    """
+    code = str(screening_id).strip()
+    if not code:
+        raise HttpError(400, "筛查编号不能为空")
+    row = await db.query_one_a("SELECT id FROM screenings WHERE screening_id = ?", (code,))
+    if not row or not await screening_service.delete_screening(row["id"]):
+        raise HttpError(404, "筛查记录不存在")
+    return success_response(message="删除成功")
+
+
+async def delete_admin_supplement(ctx: RequestContext, supplement_id: str):
+    """删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。"""
+    try:
+        sid = int(supplement_id)
+    except (TypeError, ValueError):
+        raise HttpError(400, "记录 ID 不正确")
+
+    if not await screening_service.delete_supplement(sid):
+        raise HttpError(404, "记录不存在")
+    return success_response(data={"deleted": sid})
+
+
 async def get_admin_alerts(ctx: RequestContext):
     q = ctx.query_params
     where, params = [], []
+    if q.get('track') in ('safety', 'routine'):
+        where.append('t.track = ?')
+        params.append(q['track'])
+    if q.get('status') in ('pending', 'processing'):
+        where.append(CURRENT_EVIDENCE)
     if q.get("level") in ("green", "yellow", "orange", "red"):
-        where.append("a.level = ?")
+        where.append(f"({CURRENT_LEVEL}) = ?")
         params.append(q["level"])
     if q.get("status") in ("pending", "processing", "resolved", "closed"):
         where.append("a.status = ?")
@@ -233,12 +310,16 @@ async def get_admin_alerts(ctx: RequestContext):
     except (ValueError, TypeError):
         page_size = 50
     page_size = max(1, min(100, page_size))
-    total_row = await db.query_one_a("SELECT COUNT(*) AS c FROM alerts a" + clause, params)
+    total_row = await db.query_one_a("SELECT COUNT(*) AS c FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause, params)
     rows = await db.query_a(
-        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name "
+        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name, t.track, "
+        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level "
         "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "LEFT JOIN users u ON a.assignee_id = u.id" + clause +
-        " ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?",
+        "LEFT JOIN users u ON a.assignee_id = u.id LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause +
+        " ORDER BY (COALESCE(t.track,'')='safety' AND a.status IN ('pending','processing')) DESC, "
+        "(COALESCE(t.track,'')='safety' AND a.level='red') DESC, "
+        f"({OPEN_TASK} AND {CURRENT_EVIDENCE} AND ({CURRENT_LEVEL})='red') DESC, "
+        "a.created_at DESC, a.id DESC LIMIT ? OFFSET ?",
         params + [page_size, (page - 1) * page_size])
     return success_response(data={
         "items": [_admin_alert_dict(a) for a in rows],
@@ -253,13 +334,14 @@ def _admin_alert_dict(a: dict) -> dict:
         "id": a.get("alert_id"),
         "screeningId": a.get("public_screening_id") or "",
         "name": a.get("name") or "",
-        "level": a.get("level") or "green",
+        "level": a.get('current_level') or a.get("level") or "green",
         "trigger": a.get("trigger") or "",
         "description": a.get("description") or "",
         "status": a.get("status") or "pending",
         "assignee": a.get("assignee_name") or "未分配",
         "assigneeId": a.get("assignee_id"),
         "followUpNotes": a.get("follow_up_notes") or "",
+        "reviewTrack": a.get("track"), "staleEvidence": bool(a.get("stale_evidence")),
         "createdAt": format_dt(a.get("created_at"), "%Y-%m-%d %H:%M"),
         "updatedAt": format_dt(a.get("updated_at"), "%Y-%m-%d %H:%M"),
     }
@@ -268,10 +350,12 @@ def _admin_alert_dict(a: dict) -> dict:
 async def get_admin_alert_detail(ctx: RequestContext, alert_id: str):
     row = await db.query_one_a(
         "SELECT a.*, s.screening_id AS public_screening_id, s.score, s.max_score, "
-        "q.name AS questionnaire_name, u.name AS assignee_name "
+        "q.name AS questionnaire_name, u.name AS assignee_name, t.track,t.evidence, "
+        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level "
         "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
         "LEFT JOIN questionnaires q ON s.questionnaire_id = q.id "
-        "LEFT JOIN users u ON a.assignee_id = u.id WHERE a.alert_id = ?", (alert_id,))
+        "LEFT JOIN users u ON a.assignee_id = u.id LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        "WHERE a.alert_id = ?", (alert_id,))
     if not row:
         raise HttpError(404, "预警不存在")
     history = await db.query_a(
@@ -283,6 +367,7 @@ async def get_admin_alert_detail(ctx: RequestContext, alert_id: str):
         **_admin_alert_dict(row),
         "score": row.get("score"), "maxScore": row.get("max_score"),
         "questionnaire": row.get("questionnaire_name") or "",
+        "reviewEvidence": json.loads(row['evidence']) if row.get('track') == 'routine' else None,
         "history": [{
             "id": event["id"], "fromStatus": event.get("from_status"),
             "toStatus": event["to_status"], "note": event.get("note") or "",
@@ -448,11 +533,12 @@ async def get_admin_work_queue(ctx: RequestContext):
     await agent_workspace.ensure_schema()
     today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
     counts = await db.query_one_a(
-        "SELECT COUNT(*) AS open, SUM(CASE WHEN assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned "
-        "FROM alerts WHERE status IN ('pending','processing')")
+        "SELECT COUNT(*) AS open, SUM(CASE WHEN a.assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned "
+        "FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE}")
     today_counts = await db.query_one_a(
-        "SELECT COUNT(*) AS n FROM alerts WHERE status IN ('pending','processing') "
-        "AND assignee_id IS NULL AND date(created_at)=?", (today,))
+        "SELECT COUNT(*) AS n FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+        f"WHERE {OPEN_TASK} AND {CURRENT_EVIDENCE} AND a.assignee_id IS NULL AND date(a.created_at,'+8 hours')=?", (today,))
     tasks = await agent_workspace.tasks_for("live")
     active = [t for t in tasks if t["state"] not in ("completed", "rejected")]
     overdue = [t for t in active if t["due_at"] < today]

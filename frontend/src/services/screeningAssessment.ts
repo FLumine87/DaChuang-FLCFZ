@@ -25,17 +25,18 @@ export interface RetrievalAssessment {
   conclusion: string;
   evidence: { id: string; label: string; value: string; source: string }[];
   missingFields: string[];
-  questions: { id: string; field: string; prompt: string; referenceIds: string[] }[];
+  questions: { id: string; field: string; prompt: string; domain?: string; referenceIds: string[] }[];
   recommendedScales: { code: string; name: string; reason: string }[];
   nextAction: { type: string; label: string };
   references: {
     id: string; recordId?: string; modality?: string; similarity?: number;
-    usage: 'candidate' | 'followup' | 'explanation' | 'screening'; matchedDimensions: string[];
+    usage: 'candidate' | 'followup' | 'explanation' | 'screening'; matchedDimensions: string[]; referenceWeight?: number;
     reason: string; questionIds: string[];
   }[];
   trace: { step: string; detail: string; referenceIds?: string[] }[];
   repeatedNegative: { days: string[]; count: number; threshold: number; windowDays: number };
   safetyStatus: string;
+  safetyUrgent?: boolean;
   ruleVersion: string;
   updatedAt: string;
   followupAnswers?: Record<string, string>;
@@ -66,7 +67,9 @@ export async function assessRetrieval(input: AssessmentRequest): Promise<Retriev
     };
   }
   const data = await request.post<{ assessment: RetrievalAssessment }>(
-    '/api/personal/retrieval-screening', { supplementId: input.supplementId, retrievalToken: input.retrievalToken }, { timeout: 60_000 },
+    input.followupAnswers ? '/api/personal/retrieval-assessment' : '/api/personal/retrieval-screening',
+    { supplementId: input.supplementId, retrievalToken: input.retrievalToken, followupAnswers: input.followupAnswers },
+    { timeout: 60_000 },
   );
   if (!data?.assessment) throw new Error('本次筛查评估未返回，请重试');
   return data.assessment;

@@ -1,7 +1,7 @@
 """Explicit staff-approved review requests and private in-app notifications."""
 import json
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from app.core.exceptions import HttpError
 from app.db import database as db
@@ -137,23 +137,24 @@ async def submit(ctx, rid):
     if row["status"] in ("cancelled",):
         raise HttpError(409, "任务已取消")
     score, max_score, level = score_answers(row["questionnaire"], ctx.body.get("answers"), version=ctx.body.get("questionnaireVersion"), encoding=ctx.body.get("answerEncoding"))
+    from app.services.risk_queue import refresh
+    from app.services.screening_assessment import CHINA_TZ, QUESTIONNAIRE_VERSION
     if row["status"] in ("submitted", "reviewed"):
+        await refresh(row['user_id'])
         return public(row)
     sid = "SCR-RV-" + rid
-    answers = json.dumps({**ctx.body["answers"], "_meta": {"questionnaireVersion": ctx.body.get("questionnaireVersion"), "answerEncoding": ctx.body.get("answerEncoding")}}, ensure_ascii=False, sort_keys=True)
-    # Persist result, request feedback, alert and staff notifications in one transaction.
+    answers = json.dumps({'values': ctx.body['answers'], '_meta': {
+        'questionnaireVersion': QUESTIONNAIRE_VERSION, 'answerEncoding': 'option-index',
+    }}, ensure_ascii=False, sort_keys=True)
+    # Persist result and requested-review workflow notices in one transaction.
     await db.batch_a([
         ("INSERT OR IGNORE INTO screenings(screening_id,user_id,case_id,name,questionnaire_id,score,max_score,answers,status,alert_level,screening_date) "
-         "SELECT ?,r.user_id,r.case_id,u.name,q.id,?,?,?,'completed',?,CURRENT_TIMESTAMP FROM review_requests r "
+         "SELECT ?,r.user_id,r.case_id,u.name,q.id,?,?,?,'completed',?,? FROM review_requests r "
          "JOIN users u ON u.id=r.user_id JOIN questionnaires q ON q.code=r.questionnaire "
          "WHERE r.id=? AND r.status IN ('sent','acknowledged')",
-         (sid, score, max_score, answers, level, rid)),
+         (sid, score, max_score, answers, level, datetime.now(CHINA_TZ).isoformat(), rid)),
         ("UPDATE review_requests SET status='submitted',screening_id=?,submitted_at=CURRENT_TIMESTAMP,version=version+1 "
          "WHERE id=? AND status IN ('sent','acknowledged') AND EXISTS(SELECT 1 FROM screenings WHERE screening_id=?)", (sid, rid, sid)),
-        ("INSERT OR IGNORE INTO alerts(alert_id,screening_id,user_id,name,level,trigger,status) "
-         "SELECT ?,s.id,s.user_id,s.name,s.alert_level,'复查量表得分触发预警','pending' FROM screenings s "
-         "JOIN review_requests r ON r.screening_id=s.screening_id WHERE r.id=? AND s.alert_level IN ('orange','red')",
-         ("ALT-RV-" + rid, rid)),
         ("INSERT OR IGNORE INTO review_notifications(id,recipient_id,request_id,event_key,message) "
          "SELECT ? || ':' || u.id,u.id,r.id,r.id || ':submitted','一项复查已提交，等待工作人员复核。' "
          "FROM users u,review_requests r WHERE u.role='admin' AND u.is_active=1 AND r.id=? AND r.status='submitted'",
@@ -162,6 +163,7 @@ async def submit(ctx, rid):
     updated = await owned(ctx, rid)
     if updated["status"] not in ("submitted", "reviewed"):
         raise HttpError(409, "任务已被更新，请刷新")
+    await refresh(row['user_id'])
     return public(updated)
 
 
@@ -195,26 +197,3 @@ async def staff_action(ctx, rid):
     if fresh["status"] != target or fresh["review_notes"] != note.strip() or fresh["reviewed_by"] != staff:
         raise HttpError(409, "任务已被其他人更新")
     return public(fresh)
-
-
-async def notifications(ctx):
-    await ensure_schema()
-    uid = actor_id(ctx)
-    count = await db.query_one_a("SELECT COUNT(*) AS c FROM review_notifications WHERE recipient_id=? AND read_at IS NULL", (uid,))
-    items = await db.query_a("SELECT n.id,n.request_id,n.message,n.read_at,n.created_at,c.case_id AS case_code "
-                             "FROM review_notifications n JOIN review_requests r ON r.id=n.request_id JOIN cases c ON c.id=r.case_id "
-                             "WHERE n.recipient_id=? ORDER BY (n.read_at IS NOT NULL),n.created_at DESC,n.id DESC LIMIT 100", (uid,))
-    from urllib.parse import quote
-    for item in items:
-        item["path"] = "/admin/cases?case=" + quote(item["case_code"]) if ctx.user.get("role") == "admin" else "/personal/reviews"
-        item.pop("case_code", None)
-    return {"unread": count["c"], "items": items}
-
-
-async def read_notification(ctx, nid):
-    await ensure_schema()
-    row = await db.query_one_a("SELECT id FROM review_notifications WHERE id=? AND recipient_id=?", (nid, actor_id(ctx)))
-    if not row:
-        raise HttpError(404, "通知不存在")
-    await db.execute_a("UPDATE review_notifications SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP) WHERE id=?", (nid,))
-    return {"ok": True}

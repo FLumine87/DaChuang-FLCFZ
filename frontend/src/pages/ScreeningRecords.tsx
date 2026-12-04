@@ -54,7 +54,7 @@ const LEVEL_TONE: Record<string, { pill: string; dot: string; text: string }> = 
   red: { pill: 'bg-danger-50 text-danger-700', dot: 'bg-danger-500', text: 'text-danger-600' },
 };
 const LEVEL_NAME: Record<string, string> = {
-  unknown: '未评估', green: '稳定', yellow: '关注', orange: '警告', red: '高危',
+  unknown: '未评估', green: '正常', yellow: '关注', orange: '警告', red: '高危',
 };
 const MODALITY_NAME: Record<string, string> = { text: '文字', audio: '语音', image: '照片' };
 const MODALITY_ICON = { text: FileText, audio: Mic, image: ImageIcon } as const;
@@ -542,6 +542,7 @@ export default function ScreeningRecords() {
   const pageActive = usePageActive();
   const [params,setParams] = useSearchParams();
   const selectedId = params.get('record');
+  const selectedSupplementId = params.get('supplement');
   const requestedFilter = params.get('type');
   const filter:Filter = ['scale','text','audio','image'].includes(requestedFilter || '') ? requestedFilter as Filter : 'all';
   const [items, setItems] = useState<DashboardInput[]>([]);
@@ -603,6 +604,16 @@ export default function ScreeningRecords() {
   const clearSelection = () => setParams(prev=>{const next=new URLSearchParams(prev);next.delete('record');return next;});
   if(selected)return <ScreeningDetail record={selected} onBack={clearSelection} />;
   if(selectedId)return <div className="ui-card p-6"><p className="text-sm text-slate-500">{loading ? '正在读取筛查记录…' : error || '未找到这条量表筛查记录。'}</p><button className="ui-button mt-3" onClick={clearSelection}>返回筛查记录</button></div>;
+  if (selectedSupplementId) {
+    const entry = items.find((item) => String(item.supplement?.id) === selectedSupplementId)?.supplement;
+    return <div className="space-y-4">
+      <Link className="ui-button" to="/personal/records">返回筛查记录</Link>
+      {entry ? <ul><RecordEntry key={entry.id} item={entry} open={openIds[selectedSupplementId] ?? true}
+        onToggle={() => setOpenIds((previous) => ({ ...previous, [selectedSupplementId]: !(previous[selectedSupplementId] ?? true) }))}
+        onChanged={() => void reload()} /></ul> :
+        <p className="ui-card p-6" role="status">{loading ? '正在读取筛查记录…' : error || '未找到这条采集记录。'}</p>}
+    </div>;
+  }
 
   return (
     <div className="space-y-6">

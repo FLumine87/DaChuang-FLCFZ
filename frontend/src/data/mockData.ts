@@ -99,6 +99,8 @@ export interface PersonalScreeningRecord {
 export type ScreeningRecord = PersonalScreeningRecord;
 
 export interface WarningEvent {
+  reviewTrack?: 'routine' | 'safety' | null;
+  staleEvidence?: boolean;
   id: string;
   level: AlertLevel;
   title: string;
@@ -327,7 +329,7 @@ export const moodTrend: MoodTrendPoint[] = [
 ];
 
 export const warningDistribution = [
-  { name: '稳定', value: 42, color: '#22c55e' },
+  { name: '正常', value: 42, color: '#22c55e' },
   { name: '关注', value: 31, color: '#f59e0b' },
   { name: '警告', value: 18, color: '#f97316' },
   { name: '高危', value: 9, color: '#ef4444' },

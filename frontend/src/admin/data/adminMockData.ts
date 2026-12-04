@@ -10,9 +10,13 @@ export interface ScreeningRecord {
   alertLevel: 'green' | 'yellow' | 'orange' | 'red';
   date: string;
   counselor: string;
+  /** 后端按该记录的文本采集与量表作答生成的匿名检索式（检索与分析页用） */
+  symptomQuery?: string;
 }
 
 export interface AlertRecord {
+  reviewTrack?: 'routine' | 'safety' | null;
+  staleEvidence?: boolean;
   id: string;
   screeningId: string;
   name: string;

@@ -279,7 +279,11 @@ def run(args):
     back_database = validate_database(ROOT / 'backend', 'sqlite:///./data/dev.db')
     agent_database = validate_database(ROOT / 'personal-backend', 'sqlite:///./mental_screening.db')
     secret = read_env(ROOT / 'backend/.env').get('SECRET_KEY') or 'your-secret-key-change-in-production'
-    backend = ensure_python(ROOT / 'backend', 'import numpy, PIL', ['numpy>=2.0', 'pillow>=10.0'])
+    backend = ensure_python(
+        ROOT / 'backend',
+        'import numpy, PIL, onnxruntime, tokenizers',
+        ['numpy>=2.0', 'pillow>=10.0', 'onnxruntime>=1.17', 'tokenizers>=0.15'],
+    )
     graph_env = {'DATABASE_URL': agent_database, 'SECRET_KEY': secret, 'STEWARD_RECOVER_LEASES': '1'}
     # A private credential per checkout; never sent to the browser or shared with main.
     sync_secret = state.setdefault('steward_sync_secret', secrets.token_urlsafe(32))

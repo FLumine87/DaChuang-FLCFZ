@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { usePageActive } from '../services/pageActivity';
+import { useSearchParams } from 'react-router-dom';
 import { CalendarClock, Check, Clock, Loader2, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   completePersonalPlan,
@@ -82,6 +83,9 @@ function defaultDue(): string {
 
 export default function ActionPlanCard() {
   const pageActive=usePageActive();
+  const [params] = useSearchParams();
+  const selectedPlanId = params.get('plan');
+  const card = useRef<HTMLElement>(null);
   const [plans, setPlans] = useState<PersonalPlansResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -124,6 +128,19 @@ export default function ActionPlanCard() {
     window.addEventListener('steward-plans-changed',updated);
     return () => window.removeEventListener('steward-plans-changed',updated);
   }, [reload,pageActive]);
+
+  useEffect(() => {
+    if (pageActive && selectedPlanId && plans?.archived.some((plan) => String(plan.id) === selectedPlanId)) {
+      setArchiveOpen(true);
+    }
+  }, [pageActive, plans, selectedPlanId]);
+
+  useEffect(() => {
+    if (!pageActive || !selectedPlanId) return;
+    const item = card.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [archiveOpen, pageActive, plans, selectedPlanId]);
 
   const archived = plans?.archived ?? [];
 
@@ -254,7 +271,7 @@ export default function ActionPlanCard() {
   };
 
   return (
-    <section className="action-plan-card ui-card self-start p-4 sm:p-5">
+    <section ref={card} className="action-plan-card ui-card self-start p-4 sm:p-5">
       <p className="sr-only" role="status" aria-live="polite">{completionNotice}</p>
       {/* 头部：只有标题与一句说明。
           「计划制定时间」不放这里 —— 它是**每条计划各自的属性**，
@@ -361,10 +378,13 @@ export default function ActionPlanCard() {
             const d = dueLabel(plan.dueAt);
             const busy = busyId === plan.id;
             const done = finishing?.item.id === plan.id;
+            const selected = String(plan.id) === selectedPlanId;
             return (
               <li
                 key={plan.id}
-                className={`group relative flex min-w-0 items-start gap-2.5 rounded-xl border border-slate-100 p-3 transition-colors hover:border-slate-200 ${done ? 'plan-task-completing' : ''}`}
+                tabIndex={selected ? -1 : undefined}
+                aria-current={selected || undefined}
+                className={`group relative flex min-w-0 items-start gap-2.5 rounded-xl border border-slate-100 p-3 transition-colors hover:border-slate-200 ${selected ? 'ring-2 ring-primary-400' : ''} ${done ? 'plan-task-completing' : ''}`}
                 style={done ? {'--plan-row-height':`${finishing.height}px`} as CSSProperties : undefined}
               >
                 <label className="relative -ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center">
@@ -457,8 +477,10 @@ export default function ActionPlanCard() {
               <ul className="grid gap-2">
                 {archived.map((plan) => {
                   const busy = busyId === plan.id;
+                  const selected = String(plan.id) === selectedPlanId;
                   return (
-                    <li key={plan.id} className="rounded-lg bg-slate-50 px-3 py-2">
+                    <li key={plan.id} tabIndex={selected ? -1 : undefined} aria-current={selected || undefined}
+                      className={`rounded-lg bg-slate-50 px-3 py-2 ${selected ? 'ring-2 ring-primary-400' : ''}`}>
                       <div className="flex min-w-0 items-start gap-2.5">
                         <Check className="mt-1 h-3.5 w-3.5 shrink-0 text-success-600" strokeWidth={3} />
                         <div className="min-w-0 flex-1">

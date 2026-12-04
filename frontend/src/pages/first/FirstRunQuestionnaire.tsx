@@ -14,6 +14,7 @@ import {
 import { calculateQuestionnaireScore, QUESTIONNAIRE_ANSWER_ENCODING, QUESTIONNAIRE_VERSION, questionnaires } from "../../data/questionnaireData";
 import { getScaleGuide } from "../../data/scaleGuide";
 import { submitScreening } from "../../services/mockApi";
+import { requestConsent } from "../../services/consent";
 import { getCurrentSession } from "../../auth/session";
 import {
   getDraft,
@@ -191,6 +192,7 @@ export default function FirstRunQuestionnaire() {
     setError("");
     setSaving(true);
     try {
+      if (!(await requestConsent())) return;
       const totalScore = calculateQuestionnaireScore(definition.id, answers);
       const maxScore = questions[0].options.reduce((max, option) => Math.max(max, option.value), 0) * total;
       const result = definition.scoring(totalScore);

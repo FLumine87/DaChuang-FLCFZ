@@ -5,18 +5,18 @@ deletions, edits and Shanghai day boundaries cannot leave stale current levels.
 """
 import hashlib
 import json
-import re
 import time
 from datetime import datetime, timedelta, timezone
 
 from app.core.exceptions import HttpError
 from app.db import database as db
+from app.services import risk_policy
 from app.services import screening_assessment as rules
 
-VERSION = 'recent-screening-v1'
+VERSION = 'recent-screening-v3'
 CHINA = timezone(timedelta(hours=8))
-LABELS = {'unknown':'待评估', 'green':'现有记录未提示明显关注信号', 'yellow':'需要关注',
-          'orange':'建议人工复核', 'red':'需及时安全复核'}
+LABELS = {'unknown':'待评估', 'green':'正常', 'yellow':'需要关注',
+          'orange':'建议人工复核', 'red':'优先人工复核'}
 ORDER = {'unknown':-1,'green':0,'yellow':1,'orange':2,'red':3}
 DOMAINS = {'PHQ-9':'抑郁相关症状','GAD-7':'焦虑相关症状','ISI':'睡眠','PSQI':'睡眠质量',
            'PSS-10':'压力','UCLA-3':'孤独感','SAS':'焦虑自评'}
@@ -63,7 +63,9 @@ async def ensure_schema():
 
 async def sources(uid):
     scales=await db.query_a("SELECT s.*,q.code AS questionnaire_code,q.name AS questionnaire_name FROM screenings s LEFT JOIN questionnaires q ON s.questionnaire_id=q.id WHERE s.user_id=? AND s.status='completed'",(uid,))
-    media=await db.query_a('SELECT * FROM screening_supplements WHERE user_id=?',(uid,))
+    media = await db.query_a('SELECT s.*, f.digest AS media_digest FROM screening_supplements s '
+                             'LEFT JOIN risk_media_fingerprints f ON f.user_id=s.user_id AND f.file_path=s.url '
+                             'WHERE s.user_id=?', (uid,))
     result=[]
     for kind,rows in (('scale',scales),('multimodal',media)):
         for row in rows:
@@ -82,9 +84,28 @@ async def sources(uid):
                     'reference':row.get('screening_id') or f'采集 #{row["id"]}',
                     'scale_version':rules._json(rules._json(row.get('answers')).get('_meta')).get('questionnaireVersion'),
                     'filename':str(row.get('filename') or '')}
-            source['hash']=digest({**{k:v for k,v in source.items() if k!='filename'},'raw_answers':row.get('answers'),'raw_score':row.get('score')})
+            hashed = {**{k:v for k,v in source.items() if k!='filename'},
+                      'raw_answers': row.get('answers'), 'raw_score': row.get('score')}
+            source['hash'] = digest(hashed)
+            if source['code'] == 'PHQ-9':
+                values, metadata = rules._scale_answers(row)
+                item9 = values.get('9')
+                if (type(item9) is int and 1 <= item9 <= 3 and
+                    metadata.get('questionnaireVersion') in (None, rules.QUESTIONNAIRE_VERSION) and
+                    metadata.get('answerEncoding') in (None, 'option-index')):
+                    source['safety_item'] = item9
+                    if source['scale']:
+                        old_scale = {**source['scale'], 'level': 'orange', 'requiresHumanReview': True}
+                        source['legacy_safety_hash'] = digest({**hashed, 'scale': old_scale})
+            saved_answers = assessment.get('followupAnswers') or {}
+            if not isinstance(saved_answers, dict):
+                saved_answers = {}
+            statement = str(row.get('text') or '') if row.get('kind') == 'text' else ''
+            if row.get('kind') == 'audio':
+                statement = str(saved_answers.get('confirmedTranscript') or '')
+            source.update(text=statement, followups=saved_answers, media_identity=row.get('media_digest') or row.get('url') or '')
             result.append(source)
-    return sorted(result,key=lambda s:(s['at'],s['id']),reverse=True)
+    return sorted(result, key=lambda s: (s['at'], int(s['id'].split(':')[-1])), reverse=True)
 
 
 def chunks(source):
@@ -94,22 +115,49 @@ def chunks(source):
             for i,start in enumerate(range(0,len(text),3800))]
 
 
-def in_window(source,today,days=30):
+def in_window(source, today, days=risk_policy.WINDOW_DAYS):
     date=stamp(source['at'])
     return bool(date and today-timedelta(days=days-1)<=date.date()<=today)
+
+
+def personal_material(ledger, today):
+    """Join matching statements and media before assigning each original a reporting date."""
+    aliases, rows = {}, []
+
+    def root(key):
+        while key in aliases:
+            parent = aliases[key]
+            if parent in aliases:
+                aliases[key] = aliases[parent]
+            key = parent
+        return key
+
+    for source in reversed(ledger):
+        day = source['at'][:10]
+        if source['kind'] == 'scale' or not day or day > today.isoformat():
+            continue
+        answers = source['followups']
+        attachment = '。'.join(str(answers.get(field) or '') for field in ('sleepPattern', 'interestChange'))
+        text = source['text']
+        content = risk_policy.normalize_statement(text or attachment)
+        key = ('text', content) if content else ('record', source['id'])
+        if source['media_identity']:
+            left, right = root(key), root(('media', source['media_identity']))
+            if left != right:
+                aliases[left] = right
+        rows.append((source, '。'.join((text, attachment)), key))
+
+    first_date = {}
+    for source, text, key in rows:
+        identity, day = root(key), source['at'][:10]
+        if first_date.setdefault(identity, day) == day and in_window(source, today):
+            yield source, text, identity
 
 
 def active_consent(value):
     value=dict(value or {})
     if value.get('updated_at',0)<time.time()-CONSENT_TTL:value['enabled']=0
     return value
-
-
-def source_signals(text):
-    parts=[rules.extract_signals(text[start:start+4000]) for start in range(0,len(text),3800)] or [rules.extract_signals('')]
-    result={**parts[0],'dimensions':list(dict.fromkeys(d for p in parts for d in p['dimensions']))}
-    for key in ('negative','safetySignal','historicalSafety','positive'):result[key]=any(p[key] for p in parts)
-    return result
 
 
 def allowed(source,consent):
@@ -191,120 +239,146 @@ async def summary(uid, *, now=None):
     consent=active_consent(await db.query_one_a('SELECT * FROM risk_ai_consent WHERE user_id=?',(uid,)))
     cache=await db.query_a('SELECT * FROM risk_extractions WHERE user_id=? AND extractor_version=?',(uid,consent.get('extractor_version',''))) if consent.get('enabled') else []
     cache={(r['source_id'],r['source_hash']):r for r in cache}
-    levels=[];reasons=[];flags=[];findings=[];dimensions=[];used=set();negative_days=set()
-    # 依据文案 → 条目，用于把重复命中的同一条依据归并成一行
-    reason_by_text={}
-    incomplete=0;eligible=0;done=0;failed=0
+    reasons, flags, findings, dimensions = [], [], [], []
+    scales, records, media_sources = {}, {}, set()
+    eligible = done = failed = 0
 
-    def raise_level(level,reason,source_id):
-        if level in ORDER and level!='unknown':levels.append(level)
-        # 同一条依据会被多个片段 / 多条记录反复命中（例如"多模态检索存在需要核实的
-        # 参考线索"对每个 yellow 的检索记录都会触发一次）。原先每次都 append 一条，
-        # 界面上就出现七八行一模一样的文字。这里按文案归并：只在首次出现时建条目，
-        # 后续命中把 source_id 追加进去，等级取其中最高的。
-        entry=reason_by_text.get(reason)
-        if entry is None:
-            entry={'text':reason,'source_ids':[],'level':level}
-            reason_by_text[reason]=entry
-            reasons.append(entry)
-        if source_id not in entry['source_ids']:
-            entry['source_ids'].append(source_id)
-        if ORDER.get(level,-1)>ORDER.get(entry['level'],-1):
-            entry['level']=level
-        used.add(source_id)
+    def add_flag(source, kind, urgent=False):
+        # Use evidence content for safety acknowledgement. Re-rendering a report does not reopen a flag.
+        if kind == 'scale':
+            source_hash = digest([source['id'], source['safety_item']])
+        elif kind == 'saved':
+            source_hash = digest([source['id'], 'saved-safety'])
+        else:
+            source_hash = digest([source['id'], safety_text(source)])
+        item_id = 'safety:' + digest([source['id'], source_hash, kind])[:24]
+        old_hash = source.get('legacy_safety_hash', source['hash'])
+        old_kind = 'current' if kind == 'unclear' else kind
+        legacy_id = 'safety:' + digest([source['id'], old_hash, old_kind])[:24]
+        review = review_map.get(item_id) or review_map.get(legacy_id)
+        resolved = bool(review and review['source_hash'] in (source_hash, old_hash)
+                        and review['action'] == 'resolve_safety')
+        flags.append({
+            'id': item_id, 'source_id': source['id'], 'source_hash': source_hash, 'at': source['at'],
+            'kind': kind, 'recent': in_window(source, today), 'urgent': urgent and in_window(source, today),
+            'status': 'resolved' if resolved else 'needs_review',
+            'label': {'current': '本人明确表达当前安全线索', 'historical': '既往安全相关线索',
+                      'scale': '量表安全相关条目', 'saved': '已保存的待核实安全提示',
+                      'unclear': '安全相关表达需要澄清'}[kind],
+        })
 
-    def add_flag(source,kind,urgent=False):
-        item_id='safety:'+digest([source['id'],source['hash'],kind])[:24]
-        review=review_map.get(item_id)
-        resolved=bool(review and review['source_hash']==source['hash'] and review['action']=='resolve_safety')
-        flags.append({'id':item_id,'source_id':source['id'],'source_hash':source['hash'],'at':source['at'],
-                      'kind':kind,'recent':in_window(source,today),'urgent':urgent and in_window(source,today),
-                      'status':'resolved' if resolved else 'needs_review',
-                      'label':{'current':'本人安全相关表达','historical':'既往安全相关线索','scale':'量表安全相关条目','saved':'已保存的安全复核提示'}[kind]})
-        if not resolved and in_window(source,today):
-            raise_level('red' if urgent else 'orange','安全线索需要独立人工复核，不能被低总分覆盖。',source['id'])
+    def safety_text(source):
+        followups = source['followups']
+        return '。'.join((source['text'], *(str(followups.get(field) or '') for field in ('sleepPattern', 'interestChange'))))
 
-    # Safety is separate from the 30-day symptom window. Unresolved older flags
-    # remain visible as historical prompts, without making the current grade red forever.
     for source in ledger:
-        signal=source_signals(source['text'])
-        scale=source['scale']
-        if scale and scale['safetyStatus']=='needs_review':add_flag(source,'scale')
-        if signal['safetySignal']:add_flag(source,'current',True)
-        elif signal['historicalSafety']:add_flag(source,'historical')
-        elif source['assessment'].get('safetyStatus')=='needs_review':
-            linked=source['assessment'].get('screeningId')
-            # A supplement inheriting the same PHQ safety item is not a second event.
-            inherited=linked is not None and any(s['kind']=='scale' and str(s['reference'])==str(linked) and s['scale'] and s['scale']['safetyStatus']=='needs_review' for s in ledger)
-            if not inherited:add_flag(source,'saved')
+        text = safety_text(source)
+        safety_kind = risk_policy.safety_observation(text)
+        if source.get('safety_item'):
+            add_flag(source, 'scale')
+        if safety_kind:
+            add_flag(source, safety_kind, urgent=safety_kind == 'current')
+        elif source['assessment'].get('safetyStatus') == 'needs_review':
+            linked = source['assessment'].get('screeningId')
+            inherited = linked and any(s['kind'] == 'scale' and str(s['reference']) == str(linked) and s.get('safety_item')
+                                       for s in ledger)
+            if not inherited:
+                add_flag(source, 'saved')
 
-    for code,title in DOMAINS.items():
-        comparable=[s for s in recent if s['code']==code and s['scale']]
+    for code, title in DOMAINS.items():
+        comparable = [s for s in recent if s['code'] == code and s['scale']]
         if not comparable:
-            dimensions.append({'code':code,'label':title,'level':'unknown','severity':'资料不足','count':0,'trend':None})
+            dimensions.append({'code': code, 'label': title, 'level': 'unknown', 'severity': '资料不足',
+                               'count': 0, 'trend': None, 'weight': None})
             continue
-        latest=comparable[0];value=latest['scale'];symptom_level=rules.classify_scale_score(code,value['score'])[0]
-        old=next((s for s in comparable[1:] if s['scale']['version']==value['version'] and stamp(s['at']).date()!=stamp(latest['at']).date()),None)
-        delta=value['score']-old['scale']['score'] if old else None
-        dimensions.append({'code':code,'label':title,'level':symptom_level if code!='PSS-10' else 'unknown',
-                           'severity':value['symptomSeverity'],'score':value['score'],'max_score':value['maxScore'],
-                           'at':latest['at'],'source_id':latest['id'],'version':value['version'],'count':len(comparable),
-                           'trend':{'delta':delta,'label':'分数上升' if delta>0 else '分数下降' if delta<0 else '分数持平','previous_at':old['at']} if old else None})
-        used.add(latest['id'])
-        if code!='PSS-10':raise_level(symptom_level,f'{title}：{value["symptomSeverity"]}，{value["score"]}/{value["maxScore"]}。',latest['id'])
+        latest = comparable[0]
+        value = latest['scale']
+        weight = risk_policy.scale_weight(code, value['score'])
+        old = next((s for s in ledger if s['code'] == code and s['scale'] and s['scale']['version'] == value['version']
+                    and s['at'][:10] < latest['at'][:10]), None)
+        delta = value['score'] - old['scale']['score'] if old else None
+        details = {'score': value['score'], 'max_score': value['maxScore'], 'severity': value['symptomSeverity'],
+                   'at': latest['at'], 'source_id': latest['id'], 'version': value['version']}
+        dimensions.append({'code': code, 'label': title, **details,
+                           'level': ('yellow' if weight else 'green') if code in risk_policy.CORE else 'unknown',
+                           'weight': weight, 'count': len(comparable),
+                           'trend': {'delta': delta, 'label': '分数上升' if delta > 0 else '分数下降' if delta < 0 else '分数持平',
+                                     'previous_at': old['at']} if old else None})
+        if code in risk_policy.CORE:
+            scales[code] = details
+
+    for source, text, identity in personal_material(ledger, today):
+        media_sources.add(identity)
+        observations, _ = risk_policy.personal_observations(text, source['followups'])
+        for code, (weight, duration) in observations.items():
+            records.setdefault(code, []).append({'identity': identity, 'at': source['at'], 'date': source['at'][:10],
+                'source_id': source['id'], 'weight': weight, 'duration_days': duration})
 
     for source in recent:
-        if source['kind']=='scale' and not source['scale']:incomplete+=1
-        text=source['text'];signal=source_signals(text)
-        if signal['negative'] and in_window(source,today,rules.NEGATIVE_WINDOW_DAYS):negative_days.add(stamp(source['at']).date().isoformat())
-        if text:
-            for unit in chunks(source):
-                assessed=rules.build_assessment(unit['text'],followup_answers=source['assessment'].get('followupAnswers'))
-                # Independent safety processing above owns the red/orange safety flags.
-                if rules.extract_signals(unit['text'])['dimensions'] and assessed['safetyStatus']!='needs_review':
-                    raise_level(assessed['level'] or 'yellow',assessed['conclusion'],source['id'])
-        # Image and acoustic-only matches stay in the source report. Personal
-        # statements and verified safety evidence are considered separately.
-        a=source['assessment']
-        if source['kind']=='text' and a.get('analysisMode')=='retrieval' and a.get('level')=='yellow':
-            raise_level('yellow','多模态检索存在需要核实的参考线索，不等于本人已存在相同症状。',source['id'])
-        if not allowed(source,consent):continue
+        if not allowed(source, consent):
+            continue
         for unit in chunks(source):
-            eligible+=1;cached=cache.get((unit['id'],source['hash']))
-            if not cached:continue
-            if cached['status']!='done':failed+=1;continue
-            done+=1
+            eligible += 1
+            cached = cache.get((unit['id'], source['hash']))
+            if not cached:
+                continue
+            if cached['status'] != 'done':
+                failed += 1
+                continue
+            done += 1
             for finding in json.loads(cached['findings']):
-                # Revalidate cached quotes after every source revision, not just on ingestion.
-                if finding['quote'] not in unit['text']:continue
-                review=review_map.get(finding['id'])
-                status=review['action'] if review and review['source_hash']==source['hash'] else 'pending'
-                if status=='dismiss_finding':continue
-                findings.append({**finding,'source_id':source['id'],'source_hash':source['hash'],'at':source['at'],'status':status})
-                if status=='confirm_finding':
-                    # Confirmation creates a reviewable concern, never an AI-only red.
-                    level='orange' if finding['feature'] in ('functional_impact','safety') else 'yellow'
-                    raise_level(level,'人工确认的筛查线索：'+finding['quote'],source['id'])
-    if len(negative_days)>=rules.NEGATIVE_DAY_THRESHOLD:
-        # This is an engineering follow-up rule, explicitly not a clinical cut-off.
-        levels.append('orange');reasons.append({'level':'orange','text':f'近{rules.NEGATIVE_WINDOW_DAYS}天有{len(negative_days)}个不同日期出现本人负面记录，达到项目人工复核关注规则；该规则未作临床效度验证。','source_ids':[s['id'] for s in recent if s['text'] and source_signals(s['text'])['negative'] and in_window(s,today,rules.NEGATIVE_WINDOW_DAYS)]})
-    level=max(levels,key=ORDER.get) if levels else 'unknown'
-    reasons.sort(key=lambda r:ORDER.get(r.get('level'),-1),reverse=True)
-    active_flags=[f for f in flags if f['status']!='resolved']
+                if finding['quote'] not in unit['text']:
+                    continue
+                review = review_map.get(finding['id'])
+                status = review['action'] if review and review['source_hash'] == source['hash'] else 'pending'
+                if status != 'dismiss_finding':
+                    findings.append({**finding, 'source_id': source['id'], 'source_hash': source['hash'],
+                                     'at': source['at'], 'status': status})
+
+    current_ids = {flag['id'] for flag in flags}
+    queued = await db.query_a("SELECT t.evidence FROM risk_review_tasks t JOIN alerts a ON a.alert_id=t.alert_id "
+                              "WHERE t.user_id=? AND t.track='safety' AND a.status IN ('pending','processing')", (uid,))
+    for row in queued:
+        flag = json.loads(row['evidence'])
+        if flag['id'] not in current_ids:
+            flags.append({**flag, 'recent': in_window(flag, today), 'urgent': flag['urgent'] and in_window(flag, today)})
+    active_flags = [flag for flag in flags if flag['status'] != 'resolved']
+    recent_safety = [flag for flag in active_flags if flag['recent']]
+    level, decisions = risk_policy.evaluate(scales, records, has_scale=any(s['scale'] for s in recent),
+        multimodal_count=len(media_sources), has_safety=bool(recent_safety))
+    for decision in decisions:
+        if decision['level'] == 'unknown':
+            continue
+        ids = [row['source_id'] for row in decision['record_days']]
+        if decision['scale']:
+            ids.insert(0, decision['scale']['source_id'])
+        reasons.append({'text': '，'.join(decision['reasons']) + '。', 'source_ids': ids, 'level': decision['level']})
+    if records.get('other'):
+        reasons.append({'text': '本人报告其他近期困扰，可按需补充情况。', 'level': 'yellow',
+                        'source_ids': [row['source_id'] for row in records['other']]})
+    if level == 'yellow' and recent_safety:
+        reasons.append({'text': '近期有安全线索待人工核实。', 'level': 'yellow',
+                        'source_ids': list(dict.fromkeys(flag['source_id'] for flag in recent_safety))})
+    reasons.sort(key=lambda row: ORDER[row['level']], reverse=True)
+    incomplete = sum(s['kind'] == 'scale' and not s['scale'] for s in recent)
     consent_version={k:consent.get(k) for k in ('enabled','history','since_at','revision','extractor_version')}
-    version=digest([VERSION,today.isoformat(),[(s['id'],s['hash']) for s in ledger],reviews,
+    version=digest([VERSION,today.isoformat(),[(s['id'],s['hash'],s['media_identity']) for s in ledger],reviews,
+                    sorted(flags,key=lambda flag:flag['id']),
                     sorted(cache.values(),key=lambda r:r['source_id']),consent_version])[:24]
     ai_status='paused' if not consent.get('enabled') else 'not_needed' if not eligible else 'ready' if done==eligible else 'failed' if failed else 'pending'
     return {'level':level,'label':LABELS[level],'rule_version':VERSION,'data_version':version,
-            'window_start':(today-timedelta(days=29)).isoformat(),'window_end':today.isoformat(),
+            'window_start':(today-timedelta(days=risk_policy.WINDOW_DAYS - 1)).isoformat(),'window_end':today.isoformat(),
+            'window_days':risk_policy.WINDOW_DAYS,'decisions':decisions,
             'computed_at':now.isoformat(),'dimensions':dimensions,'reasons':reasons,
-            'safety':{'status':'needs_review' if active_flags else 'not_identified','flags':flags},
+            'safety':{'status':'needs_review' if active_flags else 'not_identified',
+                      'urgent':any(flag['urgent'] for flag in active_flags),'flags':flags},
             'coverage':{'records':len(recent),'scales':sum(s['kind']=='scale' for s in recent),
                         'multimodal':sum(s['kind']!='scale' for s in recent),'incompatible':incomplete,
+                        'independent_multimodal':len(media_sources),
                         'dimension_count':sum(d['count']>0 for d in dimensions)},
             'ai':{'status':ai_status,'units':eligible,'completed':done,'failed':failed,'findings':findings},
             'evidence':[{'id':s['id'],'at':s['at'],'kind':s['kind'],'reference':s['reference']} for s in recent],
-            'notice':'综合等级用于筛查关注和支持优先级，不是诊断或自伤概率；压力、检索相似度和不同量表分数不混算。'}
+            'notice':'综合等级用于安排人工复核。量表分段依据各量表研究，联合门槛为待验证的项目试行规则。'}
 
 
 async def case_user(case_id):
@@ -326,8 +400,30 @@ async def review(uid,data,actor):
     items=current['safety']['flags'] if action.endswith('_safety') else current['ai']['findings']
     item=next((x for x in items if x['id']==item_id and x['source_hash']==data.get('source_hash')),None)
     if not item:raise HttpError(409,'依据已变化或不属于该用户，请刷新后复核')
-    await db.execute_a('INSERT INTO risk_reviews(user_id,item_id,source_hash,action,note,actor_id,created_at) VALUES (?,?,?,?,?,?,?)',
-                       (uid,item_id,item['source_hash'],action,note,actor,datetime.now(CHINA).isoformat()))
+    statements = [
+        ('INSERT INTO risk_reviews(user_id,item_id,source_hash,action,note,actor_id,created_at) VALUES (?,?,?,?,?,?,?)',
+         (uid, item_id, item['source_hash'], action, note, actor, datetime.now(CHINA).isoformat())),
+    ]
+    linked = None
+    if action == 'resolve_safety':
+        linked = await db.query_one_a("SELECT a.id FROM alerts a JOIN risk_review_tasks t ON t.alert_id=a.alert_id "
+                                      "WHERE t.track='safety' AND t.user_id=? AND t.subject=? "
+                                      "AND a.status IN ('pending','processing')", (uid, item_id))
+        if linked:
+            statements.extend([
+                ("INSERT INTO alert_events(alert_id,actor_id,from_status,to_status,note) "
+                 "SELECT id,?,status,'resolved',? FROM alerts WHERE id=? AND status IN ('pending','processing')",
+                 (actor, note, linked['id'])),
+                ("UPDATE alerts SET status='resolved',resolved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP "
+                 "WHERE id=? AND status IN ('pending','processing')", (linked['id'],)),
+            ])
+    if action != 'followup_safety' and not linked:
+        notice_id = 'risk-review:' + digest([uid, item_id, item['source_hash'], action])
+        statements.append(('INSERT OR IGNORE INTO risk_review_notices(id,recipient_id,source_id) VALUES (?,?,?)',
+                           (notice_id, uid, item['source_id'])))
+    await db.batch_a(statements)
+    from app.services.risk_queue import refresh
+    await refresh(uid)
     return await summary(uid)
 
 
@@ -337,6 +433,6 @@ async def population():
     for user in users:
         value=await summary(user['id']);counts[value['level']]+=1
         safety+=value['safety']['status']=='needs_review'
-    return {'people':len(users),'distribution':counts,'safety_pending_people':safety,
+    return {'people':len(users),'distribution':counts,'safety_pending_people':safety,'window_days':risk_policy.WINDOW_DAYS,
             'rule_version':VERSION,'computed_at':datetime.now(CHINA).isoformat(),
             'notice':'按稳定账号去重的当前状态；历史预警事件数量另行统计，不将未关联记录拼接到个人。'}

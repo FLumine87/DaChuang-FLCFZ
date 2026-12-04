@@ -141,9 +141,9 @@ export default function AccountSettings() {
   const [consentNote, setConsentNote] = useState('');
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentMsg, setConsentMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  // 「提交时不再询问」：默认关闭（每次提交都问；关掉询问 = 自动不提交）
+  // 免确认默认关闭，用户开启后才跳过提交确认。
   const [promptDisabled, setPromptDisabled] = useState(false);
-  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptBusy, setPromptBusy] = useState(true);
   const [promptMsg, setPromptMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // 检索与分析偏好（只存本机，改动即时生效）
@@ -250,13 +250,11 @@ export default function AccountSettings() {
   /* 「提交时不再询问」偏好：单独一次请求，读不到就按默认（仍然询问） */
   useEffect(() => {
     let alive = true;
-    loadConsentPrompt()
-      .then((pref) => {
-        if (alive) setPromptDisabled(pref.promptDisabled);
-      })
-      .catch(() => {
-        /* 读不到就按默认：仍然询问 */
-      });
+    void loadConsentPrompt().then((pref) => {
+      if (!alive) return;
+      setPromptDisabled(pref.submitWithoutPrompt === true);
+      setPromptBusy(false);
+    });
     return () => {
       alive = false;
     };
@@ -270,12 +268,12 @@ export default function AccountSettings() {
     setPromptDisabled(disabled);
     try {
       const pref = await saveConsentPrompt(disabled);
-      setPromptDisabled(pref.promptDisabled);
+      if (pref?.submitWithoutPrompt !== disabled) throw new Error('无法确认设置已保存，请稍后重试');
       setPromptMsg({
         kind: 'ok',
         text: disabled
-          ? '已关闭提交询问：之后提交时不再询问，也不会提交'
-          : '已恢复：每次提交前都会询问一次',
+          ? '已开启免确认，点击提交后会直接保存。'
+          : '已恢复每次提交前确认。',
       });
     } catch (e) {
       setPromptDisabled(prev);
@@ -779,15 +777,14 @@ export default function AccountSettings() {
             disabled={promptBusy}
             onChange={(e) => void togglePromptDisabled(e.target.checked)}
             className="mt-0.5 h-4 w-4 cursor-pointer accent-primary-500 disabled:cursor-not-allowed"
-            aria-label="提交时不再询问（自动不提交）"
+            aria-label="提交时不再询问（直接提交）"
           />
           <span className="min-w-0">
             <span className="block text-[13.5px] font-medium text-slate-700">
-              提交时不再询问（自动不提交）
+              提交时不再询问（直接提交）
             </span>
             <span className="mt-1 block text-[12px] leading-5 text-slate-400">
-              默认关闭：每次提交量表、文字、语音或图片前都会问你一次「是否同意上传」，
-              点不同意就不提交。开启后会跳过询问，并直接不提交。
+              默认每次提交前都询问。开启后，点击提交量表、文字、语音或图片，或选择将检索存入档案时，会跳过确认并直接保存。
             </span>
             {promptMsg && (
               <span

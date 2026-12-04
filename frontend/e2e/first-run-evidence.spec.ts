@@ -38,11 +38,11 @@ async function mockServices(page: Page, failSync = false) {
 }
 
 async function seedUser(page: Page, recordId?: string) {
-  const token = `${Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')}.${Buffer.from(JSON.stringify({ username: 'first-run-audit', role: 'user', exp: 9999999999 })).toString('base64url')}.sig`;
+  const token = `${Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url')}.${Buffer.from(JSON.stringify({ username: 'first-run-audit', role: 'user', exp: 9999999999 })).toString('base64url')}.sig`;
   await page.addInitScript(({ token, recordId }) => {
     localStorage.setItem('psych_token_persistent', token);
     localStorage.setItem('psych_first_run:v1:first-run-audit', JSON.stringify({ status: 'done', guideSeen: true }));
-    if (recordId) sessionStorage.setItem('psych_first_run:draft', JSON.stringify({ scaleId: 'PHQ-9', recordId, score: 5, maxScore: 27, level: 'yellow' }));
+    if (recordId) sessionStorage.setItem('psych_first_run:draft:first-run-audit', JSON.stringify({ scaleId: 'PHQ-9', recordId, score: 5, maxScore: 27, level: 'yellow' }));
   }, { token, recordId });
 }
 
@@ -130,6 +130,7 @@ test('首次补充完成保存后才进入结果页，不重复触发保存', as
   let saves = 0;
   const savePending = new Promise<void>(resolve => { releaseSave = resolve; });
   await page.route('**/api/personal/screenings/SCR-WAIT/supplement', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({kind: 'text', consent: true});
     saves++;
     await savePending;
     await route.fulfill({ json: { code: 0, data: { id: 88, report: { supplementId: 88, modality: 'text', level: 'unknown', levelLabel: '待补充', isAlert: false, reason: '', conclusion: '尚需补充本人信息', hits: [] } } } });
@@ -137,13 +138,74 @@ test('首次补充完成保存后才进入结果页，不重复触发保存', as
   await page.goto('/#/personal/first/supplement');
   await page.locator('#supplement-text').fill('最近睡不好');
   await page.getByRole('button', { name: '提交补充并查看结果', exact: true }).click();
+  await page.getByRole('button', { name: '同意并提交', exact: true }).click();
   await expect(page.getByRole('button', { name: '正在保存补充…', exact: true })).toBeDisabled();
   expect(page.url()).toContain('/personal/first/supplement');
   releaseSave();
   await expect(page).toHaveURL(/\/personal\/first\/result/);
-  await expect(page.getByText('本次复核建议：待补充', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: '查看本次参考用途与下一步', exact: true })).toHaveAttribute('href', /assessmentSupplementId=88/);
+  const savedDraft = await page.evaluate(async () => {
+    const modulePath = '/src/services/firstRun.ts';
+    const { getDraft } = await import(modulePath);
+    return getDraft();
+  });
+  expect(savedDraft).toMatchObject({recordId:'SCR-WAIT',supplement:{text:'最近睡不好',analysis:{supplementId:88}}});
   expect(saves).toBe(1);
+});
+
+test('首次引导选择图片只预览，拒绝不上传，开启免确认后直接提交', async ({ page }) => {
+  await seedUser(page, 'SCR-CONSENT');
+  await mockServices(page);
+  let uploads = 0;
+  let submission: Record<string, unknown> | undefined;
+  await page.route('**/api/upload', route => {
+    uploads++;
+    return route.fulfill({json:{code:0,data:{file_path:'/uploads/sample.png',file_name:'sample.png',file_id:'sample'}}});
+  });
+  await page.route('**/api/personal/screenings/SCR-CONSENT/supplement', route => {
+    submission = route.request().postDataJSON();
+    return route.fulfill({json:{code:0,data:{id:89}}});
+  });
+  await page.goto('/#/personal/first/supplement');
+  await page.getByRole('tab', {name:'图片上传'}).click();
+  await page.locator('input[type=file]').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from('test')});
+  await expect(page.getByAltText('sample.png')).toHaveAttribute('src', /^blob:/);
+  const submit = page.getByRole('button', {name:'提交补充并查看结果',exact:true});
+  await submit.click();
+  await page.getByRole('button', {name:'不同意，不提交',exact:true}).click();
+  await expect(submit).toBeEnabled();
+  expect(uploads).toBe(0);
+  expect(submission).toBeUndefined();
+
+  await page.route('**/api/account/consent-prompt', route => route.fulfill({json:{code:0,data:{submitWithoutPrompt:true}}}));
+  await submit.click();
+  await expect(page).toHaveURL(/\/personal\/first\/result/);
+  expect(uploads).toBe(1);
+  expect(submission).toMatchObject({kind:'image',url:'/uploads/sample.png',consent:true});
+});
+
+test('首次量表拒绝后保留作答，开启免确认后直接提交', async ({ page }) => {
+  await seedUser(page);
+  await mockServices(page);
+  await page.addInitScript(() => {
+    const answers = Object.fromEntries(Array.from({length: 9}, (_, index) => [index + 1, 0]));
+    sessionStorage.setItem('psych_first_run:draft:first-run-audit', JSON.stringify({scaleId:'PHQ-9', answers, currentIndex:8}));
+  });
+  const submissions: unknown[] = [];
+  await page.route('**/api/personal/screenings', route => {
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({json:{code:0,data:{id:'SCR-FIRST-NEW',status:'success',score:0,maxScore:27,riskLevel:'green'}}});
+  });
+  await page.goto('/#/personal/first/questionnaire?scale=PHQ-9');
+  const submit = page.getByRole('button', {name:'提交并查看结果',exact:true});
+  await submit.click();
+  await page.getByRole('button', {name:'不同意，不提交',exact:true}).click();
+  await expect(submit).toBeEnabled();
+  expect(submissions).toHaveLength(0);
+
+  await page.route('**/api/account/consent-prompt', route => route.fulfill({json:{code:0,data:{submitWithoutPrompt:true}}}));
+  await submit.click();
+  await expect(page).toHaveURL(/\/personal\/first\/supplement/);
+  expect(submissions).toMatchObject([{questionnaire:'PHQ-9',consent:true,answers:{'9':0}}]);
 });
 
 test('从检索推荐完成量表后，携同一补充记录返回本次评估', async ({ page }) => {
@@ -170,7 +232,8 @@ test('从检索推荐完成量表后，携同一补充记录返回本次评估',
     await page.getByRole('button', { name: '完全不会', exact: true }).click();
   }
   await page.getByRole('button', { name: '提交并查看结果', exact: true }).click();
-  await expect(page).toHaveURL(/\/personal\/retrieval\?/);
+  await page.getByRole('button', { name: '同意并提交', exact: true }).click();
+  await expect(page).toHaveURL(/\/personal\/screening\?tab=retrieval/);
   const params = new URLSearchParams(page.url().split('?')[1]);
   expect(params.get('assessmentSupplementId')).toBe('41');
   expect(params.get('screeningId')).toBe('SCR-NEW-77');

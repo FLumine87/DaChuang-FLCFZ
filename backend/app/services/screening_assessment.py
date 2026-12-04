@@ -10,7 +10,7 @@ from typing import Any
 from app.core.exceptions import HttpError
 from app.db import database as db
 
-RULE_VERSION = "screening-evidence-2026-11-v2-optional-scale"
+RULE_VERSION = "screening-evidence-v3"
 QUESTIONNAIRE_VERSION = "2026-11-standard-v1"
 NEGATIVE_WINDOW_DAYS = max(1, int(os.getenv("SCREENING_NEGATIVE_WINDOW_DAYS", "14")))
 NEGATIVE_DAY_THRESHOLD = max(2, int(os.getenv("SCREENING_NEGATIVE_DAY_THRESHOLD", "3")))
@@ -28,7 +28,7 @@ PSQI_LIMITS = {"1": 1439, "2": 1440, "3": 1439, "4": 1440}
 
 # These rules identify an explicit statement, not a diagnosis or hidden affect.
 SIGNALS = {
-    "sleep": ("睡眠困难", ("睡不着", "睡不好", "失眠", "早醒", "入睡困难", "睡眠困难", "睡眠问题", "睡眠障碍", "睡眠不好", "睡眠不佳")),
+    "sleep": ("睡眠困难", ("睡不着", "睡不好", "失眠", "早醒", "夜醒", "夜间醒来", "半夜醒", "入睡困难", "睡眠困难", "睡眠问题", "睡眠障碍", "睡眠不好", "睡眠不佳")),
     "interest": ("兴趣下降", ("没兴趣", "没有兴趣", "失去兴趣", "兴趣下降", "兴趣减退", "提不起兴趣", "不想做任何事")),
     "low_mood": ("低落或悲伤", ("难过", "悲伤", "低落", "不开心", "沮丧", "伤心", "想哭")),
     "anger": ("愤怒或烦躁", ("愤怒", "生气", "烦躁", "暴躁", "愤恨")),
@@ -36,14 +36,19 @@ SIGNALS = {
     "energy": ("精力下降", ("没精神", "没有精神", "疲惫", "疲乏", "疲劳", "没力气", "无力", "精力下降", "精力不足")),
     "stress": ("压力困扰", ("压力大", "压力很大", "压力太大", "压力过大", "应付不了")),
 }
-CRISIS_TERMS = ("想死", "不想活", "想自杀", "想轻生", "想伤害自己", "正在伤害自己", "结束自己的生命")
+CRISIS_TERMS = ("想死", "不想活", "想自杀", "想轻生", "想自伤", "想伤害自己", "正在伤害自己", "结束自己的生命",
+                "想过自杀", "想过轻生", "想过自伤",
+                "自杀的想法", "自杀想法", "自杀念头", "自杀的念头", "自伤想法", "自伤念头", "伤害自己的念头")
 NEGATIVE_DIMENSIONS = {"low_mood", "anger", "anxiety"}
 RETRIEVAL_QUESTIONS = {
     "sleep": ("sleepPattern", "Q-SLEEP-PATTERN", "睡眠问题主要表现为入睡困难、夜间醒来，还是过早醒来？"),
     "interest": ("interestChange", "Q-INTEREST-CHANGE", "哪些以前喜欢的活动现在难以提起兴趣？请举一个本人的例子。"),
 }
-FOLLOWUP_FIELDS = {"duration", "frequency", "functionalImpact", "sleepPattern", "interestChange"}
+FOLLOWUP_FIELDS = {"duration", "frequency", "functionalImpact", "sleepPattern", "interestChange",
+                   "symptomDomain", "symptomStatus", "confirmedTranscript"}
 FOLLOWUP_OPTIONS = {
+    "symptomDomain": {"PHQ-9": "情绪低落或兴趣下降", "GAD-7": "焦虑或反复担忧", "ISI": "睡眠困难"},
+    "symptomStatus": {"present": "近期有此困扰", "absent": "近期无明显困扰", "unsure": "尚不确定"},
     "duration": {"less_than_week": "不到一周", "one_to_two_weeks": "一到两周", "two_weeks_or_more": "两周及以上", "unknown": "不确定"},
     "frequency": {"occasionally": "偶尔", "several_days": "有些日子", "most_days": "大多数日子", "unknown": "不确定"},
     "functionalImpact": {"none": "没有明显影响", "mild": "有轻微影响", "significant": "有明显生活影响", "unknown": "不确定"},
@@ -91,7 +96,7 @@ def extract_signals(text: str) -> dict:
         known["functionalImpact"] = "本人报告已影响学习、工作或日间精力"
     safety_signal = any(_asserted(text, term) for term in CRISIS_TERMS)
     historical_safety = safety_signal and bool(re.search(r"去年|前年|小时候|以前|曾经|过去|当时|多年前|几年前", text))
-    explicitly_current = bool(re.search(r"(?:现在|此刻|今天|目前|最近|正在)[^。！？!?；;]{0,12}(?:想死|不想活|想自杀|想轻生|想伤害自己)", text))
+    explicitly_current = bool(re.search(r"(?:现在|此刻|今天|目前|眼下|当下|最近|正在)[^。！？!?；;]{0,12}(?:" + "|".join(CRISIS_TERMS) + ")", text))
     denied_current = bool(re.search(r"(?:现在|目前|最近|已经)[^。！？!?；;]{0,10}(?:没有|不再|不会|并不)[^。！？!?；;]{0,10}(?:想法|念头|想死|自杀|自伤|伤害自己)", text))
     return {"dimensions": dimensions, "known": known,
             "negative": bool(NEGATIVE_DIMENSIONS.intersection(dimensions)),
@@ -156,10 +161,11 @@ def _score_psqi(answers: dict, *, version: str | None, encoding: str | None) -> 
     components = [answers["15"], band2(latency_band + answers["5"]), duration_band, efficiency_band,
                   disturbance_band, answers["16"], band2(answers["17"] + answers["18"])]
     score = sum(components)
-    level, severity = classify_scale_score("PSQI", score)
+    band, severity = classify_scale_score("PSQI", score)
+    level = "green" if band == "green" else "yellow"
     return {"code": "PSQI", "score": score, "maxScore": 21, "level": level,
             "symptomSeverity": severity, "safetyStatus": "not_identified",
-            "requiresHumanReview": level == "orange", "version": QUESTIONNAIRE_VERSION,
+            "requiresHumanReview": False, "version": QUESTIONNAIRE_VERSION,
             "answerEncoding": "option-index",
             # 保留成分分与睡眠效率，方便报告里解释"为什么是这个等级"
             "components": components, "sleepEfficiency": efficiency}
@@ -186,13 +192,12 @@ def score_questionnaire(code: str, answers: dict, *, version: str | None = None,
     scores = {key: (reverse_max - value if int(key) in reverse else value)
               for key, value in answers.items()}
     score = sum(scores.values())
-    level, severity = classify_scale_score(code, score)
+    band, severity = classify_scale_score(code, score)
+    level = "green" if band == "green" else "yellow"
     safety = "needs_review" if code == "PHQ-9" and answers["9"] > 0 else "not_identified"
-    if safety == "needs_review":
-        level = "orange"
     return {"code": code, "score": score, "maxScore": count * option_max, "level": level,
             "symptomSeverity": severity, "safetyStatus": safety,
-            "requiresHumanReview": level == "orange", "version": QUESTIONNAIRE_VERSION,
+            "requiresHumanReview": safety == "needs_review", "version": QUESTIONNAIRE_VERSION,
             "answerEncoding": "option-index", "itemScores": scores}
 
 
@@ -232,15 +237,21 @@ def classify_scale_score(code: str, score: int) -> tuple[str, str]:
     return level, severity
 
 
+def _scale_answers(screening):
+    answers = _json(screening.get('answers'))
+    metadata = _json(answers.get('_meta')) or {'questionnaireVersion': screening.get('questionnaireVersion'),
+                                                'answerEncoding': screening.get('answerEncoding')}
+    values = _json(answers.get('values')) if 'values' in answers else {key: value for key, value in answers.items() if key != '_meta'}
+    return values, metadata
+
+
 def _scale_result(screening: dict | None) -> dict | None:
     if not screening or screening.get("status") != "completed":
         return None
     code = str(screening.get("questionnaire_code") or screening.get("code") or "")
     if not code:
         code = next((key for key in SPECS if key in str(screening.get("questionnaire_name") or "")), "")
-    answers = _json(screening.get("answers"))
-    meta = _json(answers.get("_meta")) or {"questionnaireVersion": screening.get("questionnaireVersion"), "answerEncoding": screening.get("answerEncoding")}
-    raw = _json(answers.get("values")) if "values" in answers else answers
+    raw, meta = _scale_answers(screening)
     try:
         return score_questionnaire(code, raw, version=meta.get("questionnaireVersion"), encoding=meta.get("answerEncoding"))
     except HttpError:
@@ -257,8 +268,7 @@ def build_symptom_query(screening: dict, supplements: list[dict] | None = None) 
     labels = [SIGNALS[key][0] for key in signals["dimensions"]]
     scale = _scale_result(screening)
     if scale:
-        values = _json(screening.get("answers"))
-        values = _json(values.get("values")) if "values" in values else values
+        values, _ = _scale_answers(screening)
         item_labels = {"PHQ-9": {1: "兴趣下降", 2: "情绪低落", 3: "睡眠困难", 4: "精力下降", 5: "食欲改变", 6: "自我评价困扰", 7: "注意力困难", 8: "活动节奏改变"},
                        "GAD-7": {1: "紧张焦虑", 2: "担忧难控制", 3: "多方面担忧", 4: "难以放松", 5: "坐立不安", 6: "烦躁", 7: "恐惧不安"},
                        "ISI": {1: "入睡困难", 2: "睡眠维持困难", 3: "早醒", 4: "睡眠不满意", 5: "睡眠影响日间活动", 6: "睡眠问题被注意", 7: "睡眠困扰"},
@@ -296,25 +306,42 @@ def repeated_negative(observations: list[dict], now: datetime | None = None) -> 
             days.add(day)
     return {"days": sorted(days), "count": len(days), "threshold": NEGATIVE_DAY_THRESHOLD,
             "windowDays": NEGATIVE_WINDOW_DAYS, "triggered": len(days) >= NEGATIVE_DAY_THRESHOLD,
-            "ruleNature": "项目可配置关注规则，未作临床有效性验证；同一自然日最多计一次，仅统计本人已保存的文本记录"}
+            "ruleNature": "本人已保存的负面情绪记录天数仅供回顾，综合复核采用同维度证据。"}
+
+
+def merge_followups(previous, updates):
+    previous = dict(previous) if isinstance(previous, dict) else {}
+    updates = updates or {}
+    if 'symptomDomain' in updates and updates['symptomDomain'] != previous.get('symptomDomain'):
+        for field in ('symptomStatus', 'duration', 'frequency', 'functionalImpact'):
+            previous.pop(field, None)
+    answers = {**previous, **updates}
+    return {key: value.strip()[:6000 if key == 'confirmedTranscript' else 160] for key, value in answers.items()
+            if key in FOLLOWUP_FIELDS and isinstance(value, str) and value.strip()}
 
 
 def build_assessment(query: str, *, screening: dict | None = None, observations: list[dict] | None = None,
                      hits: list[dict] | None = None, followup_answers: dict | None = None,
                      supplement_id: int | None = None, previous: dict | None = None) -> dict:
+    from app.services.risk_policy import safety_observation
+    query = str(query or '')
     signals = extract_signals(query)
     previous = previous or {}
-    answers = {key: str(value).strip()[:160] for key, value in {**previous.get("followupAnswers", {}), **(followup_answers or {})}.items()
-               if key in FOLLOWUP_FIELDS and isinstance(value, (str, int)) and str(value).strip()}
-    answer_signals = extract_signals("。".join(value for key, value in answers.items() if key in ("sleepPattern", "interestChange")))
+    answers = merge_followups(previous.get("followupAnswers", {}), followup_answers)
+    answer_text = '。'.join(value for key, value in answers.items()
+                           if key in ('sleepPattern', 'interestChange', 'confirmedTranscript'))
+    answer_signals = extract_signals(answer_text)
     signals["dimensions"] = list(dict.fromkeys(signals["dimensions"] + answer_signals["dimensions"]))
-    signals["safetySignal"] = signals["safetySignal"] or answer_signals["safetySignal"]
-    signals["historicalSafety"] = signals["historicalSafety"] or answer_signals["historicalSafety"]
-    known = {**signals["known"], **{key: FOLLOWUP_OPTIONS.get(key, {}).get(value, value) for key, value in answers.items()}}
+    safety_kind = safety_observation(query + '。' + answer_text)
+    evidence_labels = {'duration': '持续时间', 'frequency': '出现频率', 'functionalImpact': '生活影响',
+                       'sleepPattern': '睡眠具体表现', 'interestChange': '兴趣变化实例',
+                       'symptomDomain': '本人确认的方向', 'symptomStatus': '本人报告的近况'}
+    known = {**signals['known'], **{key: FOLLOWUP_OPTIONS.get(key, {}).get(value, value) for key, value in answers.items()
+                                   if key in evidence_labels}}
     dimensions = signals["dimensions"]
     repeat = repeated_negative(observations or [])
     scale = _scale_result(screening)
-    safety = "needs_review" if signals["safetySignal"] or signals["historicalSafety"] or (scale and scale["safetyStatus"] == "needs_review") else "not_identified"
+    safety = 'needs_review' if safety_kind or (scale and scale['safetyStatus'] == 'needs_review') else 'not_identified'
     missing = [field for field in QUESTIONS if dimensions and (field not in known or known[field] in UNKNOWN_ANSWERS)]
     references = []
     seen: set[str] = set()
@@ -372,18 +399,14 @@ def build_assessment(query: str, *, screening: dict | None = None, observations:
         conflicts.append("量表症状较少，但本人描述持续、频繁困扰或明显生活影响，需要专业人员核实两者差异")
     level = scale["level"] if scale else None
     status = "needs_followup" if missing else "ready"
-    if signals["safetySignal"]:
-        level, status = "red", "needs_human_review"
-        conclusion = "本人表达了需要及时核实的安全线索，请优先联系专业人员进行安全评估。"
-    elif safety == "needs_review":
-        level, status = "orange", "needs_human_review"
-        conclusion = "既往或当前不明确的安全相关表达需要进一步澄清，请由专业人员核实当前状态。" if signals["historicalSafety"] else "量表安全相关条目需要独立核实，请由专业人员进一步评估，不以总分低覆盖该线索。"
-    elif repeat["triggered"]:
-        level, status = "orange", "needs_human_review"
-        conclusion = f"最近{repeat['windowDays']}天内，本人有{repeat['count']}个不同自然日记录负面情绪，达到高风险关注规则，建议人工复核。该标记不构成诊断。"
+    if safety == 'needs_review':
+        level, status = 'yellow' if level == 'yellow' else None, 'needs_human_review'
+        conclusion = ('本人表达了需要及时核实的安全线索，请现在联系可信任的人或专业人员获得支持。' if safety_kind == 'current'
+                      else '安全相关表达需要进一步澄清，请由专业人员核实当前情况。' if safety_kind
+                      else '量表安全相关条目需要独立核实，建议联系专业人员进一步评估。')
     elif significant_impact or conflicts or (dimensions and persistent and frequent):
-        level, status = "orange", "needs_human_review"
-        conclusion = "本人已报告明显生活影响，建议专业人员进一步复核。" if significant_impact else "本人描述困扰持续且频繁，建议专业人员进一步了解；此结论依据本人线索，不要求先完成量表。"
+        level = "yellow"
+        conclusion = "本人已报告明显生活影响，可联系专业人员进一步了解。" if significant_impact else "本人描述困扰持续且频繁，可联系专业人员了解需要的支持。"
         if conflicts:
             conclusion += "关联量表症状较少与本次描述存在差异，应核实后再解释。"
     elif scale:
@@ -406,7 +429,8 @@ def build_assessment(query: str, *, screening: dict | None = None, observations:
         conclusion += "可自愿补充持续时间、频率和生活影响以细化分析。" if missing else "已结合本人描述的持续时间、频率及生活影响形成初步分析，可持续观察变化。"
     else:
         conclusion, status = "已完成本次相关性检索；现有材料不足以判断本人的心理风险，可按需补充近况。", "ready"
-    labels = {None: "信息不足", "green": "量表症状较少", "yellow": "关注或待补充", "orange": "高风险关注（待复核）", "red": "安全线索待及时复核"}
+    labels = {None: '信息不足', 'green': '量表症状较少', 'yellow': '关注或待补充'}
+    label = ('安全线索待及时核实' if safety_kind == 'current' else '安全线索待核实') if safety == 'needs_review' else labels[level]
     if status == "needs_human_review":
         action = {"type": "review", "label": "查看预警与专业复核建议"}
     elif questions:
@@ -414,19 +438,20 @@ def build_assessment(query: str, *, screening: dict | None = None, observations:
     else:
         action = {"type": "finish", "label": "保留本次分析，按需查看匹配依据或记录后续变化"}
     evidence = [{"id": "self-input", "label": "本人描述", "value": query[:500] or "未提供可解读文本；媒体本身不直接证明心理风险", "source": "本人本次输入"}]
-    evidence.extend({"id": f"self-{key}", "label": {"duration": "持续时间", "frequency": "出现频率", "functionalImpact": "生活影响", "sleepPattern": "睡眠具体表现", "interestChange": "兴趣变化实例"}[key], "value": value, "source": "本人回答" if key in answers else "本人原文明确表达"} for key, value in known.items())
+    evidence.extend({'id': f'self-{key}', 'label': evidence_labels[key], 'value': value,
+                     'source': '本人回答' if key in answers else '本人原文明确表达'} for key, value in known.items())
     if scale:
         evidence.append({"id": "scale", "label": "量表结果", "value": f"{scale['code']} {scale['score']}/{scale['maxScore']}，{scale['symptomSeverity']}", "source": "关联量表本人作答，服务端计分"})
     adopted = [ref["id"] for ref in references if ref["usage"] == "followup"]
     trace = [{"step": "检索参考", "detail": f"返回{len(references)}条去重候选；相似度不参与用户风险计分", "referenceIds": [ref["id"] for ref in references]},
              {"step": "选择追问", "detail": f"按本人缺失信息生成{len(questions)}项追问；其中{len(adopted)}条参考用于关联问题" if missing else "当前必要追问已补充或没有足够症状线索", "referenceIds": adopted},
              {"step": "本人补充", "detail": "已保存" + str(len(answers)) + "项本人回答" if answers else "尚无补充回答"},
-             {"step": "统一规则判断", "detail": "只使用本人描述、已保存的本人多日记录及关联量表，不使用参考样本风险标签"}]
+             {"step": "本次判断", "detail": "本次筛查解释本人描述和关联量表，近期综合风险由个人档案汇总。"}]
     return {"id": f"assessment-{supplement_id}" if supplement_id else "assessment-preview", "screeningId": (screening or {}).get("screening_id"),
-            "supplementId": supplement_id, "status": status, "level": level, "levelLabel": labels[level], "conclusion": conclusion,
+            "supplementId": supplement_id, "status": status, "level": level, "levelLabel": label, "conclusion": conclusion,
             "evidence": evidence, "missingFields": missing, "questions": questions, "recommendedScales": recommended,
             "nextAction": action, "references": references, "trace": trace, "repeatedNegative": repeat,
-            "safetyStatus": safety, "symptomSeverity": (scale or {}).get("symptomSeverity"), "scaleResult": scale,
+            "safetyStatus": safety, "safetyUrgent": safety_kind == 'current', "symptomSeverity": (scale or {}).get("symptomSeverity"), "scaleResult": scale,
             "evidenceConflicts": conflicts,
             "followupAnswers": answers, "ruleVersion": RULE_VERSION, "updatedAt": datetime.now(CHINA_TZ).isoformat(),
             "diagnosisAllowed": False, "persisted": supplement_id is not None,
@@ -461,7 +486,17 @@ async def save_assessment(supplement: dict, assessment: dict, *, report: dict | 
     existing.update(report or {})
     existing["assessment"] = assessment
     existing["supplementId"] = supplement["id"]
-    await db.execute_a("UPDATE screening_supplements SET analysis=? WHERE id=? AND user_id=?", (json.dumps(existing, ensure_ascii=False), supplement["id"], supplement["user_id"]))
+    saved = json.dumps(existing, ensure_ascii=False)
+    await db.execute_a("UPDATE screening_supplements SET analysis=? WHERE id=? AND user_id=?",
+                       (saved, supplement["id"], supplement["user_id"]))
+    from app.services.risk_queue import refresh
+    alert_id = await refresh(supplement["user_id"], source_id=f'multimodal:{supplement["id"]}')
+    if alert_id:
+        existing.update(alertId=alert_id, isAlert=True)
+        await db.execute_a("UPDATE screening_supplements SET analysis=? WHERE id=? AND user_id=? AND analysis=?",
+                           (json.dumps(existing, ensure_ascii=False), supplement["id"], supplement["user_id"], saved))
+        if report is not None:
+            report.update(alertId=alert_id, isAlert=True)
 
 
 def assessment_report(assessment: dict) -> dict:
@@ -471,7 +506,7 @@ def assessment_report(assessment: dict) -> dict:
         evidence = "；".join(item["label"] + "：" + item["value"] for item in assessment["evidence"] if item["id"] in ("references", "topics", "patterns"))
         return {"subject": "多模态心理筛查", "date": str(assessment.get("updatedAt") or "")[:10],
                 "summary": assessment["conclusion"],
-                "riskLevel": "high" if level in ("orange", "red") else "medium" if level == "yellow" else "low" if level == "green" else "unknown",
+                "riskLevel": "medium" if level == "yellow" else "unknown",
                 "sections": [{"title": "参考依据", "content": evidence[:180]}],
                 "recommendations": [],
                 "generationMessage": "大模型本次未生成有效报告，以下仅保留检索筛查结果，心理建议尚未生成。",

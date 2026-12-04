@@ -70,11 +70,7 @@ CASE_ID = "CASE-DEMO-XY"
 # ---------------------------------------------------------------------------
 # 1) 量表模板
 #
-# 与 personal.submit_personal_screening 里写死的分级阈值必须一致（见其 scale 表）：
-#   PHQ-9  9题/0-3分  green<=4  yellow<=9  orange<=14 red>14
-#   GAD-7  7题/0-3分  同上
-#   ISI    7题/0-4分  green<=7  yellow<=14 orange<=21 red>21
-#   PSS-10 10题/0-4分 green<=13 yellow<=26 orange<=33 red>33
+# 后端启动时也会由 app/db/questionnaires.py 补齐量表。
 # ---------------------------------------------------------------------------
 FREQ4 = [
     {"value": 0, "label": "完全不会"},

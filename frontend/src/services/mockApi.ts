@@ -524,7 +524,7 @@ export async function submitScreening(data: {
       maxScore: data.maxScore,
     };
   }
-  /* 上传同意已在提交前的弹窗里确认过；后端仍会再校验一次 consent === true */
+  /* 调用方已确认同意或读取了账号的免确认设置。 */
   return request.post('/api/personal/screenings', { ...data, consent: true });
 }
 
@@ -590,7 +590,7 @@ export async function saveScreeningSupplement(
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     `/api/personal/screenings/${encodeURIComponent(recordId)}/supplement`,
-    supplement,
+    { ...supplement, consent: true },
   );
   return data?.report ?? null;
 }
@@ -873,13 +873,13 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   }
 }
 
-export async function getWarnings(): Promise<WarningEvent[]> {
+export async function getWarnings(alertId?: string): Promise<WarningEvent[]> {
   if (USE_MOCK) {
     await delay();
     return [...warningEvents];
   }
   try {
-    return await request.get<WarningEvent[]>('/api/personal/warnings');
+    return await request.get<WarningEvent[]>('/api/personal/warnings', { params: { alert: alertId } });
   } catch (err) {
     /* 同 getDashboardData：演示会话拿不到真实预警时退回演示数据 */
     if (!fallbackToDemo(err)) throw err;
@@ -1097,6 +1097,16 @@ export async function getAdminScreeningRecords(): Promise<AdminScreeningRecord[]
     return [...adminScreeningRecords];
   }
   return request.get<AdminScreeningRecord[]>('/api/admin/screenings');
+}
+
+/** 删除筛查管理里的一条筛查记录（按公开 screening_id 编码，如 SCR-XXX）。 */
+export async function deleteAdminScreeningRecord(id: string): Promise<boolean> {
+  if (USE_MOCK) {
+    await delay();
+    return true;
+  }
+  await request.del<{ deleted: number }>(`/api/admin/screenings/${encodeURIComponent(id)}`);
+  return true;
 }
 
 export async function getAdminAlerts(): Promise<AlertRecord[]> {
