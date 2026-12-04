@@ -110,6 +110,17 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(report["risk_level"], "unknown")
         self.assertEqual(report["summary"], assessment["conclusion"])
 
+    def test_personal_home_keeps_personal_narrative_and_suggestions_with_fixed_level(self):
+        assessment = service.build_assessment("我连续几天睡不好")
+        suggestions = ["今晚睡前留出一段安静时间，观察入睡感受。", "记下这周白天精力是否受影响。"]
+        model = {"summary": "您提到这几天入睡不顺，可以留意白天精力的变化。", "risk_level": "high",
+                 "recommendations": [assessment["nextAction"]["label"], *suggestions]}
+        report = service.lock_report(model, assessment, personal_home=True)
+        self.assertEqual(report["risk_level"], service.assessment_report(assessment)["riskLevel"])
+        self.assertIn("您提到", report["summary"])
+        self.assertEqual(report["recommendations"], suggestions)
+        self.assertIn("为个人首页", service.assessment_prompt(assessment, "", personal_home=True))
+
     def test_significant_impact_and_scale_contradiction_require_review(self):
         scale = {"status": "completed", "questionnaire_code": "PHQ-9", "answers": {str(i): 0 for i in range(1, 10)}}
         result = service.build_assessment("我连续三周每天失眠，无法工作", screening=scale)
@@ -176,6 +187,27 @@ class PersistedFlowTests(unittest.IsolatedAsyncioTestCase):
         ctx.user = {"sub": str(uid), "role": "user"}
         return ctx
 
+    async def test_direct_submission_requires_new_account_opt_in(self):
+        db._local_conn.executescript("""
+            ALTER TABLE users DROP COLUMN submit_without_prompt;
+            ALTER TABLE users ADD COLUMN consent_prompt_disabled INTEGER DEFAULT 0;
+            UPDATE users SET consent_prompt_disabled=1 WHERE id=1;
+        """)
+        db.init_db_sync()
+        await self.assert_submission_preference(1, False)
+        for legacy_or_invalid in ({"promptDisabled": True}, {"submitWithoutPrompt": "false"}):
+            with self.assertRaises(HttpError):
+                await personal.set_consent_prompt(self.ctx(legacy_or_invalid))
+        await personal.set_consent_prompt(self.ctx({"submitWithoutPrompt": True}))
+        await self.assert_submission_preference(1, True)
+        await self.assert_submission_preference(2, False)
+        await personal.set_consent_prompt(self.ctx({"submitWithoutPrompt": False}))
+        await self.assert_submission_preference(1, False)
+
+    async def assert_submission_preference(self, uid, enabled):
+        result = await personal.get_consent_prompt(self.ctx({}, uid=uid))
+        self.assertIs(result["data"]["submitWithoutPrompt"], enabled)
+
     async def test_persist_followup_then_link_new_scale(self):
         sup = db.execute("INSERT INTO screening_supplements (user_id,kind,text) VALUES (1,'text','我最近睡不好，也提不起兴趣')")
         search = AsyncMock(return_value=([HIT], {}, "text", None))
@@ -188,7 +220,8 @@ class PersistedFlowTests(unittest.IsolatedAsyncioTestCase):
             raw = {str(i): value for i, value in enumerate([2,2,2,1,1,1,1,2,0], 1)}
             with patch.object(screening_service, "_index_into_hashing", AsyncMock()):
                 submitted = (await personal.submit_personal_screening(self.ctx({"questionnaire": "PHQ-9", "answers": raw,
-                    "questionnaireVersion": service.QUESTIONNAIRE_VERSION, "answerEncoding": "option-index"})))["data"]
+                    "questionnaireVersion": service.QUESTIONNAIRE_VERSION, "answerEncoding": "option-index",
+                    "consent": True})))["data"]
             self.assertEqual(submitted["score"], 12)
             linked = (await personal.personal_retrieval_assessment(self.ctx({"supplementId": sup, "screeningId": submitted["id"]})))["data"]["assessment"]
             self.assertEqual(linked["scaleResult"]["score"], 12)

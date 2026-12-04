@@ -129,7 +129,8 @@ backend\venv\Scripts\python.exe backend\scripts\build_real_corpus.py `
 | 真实语料 | `backend/data/hashing/real_corpus.db`（离线构建，不入库） | 真实中文语音 / 文本 / 人脸 / 面诊图的跨模态检索 |
 | 指标复现 | 同上，跑评测脚本 | 复现 mAP / 跨模态类别一致率 / 效率 |
 
-引擎启动时优先读 `real_corpus.db`，缺失则自动回退到 `corpus.db`。
+首次建立索引时，优先读取 `real_corpus.db`，缺失则回退到 `corpus.db`。已有 `index.db` 的环境会复用索引。
+若要把已使用合成语料的环境切换到真实语料，先停止该环境的业务后端，把离线构建的 `real_corpus.db` 放到其 `backend/data/hashing/` 目录，再进入 `backend`，用该环境的 Python 运行 `python scripts/switch_to_real_corpus.py`。脚本会备份旧索引，保留本环境的新增单元及审核状态。重启后可在检索页面核对「数据来源 真实数据集」。
 
 ## 技术栈
 
@@ -338,6 +339,11 @@ python scripts/build_real_corpus.py --dataset eatd   # 其他取值：csemotions
 # 额外接入 AVDD-TCMI（音↔图真同源；需先下载解压到仓库外）
 python scripts/build_real_corpus.py --dataset all --with-avdd
 python scripts/download_datasets.py --dataset avdd    # 约 14.5 GB，走国内镜像
+
+# 语料已存在、但要把图像特征换成 CNN 1280 维时刷新（约 35 秒，GPU）
+# 图像特征后端默认 cnn；语料库不入版本库，首次拉取代码后必须刷一次，
+# 否则重建索引得到的是旧特征（HOG 192 维），结果与本文档不一致。
+python scripts/refresh_corpus_media_features.py --modality image
 
 # 跨模态桥（文-图 / 音-图）
 python scripts/build_bridges.py --pair text  --lambda-s 20

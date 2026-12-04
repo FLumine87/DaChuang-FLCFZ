@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from app.core.auth import require_user
+from app.db.models import DailyCheckin
 from app.services import steward as service, steward_store as store
 from app.api.v1.steward import router, clear
 
@@ -134,6 +135,38 @@ class StewardTests(unittest.TestCase):
         self.assertEqual(state['snapshot']['observations'],[])
         self.assertIn('不足',state['snapshot']['summary'])
 
+    def test_home_highlight_is_saved_only_with_recent_observation_evidence(self):
+        self.enable(chat=True)
+        recent = self.seed('chat')
+        old = self.seed('chat', key='old', at='2020-01-01')
+        highlight = {'advice': '固定起床时间，观察睡眠。', 'evidence_ids': [recent]}
+        value = {
+            'observations': [{'text': '最近提到入睡困扰', 'evidence_ids': [recent, old]}],
+            'portrait': [{'text': '您愿意说出最近的困扰', 'evidence_ids': [recent]}],
+            'home_highlight': highlight,
+        }
+        for invalid in (
+            {**highlight, 'evidence_ids': [old]},
+            {**highlight, 'evidence_ids': ['another-user']},
+            {**highlight, 'advice': '可以记下感受。也可以做两件事。'},
+            {**highlight, 'advice': '固定起床时间，观察下睡眠'},
+        ):
+            output = service.parse_output(json.dumps({**value, 'home_highlight': invalid}),
+                                          {recent, old}, recent_ids={recent})
+            self.assertNotIn('home_highlight', output)
+            self.assertTrue(output['observations'])
+
+        with patch.object(service.llm_client, 'chat', return_value=json.dumps(value)) as model:
+            service.refresh('1')
+            service.refresh('1')
+        model.assert_called_once()
+        state = self.client.get('/steward').json()
+        self.assertEqual(state['snapshot']['home_highlight'], {
+            'advice': '固定起床时间，观察睡眠', 'evidence_ids': [recent],
+        })
+        self.enable(chat=False)
+        self.assertNotIn('home_highlight', self.client.get('/steward').json()['snapshot'])
+
     def test_model_outage_preserves_previous_snapshot(self):
         self.enable();eid=self.seed();self.analyze(eid);self.seed(key='b',body='新增记录')
         with patch.object(service.llm_client,'chat',return_value=''):
@@ -162,6 +195,119 @@ class StewardTests(unittest.TestCase):
         self.client.post('/steward/chat/runs',json={'id':'message_12345','message':'你好'})
         with patch.object(service.llm_client,'stream_chat_messages',return_value=iter(['完整回复'])):service.process_chat(rid)
         self.assertEqual(self.client.get('/steward/chat/runs/'+rid).json()['reply'],'完整回复')
+
+    def test_chat_threads_isolate_history_and_remove_derived_memory(self):
+        self.enable(chat=True)
+        root = '/steward/chat'
+        first, second = 'a' * 32, 'b' * 32
+        for thread in (first, second):
+            self.assertEqual(self.client.post(root + '/threads', json={'id': thread}).status_code, 200)
+
+        def send(thread, text):
+            result = self.client.post(root + '/runs', json={
+                'id': 'message_12345', 'thread_id': thread, 'message': text,
+                'history': [{'role': 'user', 'text': '其他会话的浏览器记录'}],
+            })
+            self.assertEqual(result.status_code, 200)
+            return result.json()['id']
+
+        removed = send(first, '第一段的专属记忆')
+        retained = send(second, '第二段的专属记忆')
+        with patch.object(service.llm_client, 'stream_chat_messages', return_value=iter(['收到'])) as model:
+            service.process_chat(retained)
+        self.assertNotIn('其他会话的浏览器记录', json.dumps(model.call_args.args, ensure_ascii=False))
+        self.assertEqual([r['id'] for r in self.client.get(root + '/history', params={'thread_id': first}).json()], [removed])
+
+        fixture = {'user_id': '1', 'username': 'alice', 'version': 1, 'scales': [], 'plans': [], 'multimodal': []}
+        with patch.object(service, 'bridge', return_value=fixture):
+            service.reconcile('1')
+            evidence = service.evidence_id('1', 'chat', removed)
+            self.analyze(evidence)
+            self.assertIn('第一段的专属记忆', service.context('1'))
+            self.assertEqual(self.client.delete(root + '/threads/' + first).status_code, 200)
+            service.process_chat(removed)
+            service.reconcile('1')
+            context = service.context('1')
+        self.assertNotIn('第一段的专属记忆', context)
+        self.assertIn('第二段的专属记忆', context)
+        self.assertEqual(self.client.get(root + '/runs/' + removed).status_code, 404)
+        self.assertEqual(self.client.post(root + '/threads', json={'id': first}).status_code, 410)
+        self.assertEqual(self.client.get('/steward').json()['snapshot'], {})
+        self.user = {'sub': '2', 'username': 'bob', 'role': 'user'}
+        self.assertEqual(self.client.delete(root + '/threads/' + second).status_code, 404)
+
+    def test_delete_legacy_history_blocks_backfill(self):
+        self.enable(chat=True)
+        root = '/steward/chat'
+        messages = [{'id': 11, 'role': 'user', 'text': '仅存在旧版缓存', 'at': store.now()}]
+        self.assertEqual(self.client.post(root + '/import', json={'messages': messages}).status_code, 200)
+        self.assertIn('仅存在旧版缓存', service.context('1'))
+        self.assertEqual(self.client.delete(root + '/threads/legacy').status_code, 200)
+        self.assertEqual(self.client.post(root + '/import', json={'messages': messages}).json(),
+                         {'imported': False, 'legacy_deleted': True})
+        self.assertNotIn('仅存在旧版缓存', service.context('1'))
+        self.assertEqual(self.client.get(root + '/threads?include_legacy=true').json(), [])
+
+    def test_deleted_thread_cannot_be_resurrected_by_an_inflight_reply_or_profile(self):
+        self.enable(chat=True)
+        root = '/steward/chat'
+        thread = 'd' * 32
+        self.client.post(root + '/threads', json={'id': thread})
+        rid = self.client.post(root + '/runs', json={'id': 'message_12345', 'thread_id': thread,
+                                                     'message': '正在生成时删除'}).json()['id']
+        eid = self.seed('chat', rid)
+
+        def stream(_):
+            yield '旧回复'
+            self.analyze(eid, lambda: self.client.delete(root + '/threads/' + thread))
+            yield '删除后到达的回复'
+
+        with patch.object(service.llm_client, 'stream_chat_messages', side_effect=stream):
+            service.process_chat(rid)
+        self.assertEqual(self.client.get(root + '/runs/' + rid).status_code, 404)
+        state = self.client.get('/steward').json()
+        self.assertEqual(state['snapshot'], {})
+        self.assertEqual(state['memories'], [])
+
+    def test_original_single_history_migrates_into_a_legacy_thread(self):
+        with tempfile.TemporaryDirectory() as temp:
+            engine = create_engine('sqlite:///' + str(Path(temp) / 'old.db'))
+            try:
+                with engine.begin() as conn:
+                    conn.exec_driver_sql("""CREATE TABLE steward_chat_runs (
+                        id TEXT PRIMARY KEY,user_id TEXT NOT NULL,message TEXT NOT NULL,reply TEXT NOT NULL DEFAULT '',
+                        history TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',error TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,lease REAL NOT NULL DEFAULT 0)""")
+                    conn.exec_driver_sql("INSERT INTO steward_chat_runs(id,user_id,message,history,created_at) VALUES ('old','1','旧版消息','[]','2026-11-01')")
+                with patch.object(store, 'engine', engine):
+                    store.init()
+                    store.init()
+                    rows = self.client.get('/steward/chat/threads').json()
+                    self.assertEqual([row['id'] for row in rows], ['legacy'])
+                    self.assertEqual(self.client.get('/steward/chat/history').json()[0]['message'], '旧版消息')
+            finally:
+                engine.dispose()
+
+    def test_checkin_reply_from_removed_thread_cannot_reenter_memory(self):
+        self.enable(chat=True, checkin=True)
+        DailyCheckin.__table__.create(self.engine)
+        with store.transaction() as conn:
+            store.execute(conn, "INSERT INTO daily_checkins(id,user_id,message,status,reply,source,checkin_date,created_at,replied_at) VALUES (1,'alice','今天近况如何','pending','','login',:day,:at,'')", {'day': store.now()[:10], 'at': store.now()})
+        root = '/steward/chat'
+        thread = 'c' * 32
+        self.client.post(root + '/threads', json={'id': thread})
+        result = self.client.post(root + '/runs', json={'id': 'message_12345', 'thread_id': thread,
+                                                       'message': '随对话删除的问询答复', 'checkin_id': 1})
+        self.assertEqual(result.status_code, 200)
+        fixture = {'user_id': '1', 'username': 'alice', 'version': 1, 'scales': [], 'plans': [], 'multimodal': []}
+        with patch.object(service, 'bridge', return_value=fixture):
+            service.reconcile('1')
+            self.assertIn('随对话删除的问询答复', service.context('1'))
+            self.assertEqual(self.client.delete(root + '/threads/' + thread).status_code, 200)
+            service.reconcile('1')
+            self.assertNotIn('随对话删除的问询答复', service.context('1'))
+        with store.transaction() as conn:
+            self.assertEqual(store.one(conn, 'SELECT status, reply FROM daily_checkins WHERE id=1'), {'status': 'replied', 'reply': ''})
 
     def test_sync_deduplicates_and_source_deletion_invalidates(self):
         self.enable()

@@ -66,6 +66,7 @@ VALID_DRAFT = {
 
 VALID_GROUP = {
     "overview": "本窗口共 5 个对象，3 个进入关注范围，整体以黄色及以上预警为主。",
+    "screening_profile": "情绪相关量表有可比记录，分数升降均有出现，需结合记录覆盖解读。",
     "key_findings": ["红色预警 1 个", "橙色预警 1 个"],
     "anomalies": ["大院系橙红预警占比偏高"],
     "department_focus": ["大院系需要重点关注"],
@@ -83,12 +84,27 @@ class InputTests(unittest.TestCase):
         self.assertNotIn("13800138000", dumped)
         self.assertNotIn("张三", dumped)
         self.assertNotIn("evidence_ids", dumped)
+        self.assertNotIn("priority_subjects", payload)
         names = [item["name"] for item in payload["departments"]]
         self.assertIn("大院系", names)
         self.assertIn("其他", names)
         self.assertNotIn("小院系", names)
         self.assertEqual(payload["trend"], {"rising": 3, "flat": 0,
                                             "falling": 1, "no_history": 1})
+
+    def test_group_report_keeps_screening_instruments_and_level_sources_distinct(self):
+        run = group_run()
+        run["subjects"][0].update(questionnaire="PHQ-9", recorded_level="yellow")
+        run["subjects"][1].update(questionnaire="GAD-7", max_score=21, recorded_level="green")
+        run["subjects"][2].update(questionnaire="多模态筛查（无量表）", max_score=0)
+        payload = agent_ai.build_group_input(run)
+        scales = {item["questionnaire"]: item for item in payload["instruments"] if item["questionnaire"] != "量表未标明"}
+        self.assertEqual(scales["PHQ-9"]["recorded_distribution"], {"yellow": 1})
+        self.assertEqual(scales["GAD-7"]["recorded_distribution"], {"green": 1})
+        self.assertNotIn("多模态筛查（无量表）", scales)
+        self.assertEqual(payload["subjects_without_scale"], 1)
+        self.assertEqual(payload["distribution"]["red"], 1)
+        self.assertNotIn("avg_delta", payload["departments"][0])
 
     def test_individual_input_excludes_identifiers(self):
         payload = agent_ai.build_individual_input(individual_case())
@@ -127,6 +143,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(agent_ai, "_audit", AsyncMock()):
             result = await agent_ai.group_analysis("live", group_run())
         self.assertEqual(result["status"], "generated")
+        self.assertEqual(result["summary"]["screening_profile"], VALID_GROUP["screening_profile"])
         self.assertEqual(result["summary"]["anomalies"], ["大院系橙红预警占比偏高"])
         prompt = chat.await_args.args[0][1]["content"]
         self.assertNotIn("case:123", prompt)

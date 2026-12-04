@@ -23,6 +23,11 @@ Factorization Hashing, CMFH）。
 """
 from . import linalg
 
+try:
+    import numpy as np
+except Exception:                                   # pragma: no cover
+    np = None
+
 
 class OnlineSupervisedCMFH:
     def __init__(self, code_length: int = 32, lambda_s: float = 0.6):
@@ -69,7 +74,9 @@ class OnlineSupervisedCMFH:
         # 逐通道先按各自的平均幅值归一化，避免"高能量"通道（如图像 HOG 全正
         # 强度块）在求和后主导共享码空间，把文本/语音的语义结构挤掉。
         # 缺失视图的行在 Gram 里记 0（该模态上看不到这条样本）。
-        G = [[0.0] * n for _ in range(n)]
+        use_np = bool(linalg._NP)
+        G = (np.zeros((n, n), dtype=np.float64) if use_np
+             else [[0.0] * n for _ in range(n)])
         for m in mods:
             if X[m] is None:
                 continue
@@ -81,6 +88,17 @@ class OnlineSupervisedCMFH:
             _valid = [i for i in range(n) if X[m][i] is not None]
             if not _valid:
                 continue
+            if use_np:
+                # ★ 向量化：原先是 |valid|² 的两次 Python 双重循环
+                #   （n=14063 时上亿次迭代）→ 现在一次花式索引 + 一次矩阵加。
+                #   运算顺序与原实现一致，数值不变。
+                vi = np.asarray(_valid, dtype=np.int64)
+                Gm_v = (Gm[np.ix_(vi, vi)] if isinstance(Gm, np.ndarray)
+                        else np.asarray([[Gm[i][j] for j in _valid]
+                                         for i in _valid], dtype=np.float64))
+                gm = linalg.mean_abs(Gm_v) or 1.0
+                G[np.ix_(vi, vi)] += Gm_v / gm
+                continue
             _sub = [[Gm[i][j] for j in _valid] for i in _valid]
             gm = linalg.mean_abs(_sub) or 1.0
             for i in _valid:
@@ -89,9 +107,14 @@ class OnlineSupervisedCMFH:
                     G[i][j] += Gi[j] / gm
         g_mean = linalg.mean_abs(G) or 1.0
         s_mean = linalg.mean_abs(similarity) or 1.0
-        for i in range(n):
-            for j in range(n):
-                G[i][j] = G[i][j] / g_mean * s_mean + self.lambda_s * similarity[i][j]
+        if use_np:
+            # 与原逐元素式 G[i][j]/g_mean*s_mean + λ·S[i][j] 等价
+            G = G / g_mean * s_mean + self.lambda_s * np.asarray(
+                similarity, dtype=np.float64)
+        else:
+            for i in range(n):
+                for j in range(n):
+                    G[i][j] = G[i][j] / g_mean * s_mean + self.lambda_s * similarity[i][j]
 
         # 前 K 大特征向量 -> 连续公共表示 -> 符号码（±1 约定）
         # 注意：这里用 ±1 而非 {0,1}，与非对称距离打分 u·s 的符号约定保持一致；

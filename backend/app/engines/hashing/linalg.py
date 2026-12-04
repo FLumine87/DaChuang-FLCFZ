@@ -77,17 +77,21 @@ def gram_masked(A):
     共存于同一个 n×n 的监督矩阵里，各自只覆盖自己的那部分行。
     """
     n = len(A)
-    out = [[0.0] * n for _ in range(n)]
     if _NP:
         rows = [i for i, r in enumerate(A) if r is not None]
         if not rows:
-            return out
+            return np.zeros((n, n))
         X = np.asarray([A[i] for i in rows], dtype=np.float64)
         G = X @ X.T
-        for a, i in enumerate(rows):
-            for b, j in enumerate(rows):
-                out[i][j] = float(G[a][b])
+        # ★ 向量化落位：原先是 rows×rows 的纯 Python 双层循环，
+        #   n=14063 时是 1.98 亿次迭代（数分钟）→ 现在一次 BLAS + 一次花式索引。
+        #   数值完全一致（同一份 G，只是赋值方式变了）；返回 numpy 而非 list，
+        #   因为 n×n 的 Python list 在 n=1.4 万时是 1.6 GB 指针数组。
+        ri = np.asarray(rows, dtype=np.int64)
+        out = np.zeros((n, n), dtype=np.float64)
+        out[np.ix_(ri, ri)] = G
         return out
+    out = [[0.0] * n for _ in range(n)]
     for i, ri in enumerate(A):
         if ri is None:
             continue
@@ -130,10 +134,12 @@ def ridge_fit(X, B, mask=None, ridge=0.1):
 
 def mean_abs(M):
     """矩阵绝对值均值（用于平衡多模态 Gram 与监督矩阵的尺度）。"""
+    if _NP:
+        # numpy 分支须先判空：numpy 数组的 `not M` 会抛「真值不明确」
+        arr = np.asarray(M, dtype=np.float64)
+        return float(np.abs(arr).mean()) if arr.size else 0.0
     if not M or not M[0]:
         return 0.0
-    if _NP:
-        return float(np.abs(np.asarray(M, dtype=np.float64)).mean())
     tot = cnt = 0
     for row in M:
         for x in row:

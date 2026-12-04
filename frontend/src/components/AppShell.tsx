@@ -1,9 +1,9 @@
-import { useTheme } from "../hooks/useTheme";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import RetainedWorkspace from './RetainedWorkspace';
-import { usePageActive } from '../services/pageActivity';
+import { useTheme } from '../hooks/useTheme';
+import { PageActionsContext, usePageActive } from '../services/pageActivity';
 import {
   ArrowUpRight,
   NotebookPen,
@@ -146,6 +146,8 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
   const username =
     getCurrentSession()?.username || (isAdmin ? "管理员" : "个人用户");
   const root = `/${mode}`;
+  const chatPage = location.pathname.replace(/\/$/, '') === `${root}/me/chat`;
+  const [pageActionsSlot, setPageActionsSlot] = useState<HTMLDivElement | null>(null);
   const items: NavigationItem[] = [
     {
       path: `${root}/dashboard`,
@@ -173,21 +175,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: ClipboardList,
       group: isAdmin ? "工作空间" : "智能分析",
     },
-    /* 管理端的「案例管理」放**工作空间**分组，紧跟「筛查管理」。
-       它原先只在右上角下拉里，藏在二级菜单里不好找；用户要求挪回侧栏。
-       用户端的「我的档案」留在「健康管理」不动 —— 两者的定位不同：
-       管理端是"看所有案例"，用户端是"回看自己的筛查记录"。 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/cases`,
-            label: "案例管理",
-            description: "汇集案例资料，持续跟踪干预与恢复进展。",
-            icon: FolderOpen,
-            group: "工作空间",
-          },
-        ]
-      : []),
     ...(isAdmin
       ? [
           {
@@ -195,6 +182,20 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             label: "多模态采集",
             description: "通过文字、语音与图像，记录更完整的状态。",
             icon: Database,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/review`,
+            label: "数据审核",
+            description: "新数据进公共池与训练池前的人工把关。",
+            icon: ShieldCheck,
+            group: "工作空间",
+          },
+          {
+            path: `${root}/cases`,
+            label: "案例管理",
+            description: "汇集案例资料，持续跟踪干预与恢复进展。",
+            icon: FolderOpen,
             group: "工作空间",
           },
         ]
@@ -230,18 +231,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             group: "智能心理助手",
           },
         ]),
-    /* 数据审核只属于管理端：新数据进公共池与训练池前的人工闸门 */
-    ...(isAdmin
-      ? [
-          {
-            path: `${root}/review`,
-            label: "数据审核",
-            description: "新数据进公共池与训练池前的人工把关。",
-            icon: ShieldCheck,
-            group: "工作空间",
-          },
-        ]
-      : []),
       /* 个人端的「检索与分析」已合并进「心理筛查分析」的检索标签页，
          这里换成「筛查记录」——把提交过的记录与当时结论按时间沉淀下来。
          管理端语义不同（跨个案查找证据），仍保留独立检索入口。 */
@@ -284,10 +273,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: TriangleAlert,
       group: "健康管理",
     }] : []),
-    ...(!isAdmin ? [{
-      path: '/personal/reviews', label: '我的复查任务', description: '查看工作人员发来的复查任务与完成状态。',
-      icon: ClipboardList, group: '健康管理',
-    }] : []),
     /* 用户端保留「我的档案」——
        那是筛查记录的入口，首次引导落库后要靠它回看。 */
     ...(isAdmin
@@ -322,6 +307,15 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
      的 .kg-fullheight 高度链）。让位之后，内容区高度 = 视口 − 顶栏 − 24px，
      星图作为该页唯一可伸缩的一块吃掉剩余高度。 */
   const hasOwnHero = (isDashboard && !isAdmin) || location.pathname === `${root}/me/kg`;
+  const breadcrumb = !isDashboard && (
+    <nav aria-label="面包屑" className="flex items-center gap-2 pt-1 text-sm">
+      <Link to={`${root}/dashboard`} className="text-slate-500 transition-colors hover:text-primary-600">
+        {isAdmin ? "管理首页" : "个人首页"}
+      </Link>
+      <ChevronRight className="h-4 w-4 text-slate-400" />
+      <span className="text-slate-700">{active.label}</span>
+    </nav>
+  );
   const results = items.filter((item) =>
     `${item.label}${item.description}`.includes(query.trim()),
   );
@@ -389,7 +383,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       navigate("/auth", { replace: true });
     }
   };
-
   return (
     <div
       className="app-shell min-h-screen bg-page text-slate-800"
@@ -729,21 +722,12 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
               </div>
               {/* 面包屑只在二级页出现。首页上「个人首页 > 个人首页」是同一句话
                   说两遍，标题区已经有了，这里就不必再重复一遍。 */}
-              {!isDashboard && (
-                <nav
-                  aria-label="面包屑"
-                  className="flex items-center gap-2 pt-1 text-sm"
-                >
-                  <Link
-                    to={`${root}/dashboard`}
-                    className="text-slate-500 transition-colors hover:text-primary-600"
-                  >
-                    {isAdmin ? "管理首页" : "个人首页"}
-                  </Link>
-                  <ChevronRight className="h-4 w-4 text-slate-400" />
-                  <span className="text-slate-700">{active.label}</span>
-                </nav>
-              )}
+              {chatPage ? (
+                <div className="chat-page-header-right">
+                  {breadcrumb}
+                  <div ref={setPageActionsSlot} className="chat-page-actions-slot" />
+                </div>
+              ) : breadcrumb}
             </div>
           </div>
           )}
@@ -751,7 +735,9 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
           {/* 管理端所有页面 + 个人端首页显示回到顶部（个人端其余页面内容短，不需要） */}
           {(isAdmin || isDashboard) && <BackToTop />}
           <div className="page-body">
-            <RetainedWorkspace key={`${mode}:${getCurrentSession()?.username ?? ''}`} />
+            <PageActionsContext.Provider value={chatPage ? pageActionsSlot : null}>
+              <RetainedWorkspace key={`${mode}:${getCurrentSession()?.username ?? ''}`} />
+            </PageActionsContext.Provider>
           </div>
           
         </main>

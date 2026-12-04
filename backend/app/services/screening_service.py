@@ -1,5 +1,6 @@
 """筛查业务服务（原生 SQL，async；Worker 下 await D1，本地走 sqlite3）。"""
 from datetime import datetime
+import os
 from typing import Optional
 import uuid
 
@@ -148,7 +149,42 @@ async def delete_screening(screening_id: int) -> bool:
     row = await get_screening_by_id(screening_id)
     if not row:
         return False
+    from app.engines import get_hashing_engine
+    get_hashing_engine().delete_record_sync(f"scr-{screening_id}")
     await db.execute_a("DELETE FROM screenings WHERE id = ?", (screening_id,))
+    return True
+
+
+async def delete_supplement(supplement_id: int, *, user_id: Optional[int] = None) -> bool:
+    sql = "SELECT user_id, url FROM screening_supplements WHERE id = ?"
+    params = (supplement_id,)
+    if user_id is not None:
+        sql += " AND user_id = ?"
+        params += (user_id,)
+    row = await db.query_one_a(sql, params)
+    if not row:
+        return False
+
+    from app.engines import get_hashing_engine
+    from app.handlers.upload import resolve_upload_path
+
+    get_hashing_engine().delete_record_sync(f"sup-{supplement_id}")
+    await db.batch_a([
+        ("DELETE FROM supplement_notes WHERE supplement_id = ?", (supplement_id,)),
+        ("DELETE FROM screening_supplements WHERE id = ?", (supplement_id,)),
+    ])
+    url = (row["url"] or "").strip()
+    path = resolve_upload_path(url)
+    if path:
+        shared = await db.query_one_a("SELECT id FROM screening_supplements WHERE url = ? LIMIT 1", (url,))
+        owned = await db.query_one_a(
+            "SELECT id FROM media_files WHERE file_path = ? AND uploaded_by = ?", (url, row["user_id"])
+        )
+        if owned and not shared:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
     return True
 
 

@@ -53,6 +53,14 @@ class BridgeManager:
     def available(self, pair: Tuple[str, str]) -> bool:
         return self.get(pair) is not None
 
+    def delete_record(self, record_id: str) -> None:
+        with self._lock:
+            for pair in (TEXT_IMAGE, AUDIO_IMAGE):
+                removed = BridgeStore(self.data_dir, pair).delete_record(record_id)
+                cached = self._cache.get(pair)
+                if removed or (cached is not None and record_id in cached.records):
+                    self._cache.pop(pair, None)
+
     def status(self) -> Dict:
         out = {}
         for pair in (TEXT_IMAGE, AUDIO_IMAGE):

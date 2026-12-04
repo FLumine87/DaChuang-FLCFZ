@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import StewardPanel from '../components/StewardPanel';
+import { useTheme } from '../hooks/useTheme';
 import {
   AtSign,
   BrainCircuit,
@@ -12,6 +13,7 @@ import {
   FileLock2,
   KeyRound,
   Loader2,
+  Palette,
   Phone,
   Settings,
   ShieldCheck,
@@ -105,6 +107,7 @@ function readAvatarDataUrl(file: File): Promise<string> {
 }
 
 export default function AccountSettings() {
+  const { followSystem, setFollowSystem } = useTheme();
   const edited=useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
   const [account, setAccount] = useState<MyAccount | null>(null);
@@ -138,9 +141,9 @@ export default function AccountSettings() {
   const [consentNote, setConsentNote] = useState('');
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentMsg, setConsentMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  // 「提交时不再询问」：默认关闭（每次提交都问；关掉询问 = 自动不提交）
+  // 免确认默认关闭，用户开启后才跳过提交确认。
   const [promptDisabled, setPromptDisabled] = useState(false);
-  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptBusy, setPromptBusy] = useState(true);
   const [promptMsg, setPromptMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // 检索与分析偏好（只存本机，改动即时生效）
@@ -247,13 +250,11 @@ export default function AccountSettings() {
   /* 「提交时不再询问」偏好：单独一次请求，读不到就按默认（仍然询问） */
   useEffect(() => {
     let alive = true;
-    loadConsentPrompt()
-      .then((pref) => {
-        if (alive) setPromptDisabled(pref.promptDisabled);
-      })
-      .catch(() => {
-        /* 读不到就按默认：仍然询问 */
-      });
+    void loadConsentPrompt().then((pref) => {
+      if (!alive) return;
+      setPromptDisabled(pref.submitWithoutPrompt === true);
+      setPromptBusy(false);
+    });
     return () => {
       alive = false;
     };
@@ -267,12 +268,12 @@ export default function AccountSettings() {
     setPromptDisabled(disabled);
     try {
       const pref = await saveConsentPrompt(disabled);
-      setPromptDisabled(pref.promptDisabled);
+      if (pref?.submitWithoutPrompt !== disabled) throw new Error('无法确认设置已保存，请稍后重试');
       setPromptMsg({
         kind: 'ok',
         text: disabled
-          ? '已关闭提交询问：之后提交时不再询问，也不会提交'
-          : '已恢复：每次提交前都会询问一次',
+          ? '已开启免确认，点击提交后会直接保存。'
+          : '已恢复每次提交前确认。',
       });
     } catch (e) {
       setPromptDisabled(prev);
@@ -396,6 +397,28 @@ export default function AccountSettings() {
           改这里的信息只会影响您自己的账号，不会动到筛查记录与预警。
         </p>
       </div>
+
+      <section className="ui-card p-5 sm:p-6">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold text-slate-800">
+          <Palette className="h-4 w-4 text-primary-600" />
+          外观
+        </h2>
+        <label className="mt-4 flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={followSystem}
+            onChange={(event) => setFollowSystem(event.target.checked)}
+            className="mt-0.5 h-4 w-4 cursor-pointer accent-primary-500"
+            aria-label="跟随系统主题"
+          />
+          <span>
+            <span className="block text-[13.5px] font-medium text-slate-700">跟随系统主题</span>
+            <span className="mt-1 block text-[12px] leading-5 text-slate-400">
+              随设备切换浅色和深色。用右上角按钮手动切换时，会关闭跟随系统。
+            </span>
+          </span>
+        </label>
+      </section>
 
       {loadError && (
         <div className="ui-card border-danger-200 bg-danger-50 p-5 text-sm text-danger-700">
@@ -725,7 +748,7 @@ export default function AccountSettings() {
             </span>
             <span className="mt-1 block text-[12px] leading-5 text-slate-400">
               {consentNote ||
-                '关闭时，你的筛查与记录不会进入模型训练集；开启后，只有经管理端审核通过的内容才可能被用作训练样本。'}
+                '同意后，您的记录才会进入数据审核，通过审核后可用于训练。'}
             </span>
             <span className="mt-1 block text-[11.5px] leading-5 text-slate-400">
               默认关闭，随时可以再次关闭；关闭后不影响你已经生成的档案与预警。
@@ -754,15 +777,14 @@ export default function AccountSettings() {
             disabled={promptBusy}
             onChange={(e) => void togglePromptDisabled(e.target.checked)}
             className="mt-0.5 h-4 w-4 cursor-pointer accent-primary-500 disabled:cursor-not-allowed"
-            aria-label="提交时不再询问（自动不提交）"
+            aria-label="提交时不再询问（直接提交）"
           />
           <span className="min-w-0">
             <span className="block text-[13.5px] font-medium text-slate-700">
-              提交时不再询问（自动不提交）
+              提交时不再询问（直接提交）
             </span>
             <span className="mt-1 block text-[12px] leading-5 text-slate-400">
-              默认关闭：每次提交量表、文字、语音或图片前都会问你一次「是否同意上传」，
-              点不同意就不提交。开启后会跳过询问，并直接不提交。
+              默认每次提交前都询问。开启后，点击提交量表、文字、语音或图片，或选择将检索存入档案时，会跳过确认并直接保存。
             </span>
             {promptMsg && (
               <span
@@ -827,8 +849,7 @@ export default function AccountSettings() {
             <span>
               <span className="block text-[13.5px] font-medium text-slate-700">送入检索数据</span>
               <span className="mt-1 block text-[12px] leading-5 text-slate-400">
-                默认开启。本次检索会作为一条记录存入系统，首页「最近一次输入」、我的档案与管理端都能看到；
-                不想留痕就取消勾选。
+                默认开启。检索时询问是否保存本次输入和依据，确认后可在首页和档案里查看。
               </span>
             </span>
           </label>

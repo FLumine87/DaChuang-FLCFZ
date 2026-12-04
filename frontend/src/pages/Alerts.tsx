@@ -184,7 +184,7 @@ export default function Alerts() {
             <option value="red">危险</option>
             <option value="orange">警告</option>
             <option value="yellow">关注</option>
-            <option value="green">稳定</option>
+            <option value="green">正常</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         </div>

@@ -80,7 +80,7 @@ export default function QuestionnaireForm({
     submitRef.current = true;
     setSaving(true);
     setSaveError('');
-    /* 提交前先问一次「是否同意上传」（可在账号设置里关掉询问，关掉即自动不提交） */
+    /* 按账号偏好确认上传同意。 */
     const agreed = await requestConsent();
     if (!agreed) {
       setSaveError('未同意上传，本次作答没有提交。你的答案仍保留在页面上。');

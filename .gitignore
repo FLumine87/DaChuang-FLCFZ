@@ -177,3 +177,10 @@ design/home-react/node_modules/
 # 每次 F5 都重新生成，入库只制造噪音。源文件 *.cpp 仍然正常跟踪。
 *.dSYM/
 Lab2/Lab2_?
+
+# ===== 演示/比赛现场用的一次性材料（不入库）=====
+# 只服务于某次现场演示：素材生成脚本、素材页、演示操作指南。
+# 与系统功能无关，评审也不需要，故不随仓库分发；本地保留即可。
+backend/scripts/demo_showcase.py
+docs/showcase/
+docs/演示指南.md

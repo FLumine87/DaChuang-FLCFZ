@@ -74,8 +74,9 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
     async def test_pss_does_not_create_a_yellow_overall_grade(self):
         self.scale('PSS-10',score=40)
         s=await self.state();self.assertEqual(s['level'],'unknown')
-        self.assertIsNotNone(s['dimensions'][3]['score'])
-        self.assertEqual(s['dimensions'][3]['level'],'unknown')
+        stress = next(item for item in s['dimensions'] if item['code'] == 'PSS-10')
+        self.assertIsNotNone(stress['score'])
+        self.assertEqual(stress['level'], 'unknown')
 
     async def test_incompatible_scale_is_not_guessed(self):
         _,sid=self.scale('PSS-10');db.execute('UPDATE screenings SET answers=? WHERE id=?',('{}',sid))
@@ -83,7 +84,9 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retained_old_alert_colours_do_not_determine_current_grade(self):
         self.scale(score=0)  # The stored historical colour is deliberately red.
-        self.assertEqual((await self.state())['level'],'green')
+        state = await self.state()
+        self.assertEqual(state['level'], 'green')
+        self.assertEqual(state['label'], '正常')
 
     async def test_retrieval_similarity_cannot_prove_low_or_high_risk(self):
         self.media(kind='image',assessment={'analysisMode':'retrieval','level':'green','conclusion':'参考积极'})

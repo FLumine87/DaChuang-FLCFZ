@@ -83,7 +83,7 @@ ROUTES = [
     # 训练数据同意开关（个人端设置页）：关闭时本人记录不进入共享训练集
     ("GET", "/api/account/training-consent", personal.get_training_consent, "user"),
     ("PUT", "/api/account/training-consent", personal.set_training_consent, "user"),
-    # 「提交时不再询问」偏好：默认关闭 = 每次都问；开启后不询问也不再提交
+    # 主动提交时是否跳过逐次确认，默认关闭。
     ("GET", "/api/account/consent-prompt", personal.get_consent_prompt, "user"),
     ("PUT", "/api/account/consent-prompt", personal.set_consent_prompt, "user"),
     # 档案关系图谱：「我的心理档案」页右侧画布的数据源（此前 404，画布因此空白）
@@ -98,7 +98,10 @@ ROUTES = [
     ("GET", "/api/admin/dashboard", admin.get_admin_dashboard, "admin"),
     ("GET", "/api/admin/work-queue", admin.get_admin_work_queue, "admin"),
     ("GET", "/api/admin/screenings", admin.get_admin_screenings, "admin"),
+    ("DELETE", "/api/admin/screenings/{screening_id}", admin.delete_admin_screening, "admin"),
     ("GET", "/api/admin/supplements", admin.get_admin_supplements, "admin"),
+    ("GET", "/api/admin/supplements/{supplement_id}/media", admin.get_admin_supplement_media, "admin"),
+    ("DELETE", "/api/admin/supplements/{supplement_id}", admin.delete_admin_supplement, "admin"),
     ("GET", "/api/admin/alerts", admin.get_admin_alerts, "admin"),
     ("GET", "/api/admin/alerts/{alert_id}", admin.get_admin_alert_detail, "admin"),
     ("PUT", "/api/admin/alerts/{alert_id}", admin.update_admin_alert, "admin"),

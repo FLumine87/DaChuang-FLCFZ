@@ -523,7 +523,7 @@ export async function submitScreening(data: {
       maxScore: data.maxScore,
     };
   }
-  /* 上传同意已在提交前的弹窗里确认过；后端仍会再校验一次 consent === true */
+  /* 调用方已确认同意或读取了账号的免确认设置。 */
   return request.post('/api/personal/screenings', { ...data, consent: true });
 }
 
@@ -589,7 +589,7 @@ export async function saveScreeningSupplement(
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     `/api/personal/screenings/${encodeURIComponent(recordId)}/supplement`,
-    supplement,
+    { ...supplement, consent: true },
   );
   return data?.report ?? null;
 }
@@ -623,6 +623,7 @@ export interface PersonalSupplement {
  * 与挂记录路径一样，返回哈希检索引擎的检索报告。
  */
 export async function saveUserSupplement(supplement: {
+  consent: true;
   analysisMode?: 'retrieval';
   retrievalToken?: string;
   kind: 'text' | 'audio' | 'image';
@@ -637,8 +638,7 @@ export async function saveUserSupplement(supplement: {
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     '/api/personal/supplements',
-    /* 上传同意在前端弹窗里问过了，到这里只可能带"同意"；后端仍会校验一次 */
-    { ...supplement, consent: true },
+    supplement,
   );
   return data?.report ?? null;
 }
@@ -996,6 +996,7 @@ export async function fetchRetrievalMedia(unitId: string): Promise<RetrievalMedi
 
 /** RAG 深度报告请求体：带上检索命中的精简信息，供大模型做检索增强分析 */
 export interface RagReportRequest {
+  audience?: 'personal_home';
   analysisMode?: 'retrieval';
   includeOriginalInput?: boolean;
   retrievalToken?: string;
@@ -1025,7 +1026,7 @@ export async function fetchRagReport<T>(payload: RagReportRequest): Promise<{ re
   }
   return request.post<{ report: T | null; mock: boolean }>(
     '/api/personal/rag-report',
-    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput },
+    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput, audience: payload.audience },
     { timeout: 90_000 },
   );
 }
@@ -1095,6 +1096,16 @@ export async function getAdminScreeningRecords(): Promise<AdminScreeningRecord[]
     return [...adminScreeningRecords];
   }
   return request.get<AdminScreeningRecord[]>('/api/admin/screenings');
+}
+
+/** 删除筛查管理里的一条筛查记录（按公开 screening_id 编码，如 SCR-XXX）。 */
+export async function deleteAdminScreeningRecord(id: string): Promise<boolean> {
+  if (USE_MOCK) {
+    await delay();
+    return true;
+  }
+  await request.del<{ deleted: number }>(`/api/admin/screenings/${encodeURIComponent(id)}`);
+  return true;
 }
 
 export async function getAdminAlerts(): Promise<AlertRecord[]> {

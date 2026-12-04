@@ -77,6 +77,22 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(latest["ai_summary"]["summary"]["overview"], "总体平稳")
         self.assertEqual(latest["trace"][-1]["tool"], "llm_group_summary")
         self.assertEqual(latest["trace"][-1]["summary"], "AI 已生成群体总结")
+        self.assertIn("覆盖 24 人", latest["rule_summary"]["screening_profile"])
+
+    async def test_saved_run_has_rule_report_when_model_unavailable(self):
+        with patch("app.services.agent_ai.group_analysis",
+                   AsyncMock(return_value={"status": "unavailable"})):
+            await service.run("demo", 90, "all", "tester")
+        status, payload = await dispatch("GET", "/api/agent-workspace", "scope=demo",
+                                         headers=self.headers())
+        self.assertEqual(status, 200)
+        run = payload["data"]["latest_run"]
+        self.assertEqual(run["ai_summary"]["status"], "unavailable")
+        report = run["rule_summary"]
+        self.assertIn("24 人、72 条", report["overview"])
+        self.assertIn("红色 2 人、橙色 4 人、黄色 6 人、绿色 12 人", report["screening_profile"])
+        self.assertIn("分数升高 8 人、持平 16 人、下降 0 人", report["screening_profile"])
+        self.assertTrue(report["anomalies"] and report["suggested_actions"] and report["limits"])
 
     async def test_filters_and_latest_run(self):
         await service.run("demo", 30, "all", "tester")
@@ -86,6 +102,8 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         empty = await service.run("demo", 7, "不存在", "tester")
         self.assertEqual(empty["latest_run"]["total"], 0)
         self.assertEqual(empty["latest_run"]["distribution"], {})
+        self.assertEqual(empty["latest_run"]["ai_summary"]["status"], "no_data")
+        self.assertNotIn("rule_summary", empty["latest_run"])
 
     async def test_task_lifecycle_persisted_to_disk(self):
         task = (await service.run("demo", 30, "all", "tester"))["tasks"][0]
@@ -146,12 +164,12 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
 
     async def test_live_records_do_not_merge_by_name(self):
-        db.execute("INSERT INTO questionnaires (id,code,name,max_score) VALUES(1,'test','test',27)")
+        questionnaire_id = db.execute("INSERT INTO questionnaires (code,name,max_score) VALUES('test','test',27)")
         for i in range(2):
             db.execute(
                 "INSERT INTO screenings(screening_id,name,questionnaire_id,score,max_score,status,screening_date) "
-                "VALUES(?, 'same-name',1,10,27,'completed',?)",
-                (f"test-{i}", f"2026-10-0{i+1}"))
+                "VALUES(?, 'same-name',?,10,27,'completed',?)",
+                (f"test-{i}", questionnaire_id, f"2026-10-0{i+1}"))
         subjects = service.compile_subjects(await service.records_for("live"))
         self.assertEqual(len(subjects), 2)
         self.assertTrue(all(s["delta"] is None for s in subjects))
@@ -218,11 +236,11 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(case["tasks"][0]["state"], "proposed")
 
     async def test_business_case_opens_and_calls_model_without_identifiers(self):
-        db.execute("INSERT INTO questionnaires (id,code,name,max_score) VALUES(1,'test','test',27)")
+        questionnaire_id = db.execute("INSERT INTO questionnaires (code,name,max_score) VALUES('test','test',27)")
         db.execute("INSERT INTO cases(id,case_id,name) VALUES(1,'CASE-TEST','test-person')")
         db.execute(
             "INSERT INTO screenings(screening_id,name,case_id,questionnaire_id,score,max_score,status,screening_date) "
-            "VALUES('SCR-TEST','test-person',1,1,10,27,'completed','2026-10-01')")
+            "VALUES('SCR-TEST','test-person',1,?,10,27,'completed','2026-10-01')", (questionnaire_id,))
         response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
             "summary": "最近一次筛查为黄色预警，需安排复核。",
             "observations": ["得分 10/27"],

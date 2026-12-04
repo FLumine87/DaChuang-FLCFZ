@@ -5,7 +5,6 @@ import RetainedWorkspace from './components/RetainedWorkspace';
 import ScrollToTop from './components/ScrollToTop';
 import ScrollHint from './components/ScrollHint';
 import Dashboard from './pages/Dashboard';
-import ReviewTasks from './pages/ReviewTasks';
 
 import DataCollection from './pages/DataCollection';
 import ScreeningRecords from './pages/ScreeningRecords';
@@ -171,7 +170,6 @@ export default function App() {
         <Route path="diary" element={<Navigate to="/personal/records" replace />} />
         {/* 账号设置：整页而不是弹窗，从顶栏头像菜单进来 */}
         <Route path="settings" element={<AccountSettings />} />
-        <Route path="reviews" element={<ReviewTasks />} />
 
         <Route path="alerts" element={<Alerts />} />
         <Route path="cases" element={<Cases />} />

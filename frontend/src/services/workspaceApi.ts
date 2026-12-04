@@ -12,19 +12,21 @@ export interface Subject {
   score: number; max_score: number; alert_level: string; date: string;
   delta: number | null; media: string[]; reasons: string[]; missing: string[]; evidence_ids: string[];
 }
+export interface GroupSummary {
+  overview: string;
+  screening_profile?: string;
+  key_findings: string[];
+  anomalies: string[];
+  department_focus: string[];
+  suggested_actions: string[];
+  limits: string[];
+}
 export interface GroupAiSummary {
   status: AiStatus;
   model?: string;
   latency_ms?: number;
   generated_at?: string | null;
-  summary?: {
-    overview: string;
-    key_findings: string[];
-    anomalies: string[];
-    department_focus: string[];
-    suggested_actions: string[];
-    limits: string[];
-  } | null;
+  summary?: GroupSummary | null;
 }
 export interface IndividualAiDraft {
   summary: string;
@@ -44,6 +46,7 @@ export interface Run {
   summary: string; limits: string[]; subjects: Subject[];
   trace: { agent: string; tool: string; status: string; at: string; summary: string; count: number }[];
   ai_summary?: GroupAiSummary;
+  rule_summary?: GroupSummary;
 }
 export interface Workspace {
   scope: Scope; latest_run: Run | null; tasks: Task[]; available_subjects: number;

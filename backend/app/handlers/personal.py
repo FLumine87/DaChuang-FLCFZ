@@ -1,7 +1,6 @@
 """个人端接口 handler（保留前端响应字段结构，async）。"""
 from datetime import datetime, timedelta
 import json
-import os
 import uuid
 
 from app.core.dates import format_dt
@@ -12,7 +11,7 @@ from app.core.security import get_password_hash, verify_password
 from app.db import database as db
 from app.services import screening_service, case_service, alert_service
 # 筛查结论由统一后端规则生成，RAG仅解释同一份证据。
-from app.engines import get_rag_engine
+from app.engines import get_hashing_engine, get_rag_engine
 from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
 from app.handlers.upload import resolve_index_media
 from app.handlers.upload import resolve_upload_path as _resolve_upload_path
@@ -189,7 +188,7 @@ async def save_screening_supplement(ctx: RequestContext, screening_id):
     kind = data.get("kind")
     if kind not in ("text", "audio", "image"):
         raise HttpError(400, "补充类型必须是 text / audio / image")
-    # 上传同意闸门：前端问过「是否同意上传」并点了同意才会带 consent=true
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次记录未保存")
     user_id = int(ctx.user["sub"])
@@ -223,7 +222,7 @@ async def save_personal_supplement(ctx: RequestContext):
     kind = data.get("kind")
     if kind not in ("text", "audio", "image"):
         raise HttpError(400, "补充类型必须是 text / audio / image")
-    # 上传同意闸门：前端问过「是否同意上传」并点了同意才会带 consent=true
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次记录未保存")
     user_id = int(ctx.user["sub"])
@@ -573,56 +572,27 @@ async def save_supplement_note(ctx: RequestContext, supplement_id: str):
 
 
 async def delete_personal_supplement(ctx: RequestContext, supplement_id: str):
-    """删除心理日记里的一条记录。
-
-    连带处理：
-      · 便签 —— 一起删掉（否则成为孤儿）；
-      · 上传的媒体文件 —— 若 url 指向 uploads 目录且解析后仍在目录内，就删文件。
-        路径校验是必须的：url 来自数据库，但一旦被污染成 ../../，直接删会出大事。
-      · 由这条记录触发出来的预警 —— **保留**。预警是独立的临床留痕，
-        删记录不该顺手抹掉"曾经报过警"这件事。
-    """
+    """删除本人采集、便签与检索副本，保留独立的预警历史。"""
     user_id = int(ctx.user["sub"])
     try:
         sid = int(supplement_id)
     except Exception:
         raise HttpError(400, "记录 ID 不正确")
 
-    row = await db.query_one_a(
-        "SELECT * FROM screening_supplements WHERE id = ? AND user_id = ?",
-        (sid, user_id))
-    if not row:
+    if not await screening_service.delete_supplement(sid, user_id=user_id):
         raise HttpError(404, "记录不存在")
-
-    # 便签
-    await db.execute_a(
-        "DELETE FROM supplement_notes WHERE supplement_id = ? AND user_id = ?", (sid, user_id))
-
-    # 媒体文件（仅当确实在 uploads 目录内）
-    url = (row.get("url") or "").strip()
-    if url.startswith("/uploads/"):
-        try:
-            root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
-            target = os.path.abspath(os.path.join(root, url[len("/uploads/"):]))
-            if target.startswith(root + os.sep) and os.path.isfile(target):
-                os.remove(target)
-        except Exception:
-            pass  # 删文件失败不影响删记录
-
-    await db.execute_a(
-        "DELETE FROM screening_supplements WHERE id = ? AND user_id = ?", (sid, user_id))
     return success_response(data={"deleted": sid})
 
 
 async def submit_personal_screening(ctx: RequestContext):
     data = ctx.body
     user_id = int(ctx.user["sub"])
-    # 上传同意闸门：前端在提交前询问「是否同意上传本次作答与记录」，
-    # 不同意就根本不会调用到这里；这里再兜一次，避免绕过前端直接调接口。
+    # 逐次确认或按账号免确认偏好同意后，提交请求仍须携带 consent=true。
     if data.get("consent") is not True:
         raise HttpError(400, "未同意上传，本次作答未保存")
     user = await db.query_one_a("SELECT name FROM users WHERE id = ?", (user_id,))
-    q = await db.query_one_a("SELECT * FROM questionnaires WHERE code = ?", (data.get("questionnaire", ""),))
+    from app.db.questionnaires import get_or_seed_questionnaire
+    q = await get_or_seed_questionnaire(data.get("questionnaire", ""))
     if not q:
         raise HttpError(400, "问卷不存在")
     answers = data.get("answers")
@@ -794,7 +764,7 @@ async def get_personal_dashboard(ctx: RequestContext):
             "WHERE (s.user_id = ? OR a.user_id = ?) AND a.level = ?", (user_id, user_id, level))
         dist[level] = row["c"] if row else 0
     warning_distribution = [
-        {"name": "稳定", "value": dist.get("green", 0), "color": "#22c55e"},
+        {"name": "正常", "value": dist.get("green", 0), "color": "#22c55e"},
         {"name": "关注", "value": dist.get("yellow", 0), "color": "#f59e0b"},
         {"name": "警告", "value": dist.get("orange", 0), "color": "#f97316"},
         {"name": "高危", "value": dist.get("red", 0), "color": "#ef4444"},
@@ -1018,7 +988,7 @@ def _hits_context(hits: list, top_n: int = 5) -> str:
     lines = []
     for rid, (sim, h) in top:
         level = str(h.get("alertLevel") or h.get("alert_level") or "green")
-        level_name = {"green": "稳定", "yellow": "关注", "orange": "警告", "red": "高危"}.get(level, level)
+        level_name = {"green": "正常", "yellow": "关注", "orange": "警告", "red": "高危"}.get(level, level)
         desc = str(h.get("summary") or h.get("text") or h.get("explain") or "").strip()[:100]
         lines.append(f"- 案例 {rid}（哈希相似度 {sim:.2f}，风险等级：{level_name}）{('：' + desc) if desc else ''}")
     return "\n".join(lines) if lines else "（本次检索没有返回命中详情）"
@@ -1033,6 +1003,7 @@ async def personal_rag_report(ctx: RequestContext):
     mock 标记如实返回，前端兜底显示规则分析并标注来源。
     """
     data = ctx.body or {}
+    personal_home = data.get("audience") == "personal_home"
     if data.get("analysisMode") == "retrieval":
         assessment, source, _, _ = await _retrieval_context(ctx)
         include_original = data.get("includeOriginalInput", True)
@@ -1043,9 +1014,18 @@ async def personal_rag_report(ctx: RequestContext):
         engine = get_rag_engine()
         await engine.initialize()
         from app.services.steward_context import personal_context
+        context = await personal_context(ctx.user['sub']) if include_original or not personal_home else ""
+        reference_texts = []
+        if any(ref["usage"] == "screening" and ref["modality"] in ("text", "audio") for ref in assessment["references"]):
+            hashing = get_hashing_engine()
+            if hasattr(hashing, "units"):
+                await hashing._ensure_initialized()
+                reference_texts = retrieval_service.reference_texts(assessment, hashing.units)
         report = await engine.generate_report({"name": "多模态检索初筛", "screening_assessment": assessment,
-            "personal_context": await personal_context(ctx.user['sub']),
+             "personal_context": context,
+             "personal_home": personal_home,
             "original_input": {"enabled": include_original, "text": original_text, "modality": source["modality"]},
+             "reference_texts": reference_texts,
             "alert_level": assessment["level"] or "unknown"})
         if isinstance(report, dict) and "risk_level" in report:
             report["riskLevel"] = report.pop("risk_level")
@@ -1079,6 +1059,7 @@ async def personal_rag_report(ctx: RequestContext):
     await rag_engine.initialize()
 
     screening_data = {"name": "本次筛查", "screening_assessment": assessment,
+        "personal_home": personal_home,
         "questionnaire": (assessment.get("scaleResult") or {}).get("code") or "尚未完成量表",
         "score": (assessment.get("scaleResult") or {}).get("score"),
         "max_score": (assessment.get("scaleResult") or {}).get("maxScore"),
@@ -1486,8 +1467,8 @@ async def update_my_avatar(ctx: RequestContext):
 # 默认关闭；关闭时该用户的记录一律不进入共享训练集
 # （判定点在 engines/hashing/engine.py::_collect_db_rows → scope_for）。
 _TRAINING_CONSENT_NOTE = (
-    "关闭时，你的筛查与记录不会进入模型训练集；"
-    "开启后，只有经管理端审核通过的内容才可能被用作训练样本，且随时可以再次关闭。"
+    "同意后，您的记录才会进入数据审核，通过审核后可用于训练。"
+    "关闭后，您的记录会从待审核列表移除。"
 )
 
 
@@ -1509,9 +1490,9 @@ async def set_training_consent(ctx: RequestContext):
     """开启 / 关闭训练数据同意。只改同意状态，不追溯已发布的历史样本。"""
     user_id = int(ctx.user["sub"])
     data = ctx.body or {}
-    if "enabled" not in data:
-        raise HttpError(400, "缺少 enabled 参数")
-    enabled = 1 if data.get("enabled") else 0
+    if not isinstance(data.get("enabled"), bool):
+        raise HttpError(400, "enabled 必须为布尔值")
+    enabled = int(data["enabled"])
     await db.execute_a(
         "UPDATE users SET training_consent = ?, "
         "training_consent_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, "
@@ -1521,32 +1502,28 @@ async def set_training_consent(ctx: RequestContext):
 
 
 # ---------------------------------------------------------------- 提交时的上传同意
-#
-# 默认每次提交（量表 / 文字 / 语音 / 图片）都问一次「是否同意上传」，
-# 不同意就不提交。用户可以在设置页把这个询问关掉 —— 关掉后不再问，
-# 也就等于"自动不提交"（不询问 ≠ 默认同意）。
 async def get_consent_prompt(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
     u = await db.query_one_a(
-        "SELECT COALESCE(consent_prompt_disabled, 0) AS disabled FROM users WHERE id = ?",
+        "SELECT submit_without_prompt FROM users WHERE id = ?",
         (user_id,))
     if not u:
         raise HttpError(404, "账号不存在")
     return success_response(data={
-        "promptDisabled": bool(u["disabled"]),
-        "note": "默认关闭（每次提交都会询问）。开启后提交时不再询问，也不会提交。",
+        "submitWithoutPrompt": bool(u["submit_without_prompt"]),
+        "note": "默认逐次确认。开启后，主动提交或选择保存检索时会跳过确认并直接保存。",
     })
 
 
 async def set_consent_prompt(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
     data = ctx.body or {}
-    if "promptDisabled" not in data:
-        raise HttpError(400, "缺少 promptDisabled 参数")
-    disabled = 1 if data.get("promptDisabled") else 0
+    enabled = data.get("submitWithoutPrompt")
+    if not isinstance(enabled, bool):
+        raise HttpError(400, "submitWithoutPrompt 必须为布尔值")
     await db.execute_a(
-        "UPDATE users SET consent_prompt_disabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (disabled, user_id))
+        "UPDATE users SET submit_without_prompt = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (int(enabled), user_id))
     return await get_consent_prompt(ctx)
 
 

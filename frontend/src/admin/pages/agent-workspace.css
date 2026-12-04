@@ -92,6 +92,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
   min-width: 155px;
 }
 .aw select,
@@ -164,7 +165,8 @@
 }
 .aw-ai-badge.generated { color: var(--color-success-600); background: var(--color-success-50); }
 .aw-ai-badge.unavailable { color: var(--color-warning-600); background: var(--color-warning-50); }
-.aw-ai-overview { margin: 0 0 14px; font-size: 13.5px; line-height: 1.9; color: var(--ink); }
+.aw-ai-overview { margin: 0 0 14px; font-size: 13.5px; line-height: 1.9; color: var(--ink); white-space: pre-line; }
+.aw-ai-subtitle { margin: 12px 0 4px; font-size: 13px; font-weight: 650; color: var(--ink); }
 .aw-ai-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; }
 .aw-ai-list h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .aw-ai-list ul { margin: 0; padding-left: 18px; }
@@ -527,15 +529,6 @@
 .aw-no-data { color: var(--muted); }
 
 .aw-toolbar select { width: 100%; min-width: 0; }
-/* 管理端数据来源固定为业务数据（真实数据），不再提供演示数据切换，用静态值占位保持工具栏对齐 */
-.aw-toolbar .aw-static {
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-  background: var(--surface-3);
-  padding: 9px 12px;
-  color: var(--ink);
-  font-size: 13px;
-}
 .aw-search { max-width: 100%; }
 .aw-search input { min-width: 0; width: 100%; }
 .aw-individual {
@@ -564,7 +557,7 @@
   .aw-heading { align-items: flex-start; flex-direction: column; gap: 14px; }
   .aw-summary-grid { grid-template-columns: 1fr; }
   .aw-toolbar { flex-wrap: wrap; }
-  .aw-toolbar label { flex: 1; min-width: 130px; }
+  .aw-toolbar label { min-width: 130px; }
   .aw-save { display: none; }
   .aw-tabs { gap: 20px; }
   .aw-list-heading { align-items: flex-start; flex-direction: column; }

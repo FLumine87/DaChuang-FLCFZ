@@ -7,17 +7,19 @@ import { Activity, ArrowRight, Bell, Check, ChevronRight, ClipboardCheck, FileTe
 import { analyseCase, loadCase, loadWorkspace, saveTask, startRun, type CaseDetail, type Scope,
   type Subject, type Task, type Workspace } from '../../services/workspaceApi';
 import { USE_MOCK } from '../../services/http';
+import { riskLabels } from '../../services/riskSummary';
 import RiskSummaryCard from '../../components/RiskSummaryCard';
 import OfflineBackendNotice from '../components/OfflineBackendNotice';
 import AdminAlerts from './AdminAlerts';
 import './agent-workspace.css';
 
-const levels: Record<string, string> = { red: '需及时安全复核', orange: '建议人工复核', yellow: '需要关注', green: '现有记录未提示明显关注信号', unknown:'待评估' };
+const levels: Record<string, string> = { red: riskLabels.red, orange: riskLabels.orange, yellow: riskLabels.yellow, green: riskLabels.green, unknown: riskLabels.unknown };
 const states: Record<string, string> = { proposed: '待审核', confirmed: '已分配', modified: '已调整', completed: '已完成', rejected: '已拒绝' };
 const actions: Record<string, string> = { confirm: '确认并分配', modify: '修改并分配', reject: '拒绝草案', complete: '完成任务', followup: '记录随访' };
 const aiLabels: Record<string, string> = {
   generated: 'AI 已生成', disabled: '模型未开启', not_configured: '未配置密钥',
   unavailable: 'AI 暂不可用', live_rules: '仅规则', no_data: '窗口无数据',
+  rules: '规则生成',
 };
 function AiBadge({ status }: { status?: string }) {
   const key = status || 'unavailable';
@@ -77,6 +79,10 @@ export default function AgentWorkspaceV2() {
   const detailGeneration = useRef(0);
   const dialogOrigin = useRef<HTMLElement | null>(null);
   const run = workspace?.latest_run;
+  const aiReport = run?.ai_summary?.status === 'generated' ? run.ai_summary.summary : null;
+  const groupReport = aiReport || run?.rule_summary;
+  const screeningProfile = aiReport?.screening_profile || run?.rule_summary?.screening_profile;
+  const groupReportTitle = aiReport ? 'AI 群体研判报告' : '群体研判报告';
   const caseDraft = detail?.assessment?.model_draft;
   /* 时间线合并量表筛查与多模态采集：只靠 detail.history 会漏掉文本/语音/图片。 */
   const caseTimeline = detail
@@ -194,9 +200,8 @@ export default function AgentWorkspaceV2() {
 
   return <div className="aw">
     {showWorkflow && <>
-    <div className="aw-heading"><span className="aw-mode"><span />{workspace?.model_available ? '业务数据 · AI 辅助研判' : '业务数据 · 规则研判'}</span></div>
+    <div className="aw-heading"><span className="aw-mode"><span />{workspace?.model_available ? 'AI 辅助研判' : '规则研判'}</span></div>
     <div className="aw-toolbar">
-      <label>数据来源<span className="aw-static">业务数据</span></label>
       <label>观察窗口<select disabled={busy} value={days} onChange={e => setDays(Number(e.target.value))}><option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option></select></label>
       <label>院系范围<select disabled={busy} value={department} onChange={e => setDepartment(e.target.value)}><option value="all">全部院系</option>{(workspace?.departments || []).map(d => <option key={d}>{d}</option>)}</select></label>
       <button className="aw-primary" disabled={busy || loading} onClick={() => void analyse()}>{busy ? <Loader2 className="aw-spin" size={16} /> : <Play size={16} />} {busy ? '正在运行工具与生成任务…' : '启动群体研判'}</button>
@@ -227,26 +232,35 @@ export default function AgentWorkspaceV2() {
             <small>{run.unlinked_count ? `${run.unlinked_count} 条记录缺少案例关联` : '当前范围内的对象已有稳定关联'}</small>
           </section>
         </div>
-        {run.ai_summary && <section className="aw-ai" aria-label="AI 群体研判">
+        {(run.ai_summary || groupReport) && <section className="aw-ai" aria-label={groupReportTitle}>
           <div className="aw-ai-head">
-            <h3><Sparkles size={16} /> AI 群体研判</h3>
-            <AiBadge status={run.ai_summary.status} />
+            <h3><Sparkles size={16} /> {groupReportTitle}</h3>
+            <AiBadge status={!aiReport && groupReport ? 'rules' : run.ai_summary?.status} />
           </div>
-          {run.ai_summary.status === 'generated' && run.ai_summary.summary ? <>
-            <p className="aw-ai-overview">{run.ai_summary.summary.overview}</p>
+          {groupReport ? <>
+            {aiReport && <p className="aw-ai-meta">本次运行覆盖 {run.total} 位对象、{run.records} 条已完成筛查。报告生成于 {date(run.ai_summary?.generated_at || run.created_at)}。</p>}
+            <h4 className="aw-ai-subtitle">总体观察</h4>
+            <p className="aw-ai-overview">{groupReport.overview}</p>
+            {screeningProfile && <>
+              <h4 className="aw-ai-subtitle">群体筛查特征{aiReport && !aiReport.screening_profile ? '（规则统计）' : ''}</h4>
+              <p className="aw-ai-overview">{screeningProfile}</p>
+            </>}
             <div className="aw-ai-grid">
-              <AiList title="关键发现" items={run.ai_summary.summary.key_findings} />
-              <AiList title="异常提示" items={run.ai_summary.summary.anomalies} empty="未发现异常" />
-              <AiList title="院系关注" items={run.ai_summary.summary.department_focus} empty="暂无院系级关注点" />
-              <AiList title="管理建议" items={run.ai_summary.summary.suggested_actions} />
+              <AiList title="数据要点" items={groupReport.key_findings} />
+              <AiList title="待核查线索" items={groupReport.anomalies} empty="暂无待核查线索" />
+              {(aiReport || groupReport.department_focus.length > 0) && <AiList title="院系关注" items={groupReport.department_focus} empty="暂无院系级关注点" />}
+              <AiList title="管理建议" items={groupReport.suggested_actions} />
             </div>
-            {!!run.ai_summary.summary.limits.length && <p className="aw-ai-note">数据局限：{run.ai_summary.summary.limits.join('；')}</p>}
-            <p className="aw-ai-meta">{run.ai_summary.model || 'DeepSeek'} · {run.ai_summary.latency_ms ?? 0}ms · 仅供管理参考</p>
+            {!!groupReport.limits.length && <p className="aw-ai-note"><strong>数据局限</strong> {groupReport.limits.join(' ')}</p>}
+            <p className="aw-ai-meta">
+              {!aiReport && run.ai_summary?.status && `${aiLabels[run.ai_summary.status]}。 `}
+              报告基于本次运行时的数据，可供工作人员安排复核。
+            </p>
           </> : <p className="aw-ai-note">
-            {run.ai_summary.status === 'no_data'
+            {run.ai_summary?.status === 'no_data'
               ? `当前观察窗口内没有已完成筛查${workspace?.latest_screening_date ? `（最近一条：${workspace.latest_screening_date.slice(0, 10)}）` : ''}，未调用 AI。`
               : '模型未开启或暂不可用，本次仅展示规则统计。'}
-            {run.ai_summary.status === 'no_data' && <button className="aw-link" onClick={() => void analyse(90)}>改用最近 90 天重新研判</button>}
+            {run.ai_summary?.status === 'no_data' && run.days < 90 && <button type="button" className="aw-link" onClick={() => void analyse(90)}>改用最近 90 天重新研判</button>}
           </p>}
         </section>}
         <section className="aw-list"><div className="aw-list-heading"><div><h3>重点复核名单 <span>{run.priority_count}</span></h3><p>按已有预警等级和同量表变化排序，点击进入个人档案。</p></div><label className="aw-search"><Search size={16} /><input aria-label="搜索案例或院系" placeholder="搜索案例或院系" value={keyword} onChange={e => setKeyword(e.target.value)} /></label></div>

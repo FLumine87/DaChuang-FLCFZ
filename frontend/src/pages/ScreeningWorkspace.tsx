@@ -433,7 +433,7 @@ export default function ScreeningWorkspace() {
               <option value="red">危险</option>
               <option value="orange">警告</option>
               <option value="yellow">关注</option>
-              <option value="green">稳定</option>
+              <option value="green">正常</option>
             </select>
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
           </div>

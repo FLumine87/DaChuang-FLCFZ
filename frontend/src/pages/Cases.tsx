@@ -47,7 +47,7 @@ function earliestDate(dates: (string | undefined)[]): string {
 }
 
 const LEVEL_TEXT: Record<string, string> = {
-  green: '稳定',
+  green: '正常',
   yellow: '关注',
   orange: '警告',
   red: '高危',

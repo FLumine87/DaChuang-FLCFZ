@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
-/* 深色模式采用 class 策略：由 AppShell 在 <html> 上切换 .dark，
-   用户的显式选择优先于系统偏好，刷新后保持不变。 */
+/* ThemeProvider 在 <html> 上切换 .dark，供全站共用深色主题。 */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* TailAdmin Free design tokens. See THIRD_PARTY_NOTICES.md. */
@@ -506,13 +505,11 @@ html.theme-switching *::after {
   .app-content:has(.workspace-view[data-workspace-active="true"] > .chat-fullheight) {
     display: flex;
     flex-direction: column;
-    /* 顶栏高度走 --topbar-height（4rem），再留 24px 让输入框不贴视口最底边
-       （main 自带 32px padding，合计离底约 56px） */
-    min-height: calc(100dvh - var(--topbar-height, 4rem) - 24px);
+    height: max(34rem, calc(100dvh - var(--topbar-height, 4rem)));
   }
-  .app-content:has(.workspace-view[data-workspace-active="true"] > .chat-fullheight) .page-body,
+  .app-content:has(.workspace-view[data-workspace-active="true"] > .chat-fullheight) > .page-body,
   .workspace-view[data-workspace-active="true"]:has(> .chat-fullheight) {
-    flex: 1 0 auto;
+    flex: 1 1 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -873,7 +870,7 @@ h1.text-3xl {
 @media (min-width: 1180px) {
   .dashboard-hero {
     grid-template-columns: minmax(0, 1fr) clamp(20rem, 26vw, 26.875rem);
-    height: clamp(28rem, 59svh, 36rem);
+    height: max(36rem, calc(100svh - var(--topbar-height, 4rem) - 8rem));
   }
   .dashboard-hero > .action-plan-card {
     align-self: stretch;
