@@ -810,6 +810,11 @@ html.theme-switching *::after {
    必须写在 @layer 之外 —— 元素上有 Tailwind 的 flex 工具类，
    层级低于 utilities 的规则压不过它。
    ========================================================================== */
+/* 安全区取值：默认取设备真实内边距；截图/调试时可覆盖 --safe-top 模拟刘海 */
+.app-shell {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
 .app-shell[data-collapsed="true"] .sidebar-group-title {
   display: none;
 }
@@ -2754,4 +2759,62 @@ html:not(.app-booted) .page-enter {
   .plan-task-completing, .plan-task-completing .plan-task-title { animation: none; }
   .plan-task-completing .plan-task-title { background-size: 100% 1.5px; }
   .plan-confetti { display: none; }
+}
+
+/* ==========================================================================
+   手机安全区：状态栏 / 灵动岛 / 挖孔摄像头 / 底部手势条
+   —— 必须写在 @layer 之外：顶栏的高度由 Tailwind 的 h-16（utilities 层）给出，
+      层内规则即使特异性更高也赢不了层外的层序，实测顶栏纹丝不动。
+   —— 工作台整页滚动，顶栏是 sticky、抽屉是 fixed，两者都要各自让开顶部安全区，
+      否则按钮和标题会被压在状态栏与摄像头下面（真机截图实测：抽屉首行品牌、
+      顶栏菜单/头像全部落在状态栏高度内）。底部同理，给手势条留出位置。
+   ========================================================================== */
+@media (max-width: 1023px) {
+  .app-shell .app-sidebar {
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  /* 顶栏仍然吸在屏幕最上方，内容只让开安全区、不再整条往下压：
+     原来写成 4rem + 安全区，控件在 111px 里垂直居中，看着离刘海太远。
+     现在内容区高度固定 2.75rem（44px，够 38px 的圆角按钮），
+     控件贴着安全区下沿、落在刘海两侧，不再留一条空白带。 */
+  .app-shell .app-frame > header.nav-blur {
+    height: calc(2.75rem + var(--safe-top));
+    padding-top: var(--safe-top);
+  }
+
+  .app-shell .app-content {
+    padding-bottom: calc(20px + var(--safe-bottom));
+  }
+}
+
+/* ==========================================================================
+   个人首页：手机上把「英雄区」压紧，让「今日行动计划」在第一屏就露出来
+   —— 桌面是「左英雄区 + 右计划栏」同屏；手机照同样的逻辑（状态概览 + 今天要做的事
+      一块儿看），所以这里只压缩留白与字号，顺序不动（英雄区 → 计划 → 检测结果）。
+   ========================================================================== */
+@media (max-width: 639px) {
+  .dashboard-hero .dash-hero-title {
+    font-size: 1.75rem; /* 32 → 28px */
+    line-height: 1.22;
+  }
+
+  /* 标题下面那段"近期的检测结果…"：行高 32 → 24，省出约 16px */
+  .dashboard-hero header p:last-child {
+    line-height: 1.6;
+    font-size: 15px;
+  }
+
+  /* 两个动作卡与计划卡之间的上边距收一档 */
+  .dashboard-hero > div > .flex.rounded-2xl,
+  .dashboard-hero .action-stack {
+    margin-top: 0.75rem;
+  }
+
+  /* 计划卡内边距略收，首屏能多露出待办内容 */
+  .dashboard-hero .action-plan-card {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
 }

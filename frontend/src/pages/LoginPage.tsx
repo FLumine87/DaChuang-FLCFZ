@@ -4,10 +4,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { navigateWithTransition } from "../utils/viewTransition";
 import { readDemoPreset } from "../demoPreset";
 import {
+  Activity,
   ArrowLeft,
+  ArrowRight,
   Check,
   Eye,
   EyeOff,
+  House,
   Loader2,
   Lock,
   Moon,
@@ -19,11 +22,13 @@ import BrandLogo from "../components/BrandLogo";
 import Aurora from "../components/Aurora";
 import CaptchaField from "../components/CaptchaField";
 import { apiLogin, apiRegister } from "../services/mockApi";
-import { isOfflineDemo } from "../services/http";
+import { USE_MOCK, isOfflineDemo } from "../services/http";
 import { captchaImageSrc, fetchCaptcha, isDemoLoginName } from "../services/captcha";
 import { adminDemo } from "../auth/demoCredentials";
 import { saveDisplayName, saveSessionToken } from "../auth/session";
 import { resolveEntryPath } from "../auth/entryPath";
+import { useClientMode } from "../mobile/clientMode";
+import "../mobile/mobile-landing.css";
 
 type AuthTab = "login" | "register";
 type Panel = "user" | "admin";
@@ -101,6 +106,18 @@ export default function LoginPage() {
   const loadCaptcha = useCallback(async (account: string) => {
     setCaptchaLoading(true);
     setCaptchaError("");
+    /* 离线演示（APK 内不带后端）拿不到验证码图，后端登录也不校验验证码：
+       直接标成「已填写」并置为不可用，避免用户对着一个看不到的图输入。 */
+    if (USE_MOCK) {
+      setCaptchaId("");
+      setCaptchaSvg("");
+      setCaptchaCode("DEMO");
+      setCaptchaError("");
+      setCaptchaUnavailable(true);
+      setCaptchaLoading(false);
+      return;
+    }
+
     try {
       const payload = await fetchCaptcha(account);
       setCaptchaId(payload.id);
@@ -203,7 +220,253 @@ export default function LoginPage() {
     }
   };
 
+  /* 验证码控件：离线演示拿不到图时不再渲染输入框，直接显示已填写 */
+  const captchaField = captchaUnavailable ? (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-[13px] text-slate-500">
+      <span>验证码</span>
+      <span className="text-[12.5px] font-medium text-success-600">已自动填写 · 离线演示</span>
+    </div>
+  ) : (
+    <CaptchaField
+      imageSrc={captchaSvg ? captchaImageSrc(captchaSvg) : null}
+      code={captchaCode}
+      onCodeChange={setCaptchaCode}
+      onRefresh={() => void loadCaptcha(username)}
+      loading={captchaLoading}
+      error={captchaError}
+      autoFilled={demoAccount && !!captchaCode && !captchaError}
+    />
+  );
+
   /* ==================== 四、视图 ==================== */
+  const clientMode = useClientMode();
+
+  /* 手机端：独立的一屏布局 —— 顶栏（品牌 + 主页 + 主题）+ 单张卡片。
+     表单、验证码、注册校验、账号预填、错误提示、角色跳转全部复用下面的同一套状态与处理函数，
+     这里只换排版；卡片在矮屏/系统大字号下自身可滚动，保证提交按钮始终可达。 */
+  if (clientMode === "mobile") {
+    const heading = isAdmin
+      ? "管理员登录"
+      : isRegister
+        ? "创建个人账号"
+        : "关注状态 · 看见变化";
+    const subtitle = isAdmin
+      ? "咨询师与管理人员入口，用于预警研判、个案跟踪与数据维护。"
+      : isRegister
+        ? "建立属于您的健康档案，开始持续记录。"
+        : "登录后可查看筛查记录、状态趋势与评估报告。";
+
+    return (
+      <div className="mi-page mi-login">
+        <Aurora variant="calm" />
+
+        <header className="mi-bar">
+          <div className="mi-brand">
+            <span className="mi-mark">
+              <Activity aria-hidden="true" />
+            </span>
+            <span>心理筛查预警</span>
+            <span className="mi-brand-page">登录</span>
+          </div>
+
+          <div className="mi-actions">
+            <button
+              type="button"
+              className="mi-frame-button"
+              onClick={() => navigateWithTransition(navigate, "/")}
+              aria-label="返回主页"
+            >
+              <House aria-hidden="true" />
+              <span>主页</span>
+            </button>
+            <span className="mi-action-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="mi-frame-button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+              title={theme === "dark" ? "浅色模式" : "深色模式"}
+            >
+              {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+            </button>
+          </div>
+        </header>
+
+        <div className="mi-login-body">
+          <div className="mi-login-card">
+            <h1 className="mi-login-title">{heading}</h1>
+            <p className="mi-login-sub">{subtitle}</p>
+
+            {isOfflineDemo() && (
+              <p className="mi-login-note">
+                后端暂时连不上，当前使用<strong>离线演示数据</strong>（只保存在这台设备）。
+              </p>
+            )}
+
+            {!isAdmin && (
+              <div className="mi-login-tabs" role="tablist" aria-label="登录或注册">
+                {(["login", "register"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === value}
+                    onClick={() => switchTab(value)}
+                  >
+                    {value === "login" ? "登录" : "注册"}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <form
+              className="mi-login-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!loading) void (isRegister ? handleRegister() : handleLogin());
+              }}
+            >
+              <label className="mi-field">
+                <span>{isAdmin ? "管理员账号" : "用户名"}</span>
+                <input
+                  id="mi-username"
+                  autoComplete="username"
+                  required
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder={isAdmin ? "请输入管理员账号" : "请输入用户名"}
+                  className="mi-input"
+                />
+              </label>
+
+              {isRegister && (
+                <label className="mi-field">
+                  <span>姓名</span>
+                  <input
+                    id="mi-name"
+                    autoComplete="name"
+                    required
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="请输入姓名"
+                    className="mi-input"
+                  />
+                </label>
+              )}
+
+              <label className="mi-field">
+                <span className="mi-field-head">
+                  密码
+                  {isRegister && password && <em className={strength.color}>{strength.label}</em>}
+                </span>
+                <span className="mi-field-wrap">
+                  <input
+                    id="mi-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={isRegister ? "new-password" : "current-password"}
+                    required
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="请输入密码"
+                    className="mi-input mi-input-eye"
+                  />
+                  <button
+                    type="button"
+                    className="mi-eye"
+                    aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                    onClick={() => setShowPassword(!showPassword)}
+                  >
+                    {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  </button>
+                </span>
+              </label>
+
+              {isRegister && (
+                <label className="mi-field">
+                  <span>确认密码</span>
+                  <input
+                    id="mi-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    placeholder="请再次输入密码"
+                    className="mi-input"
+                  />
+                </label>
+              )}
+
+              {needCaptcha && captchaField}
+
+              <div className="mi-login-row">
+                <label className="mi-remember">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                  />
+                  {isAdmin ? "在本机保持登录" : "记住我"}
+                </label>
+                <span className="mi-secure">
+                  <Check aria-hidden="true" />
+                  安全登录
+                </span>
+              </div>
+
+              {error && (
+                <p role="alert" className="mi-alert mi-alert-error">
+                  {error}
+                </p>
+              )}
+              {message && (
+                <p role="status" className="mi-alert mi-alert-ok">
+                  {message}
+                </p>
+              )}
+
+              <button type="submit" className="mi-submit" disabled={loading}>
+                {loading ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : isAdmin ? (
+                  <ShieldCheck aria-hidden="true" />
+                ) : isRegister ? (
+                  <UserPlus aria-hidden="true" />
+                ) : (
+                  <Lock aria-hidden="true" />
+                )}
+                {loading ? "处理中…" : isAdmin ? "进入管理端" : isRegister ? "创建个人账号" : "登录并进入系统"}
+              </button>
+            </form>
+
+            <button type="button" className="mi-demo" onClick={fillDemo}>
+              <span>{isAdmin ? "管理端演示账号" : "演示账号"}</span>
+              <span className="mi-demo-fill">
+                点击填入
+                <ArrowRight aria-hidden="true" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="mi-admin-link"
+              onClick={() => switchPanel(isAdmin ? "user" : "admin")}
+              aria-pressed={isAdmin}
+            >
+              <ShieldCheck aria-hidden="true" />
+              {isAdmin ? "返回用户登录" : "管理员 / 咨询师入口"}
+            </button>
+
+            <p className="mi-login-foot">
+              <ShieldCheck aria-hidden="true" />
+              <span>记录仅用于心理健康评估与服务支持，高风险进入人工复核。</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-enter auth-snap min-h-screen bg-page text-slate-800 lg:h-[100svh] lg:min-h-0 lg:overflow-hidden">
       {/* 顶栏：只留品牌与返回主页，与主页顶栏同高（4rem） */}
@@ -394,17 +657,7 @@ export default function LoginPage() {
                   )}
                 </div>
 
-                {needCaptcha && (
-                  <CaptchaField
-                    imageSrc={captchaSvg ? captchaImageSrc(captchaSvg) : null}
-                    code={captchaCode}
-                    onCodeChange={setCaptchaCode}
-                    onRefresh={() => void loadCaptcha(username)}
-                    loading={captchaLoading}
-                    error={captchaError}
-                    autoFilled={demoAccount && !!captchaCode && !captchaError}
-                  />
-                )}
+                {needCaptcha && captchaField}
 
                 <label className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-600">
                   <input

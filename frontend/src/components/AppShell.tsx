@@ -531,7 +531,11 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             </span>
           </div>
           <NotificationBell />
-          <div className="flex min-w-0 flex-1 justify-center px-1">
+          {/* 页面搜索：手机上整块隐藏。
+              窄屏里它被夹在「铃铛 / 头像 / 主题」之间，宽度只剩一百来像素，
+              输入框和右侧控件在灵动岛两侧互相挤压；桌面上仍然完整可用。
+              移动端找页面改走抽屉里的导航（分组 + 页面名已经足够）。 */}
+          <div className="hidden min-w-0 flex-1 justify-center px-1 lg:flex">
             <div className="relative w-full max-w-xs" ref={searchContainerRef}>
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <input
@@ -596,7 +600,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                 )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <div className="relative" ref={profileRef}>
               <button
                 onClick={() => setProfileOpen(!profileOpen)}

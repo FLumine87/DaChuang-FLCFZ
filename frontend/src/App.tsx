@@ -23,6 +23,9 @@ import AdminRetrieval from './admin/pages/AdminRetrieval';
 import AdminCases from './admin/pages/AdminCases';
 import AdminAgentWorkspace from './admin/pages/AgentWorkspaceV2';
 import LandingPage from './pages/LandingPage';
+import MobileHome from './mobile/MobileHome';
+import MobileIntroPage from './mobile/MobileIntroPage';
+import { useClientMode } from './mobile/clientMode';
 import LoginPage from './pages/LoginPage';
 import WelcomePage from './pages/WelcomePage';
 import FirstRunQuestionnaire from './pages/first/FirstRunQuestionnaire';
@@ -94,6 +97,11 @@ function LegacyAdminAlertRedirect() {
 }
 
 export default function App() {
+  /* 登录前的宣传页按客户端分派：手机走一屏首页 + 独立五章介绍，
+     桌面仍用原来的长页 LandingPage。判定只在加载时做一次（见 clientMode.ts），
+     所以拖动窗口或横竖屏切换不会把正在读的页面换成另一套布局。 */
+  const clientMode = useClientMode();
+
   return (
     <Suspense fallback={<RouteFallback />}>
     {/* 路由切换即滚回顶部：单页应用不会自动复位滚动位置，
@@ -104,7 +112,15 @@ export default function App() {
     {/* 「下面还有内容」的底部提醒，仅手机端显示；滚到底自动消失 */}
     <ScrollHint />
     <Routes>
-      <Route path="/" element={<LandingPage />} />
+      <Route
+        path="/"
+        element={clientMode === 'mobile' ? <MobileHome /> : <LandingPage />}
+      />
+      {/* 「了解平台」五章：只有手机端有独立页面；桌面把 /intro 收回主页长页 */}
+      <Route
+        path="/intro"
+        element={clientMode === 'mobile' ? <MobileIntroPage /> : <Navigate to="/" replace />}
+      />
       <Route path="/login" element={<LoginPage />} />
       {/* 旧地址兼容：原 /auth 是「介绍 + 登录」合页，现统一到登录页 */}
       <Route path="/auth" element={<Navigate to="/login" replace />} />
