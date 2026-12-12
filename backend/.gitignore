@@ -85,3 +85,7 @@ backup_*.db
 # 或用 backend/scripts/quantize_speech_model.py 生成 INT8 量化版（约 90 MB）。
 models/emotion2vec_plus_base.onnx
 models/emotion2vec_plus_base_int8.onnx
+
+# emotion2vec 的分类头与语料级中心向量：都随模型/语料一起分发，不入库
+models/emotion2vec_head.json
+models/audio_feature_center.npy
