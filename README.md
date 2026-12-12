@@ -395,6 +395,8 @@ docker compose up -d
 | [docs/PRD.md](./docs/PRD.md) | 产品需求 |
 | [docs/API.md](./docs/API.md) | 接口说明 |
 | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | 本地 / Docker / 生产部署 |
+| [docs/部署与模型准备.md](./docs/部署与模型准备.md) | **服务器要带哪些文件、各模型体积、换特征后端后的重建步骤、部署自检清单** |
+| [docs/增量学习与旧码锚定_设计.md](./docs/增量学习与旧码锚定_设计.md) | 增量训练 + 旧码锚定 + backward 一致性体检的设计（让 MMPsy / 微博这类弱配对数据可用） |
 | [DEVELOP.md](./DEVELOP.md) | 长期开发记录、决策与部署迁移 |
 | [README-个人端部署指南.md](./README-个人端部署指南.md) | 个人端 Agent 部署 |
 | [演示用户README.md](./演示用户README.md) | 演示账号与数据 |

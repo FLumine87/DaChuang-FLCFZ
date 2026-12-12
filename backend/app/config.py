@@ -123,6 +123,12 @@ class Settings:
     # ★ 切换后端必须重建索引（查询码与库码需同源），语料里的图像特征
     #   也要用 scripts/refresh_corpus_media_features.py 刷新，否则不可复现。
     HASHING_IMAGE_FEATURE: str = "cnn"
+
+    # 语音特征后端：mfcc = 64 维手工统计量（默认，零依赖）；
+    # emotion2vec = 768 维深度情绪表征（需先跑 scripts/download_speech_model.py）。
+    # 换后端必须重建索引（码的来源变了），语料里的特征也要用
+    # scripts/refresh_audio_features.py 刷新。
+    HASHING_AUDIO_FEATURE: str = "mfcc"
     # 无标签窗口的表权重下限：覆盖率 0 时打这个折扣，避免无监督模型与有监督同权
     HASHING_LABEL_COVERAGE_FLOOR: float = 0.55
     # 混合视图（未指定结果模态）是否按模态轮转交错排序：

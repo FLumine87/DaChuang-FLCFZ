@@ -1308,6 +1308,40 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
     # ------------------------- 接口实现 -------------------------
 
+    def _audio_backend_for_query(self) -> str:
+        """查询侧音频后端：按**库端实际存在的 audio 通道维度**决定。
+
+        ★ 必须这样选，不能只看 config：
+          语料库可能是用 emotion2vec(768 维) 刷的，而 config 默认仍是
+          mfcc(64 维) → 查询抽 64 维、库端 768 维 → 维度不匹配 →
+          _resolve_channels 找不到通道 → **静默退回文本编码器**，
+          「音搜音」实际变成拿文件路径当文本查，精度直接掉到 0
+          （实测九格里 音搜音=0.0000 而 文搜音=0.4144，就是这个错配）。
+        """
+        want = set()
+        for k in (self.model.W or {}):
+            if k.startswith("audio@"):
+                try:
+                    want.add(int(k.split("@")[1]))
+                except ValueError:
+                    pass
+        cfg = str(getattr(settings, "HASHING_AUDIO_FEATURE", "mfcc")).lower()
+        if not want:
+            return cfg
+        # 维度 → 后端
+        by_dim = {64: "mfcc", 768: "emotion2vec"}
+        pick = None
+        for dim, backend in by_dim.items():
+            if dim in want:
+                if pick is None:
+                    pick = backend
+        if pick and pick != cfg:
+            logger.warning(
+                "查询侧音频后端(%s)与库端通道维度 %s 不一致，改用 %s（%d 维）"
+                "——否则查询码与库码不同源，检索结果无意义。",
+                cfg, sorted(want), pick, [d for d, b in by_dim.items() if b == pick][0])
+        return pick or cfg
+
     def _extract_query_features(self, data: Any, modality: str,
                                 media_path: Optional[str] = None) -> Dict[str, List[float]]:
         """查询编码：只使用查询模态自己的编码器（跨模态靠训练学出的共享码空间）。
@@ -1339,7 +1373,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             f = (((self._cnn_image_feature(src) or RF.image_feature(src))
                   if str(settings.HASHING_IMAGE_FEATURE).lower() == "cnn"
                   else RF.image_feature(src)) if modality == "image" and src
-                 else RF.audio_feature(src) if modality == "audio" and src else None)
+                 else RF.audio_feature(src, self._audio_backend_for_query())
+                      if modality == "audio" and src else None)
             if f:
                 ch = self._resolve_channels(self.model.W or {}, modality, len(f))
                 if ch:
