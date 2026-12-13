@@ -62,6 +62,11 @@ class Settings:
     HASHING_DATA_DIR: str = "./data/hashing"
     HASHING_CODE_LENGTH: int = 64          # 哈希码位长
     HASHING_LAMBDA_S: float = 0.6          # 语义监督项权重
+
+    # 训练抽样方式：deterministic（默认，均匀间隔取样，同输入必得同结果）
+    # / random（旧行为，随机抽子集 —— 会让换一个随机种子等于换一个实验条件，
+    #   实测同语料同代码能差 6 个点，配置对比被噪声淹没）
+    HASHING_TRAIN_SAMPLING: str = "deterministic"
     HASHING_BAND_BITS: int = 8             # 位带宽度（K=64 → 8 张位带表）
     HASHING_PROBE_BITS: int = 2            # 位带内可翻转比特数：保证半径 = 8×2 = 16 位内不漏召回
     # 时间窗表"语义一致性"下限，低于则不再参与探测。

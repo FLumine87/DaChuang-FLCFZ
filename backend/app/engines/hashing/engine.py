@@ -121,6 +121,39 @@ def _loads(raw, default=None):
         return default if default is not None else []
 
 
+
+def _deterministic_pick(items, cap):
+    """确定性取样：按原顺序均匀间隔取 cap 个。
+
+    ★ 为什么不用 random.sample：
+      训练时随机抽子集会让「换一个随机种子」变成「换一个实验条件」，
+      同一份语料同一套代码能差 6 个点（σ≈0.016），任何配置对比都被噪声淹没。
+      实测已排除其他猜测：评测查询集是固定的；把每窗训练上限从 150 提到 500
+      后 σ 反而更大；engine 里除 random.sample 外没有 np.random 初始化。
+
+    ★ 为什么不用「取前 cap 个」：
+      语料按数据集聚在一起，取前 N 条会偏向排在前面的数据集。
+      均匀间隔取样跨整个列表分布，确定性且有代表性。
+    """
+    n = len(items)
+    if cap is None or cap >= n or cap <= 0:
+        return list(items)
+    step = n / float(cap)
+    return [items[int(i * step)] for i in range(cap)]
+
+
+def _train_pick(items, cap):
+    """按配置选择抽样方式：默认确定性；HASHING_TRAIN_SAMPLING=random 时用旧的随机抽样。"""
+    try:
+        from app.config import settings
+        mode = str(getattr(settings, "HASHING_TRAIN_SAMPLING", "deterministic")).lower()
+    except Exception:
+        mode = "deterministic"
+    if mode == "random":
+        return random.sample(items, min(cap, len(items)))
+    return _deterministic_pick(items, cap)
+
+
 class DynamicCrossModalHashingEngine(HashingEngineInterface):
     def __init__(self):
         self._initialized = False
@@ -790,7 +823,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         allowed = int(len(labeled) * (1 - ratio) / ratio)
         if len(unlabeled) <= allowed:
             return records
-        keep = random.sample(unlabeled, min(allowed, len(unlabeled)))
+        keep = _train_pick(unlabeled, allowed)
         return labeled + keep
 
     def _train(self, records: List[Dict]) -> bool:
@@ -1119,7 +1152,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
         # 全局兜底模型（窗口模型缺失时使用）
         sample_ids = (rec_ids if len(rec_ids) <= self._train_cap
-                      else random.sample(rec_ids, self._train_cap))
+                      else _train_pick(rec_ids, self._train_cap))
         train_records = [r for r in (_train_record(rid) for rid in sample_ids) if r]
         if not self._train(train_records):
             return False
@@ -1131,7 +1164,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             per_window.setdefault(int(w or 0), []).append(rid)
         cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
         for w, ids in sorted(per_window.items()):
-            pick = ids if len(ids) <= cap else random.sample(ids, cap)
+            pick = ids if len(ids) <= cap else _train_pick(ids, cap)
             recs = [r for r in (_train_record(rid) for rid in pick) if r]
             if len(recs) >= 8:
                 self._train_window(w, recs)
@@ -1165,7 +1198,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
     def _seed_from_rows(self, rows: List[Dict]) -> bool:
         sample = (rows if len(rows) <= self._train_cap
-                  else random.sample(rows, self._train_cap))
+                  else _train_pick(rows, self._train_cap))
         if not self._train([{"record_id": r["id"],
                              "views": {"text": r.get("summary") or ""},
                              "tags": r.get("tags") or []} for r in sample]):
@@ -2064,7 +2097,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                                           "reason": f"样本不足（{len(recs)} 条，且无可借窗口）"})
                 continue
             cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
-            pick = recs if len(recs) <= cap else random.sample(recs, cap)
+            pick = recs if len(recs) <= cap else _train_pick(recs, cap)
             if not self._train_window(window, pick):
                 result["skipped"].append({"window": window, "reason": "训练失败"})
                 continue
@@ -2351,7 +2384,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         if not rec_ids:
             return False
         sample_ids = (rec_ids if len(rec_ids) <= self._train_cap
-                      else random.sample(rec_ids, self._train_cap))
+                      else _train_pick(rec_ids, self._train_cap))
 
         def _rec_of(rid: str) -> Optional[Dict]:
             views = {m: {"text": v.get("content") or "", "path": v.get("media_path"),
@@ -2374,7 +2407,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             per_window.setdefault(int(w), []).append(rid)
         cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
         for w, ids in sorted(per_window.items()):
-            pick = ids if len(ids) <= cap else random.sample(ids, cap)
+            pick = ids if len(ids) <= cap else _train_pick(ids, cap)
             recs = [r for r in (_rec_of(rid) for rid in pick) if r]
             if len(recs) >= 8:
                 self._train_window(w, recs)
