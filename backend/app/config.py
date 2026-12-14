@@ -69,6 +69,27 @@ class Settings:
     # ★ 响应面不平滑（区间 [0.3881, 0.4270]），调它之后必须重建索引。
     HASHING_LAMBDA_S: float = 2.0
 
+    # 量化方式：none（sign(U) 硬量化，原实现）| rownorm（先按行归一化）
+    # | eig（按 1/√λ 白化，ITQ 原文的前提）| itq（归一化后 ITQ 旋转）
+    # | itq_eig（白化+归一化+ITQ）
+    # 背景：实测本引擎的连续码行范数只有 0.09 量级 → sign() 近乎在掷骰子，
+    # 量化误差 0.987 几乎达理论上限 1.0。默认 none，便于 A/B 对比。
+    HASHING_QUANT_MODE: str = "none"
+
+    # 是否对各通道特征做**中心化**（减去通道均值向量）再去算 Gram。
+    # 动机：实测 G 的第 1 个特征值占总能量 13.4%、前 8 个占 74.5% → 码空间被
+    # 全局常数方向主导，剩下 63 个方向才有区分度；同主题/异主题的差别被淹没
+    # （gap_theme 仅 0.4~1.9 位）。中心化 = 去掉共享的全局分量、保留特有分量
+    # —— OSCMFH 那篇「共享表示 + 模态特有表示」的思想，用在矩阵层。
+    HASHING_CENTER_X: bool = False
+
+    # 各模态在 G 里的权重（如 "image=0.7;audio=2.0"）。
+    # 动机：实测各通道对 G 的贡献是 image 71.4% / audio 26.7% / 标签项 7.0%
+    # → 图像独霸，语音与标签没有话语权。默认空 = 全部等权（保持原行为）。
+    HASHING_CHANNEL_WEIGHTS: str = ""
+    HASHING_ITQ: bool = False          # 旧名，等价于 QUANT_MODE != none
+    HASHING_ITQ_ITERS: int = 50
+
     # 训练抽样方式：deterministic（默认，均匀间隔取样，同输入必得同结果）
     # / random（旧行为，随机抽子集 —— 会让换一个随机种子等于换一个实验条件，
     #   实测同语料同代码能差 6 个点，配置对比被噪声淹没）
@@ -190,6 +211,8 @@ class Settings:
                     "HASHING_TEXT_BACKEND", "HASHING_IMAGE_FEATURE", "HASHING_LAMBDA_S",
                     "HASHING_CODE_LENGTH", "HASHING_BAND_BITS",
                     "HASHING_PROBE_BITS", "HASHING_WINDOW_TRAIN_MAX",
+                    "HASHING_ITQ", "HASHING_ITQ_ITERS", "HASHING_QUANT_MODE",
+                    "HASHING_CENTER_X", "HASHING_CHANNEL_WEIGHTS",
                     "HASHING_TRAIN_MAX"):
             raw = os.environ.get(key)
             if raw and hasattr(self, key):
