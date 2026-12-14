@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import json
 import os
+import random
 import sqlite3
 import sys
 
@@ -58,6 +59,56 @@ def load_queries():
     return rows
 
 
+def load_corpus_queries(sample=0, seed=42):
+    """用语料里的记录当查询（每条记录用自己那个模态的真实输入）。
+
+    sample=0 表示全量；否则按数据集分层抽样（保证各数据集都被覆盖）。
+    """
+    conn = sqlite3.connect(CORPUS)
+    conn.row_factory = sqlite3.Row
+    themes = {}
+    for r in conn.execute("select record_id, themes from records"):
+        themes[r["record_id"]] = json.loads(r["themes"] or "[]")
+    # 单元侧的 content / media_path
+    text_of, media_of = {}, {}
+    for r in conn.execute(
+            "select record_id, modality, content, media_path from units"):
+        rid, mod = r["record_id"], r["modality"]
+        if mod == "text" and r["content"]:
+            text_of.setdefault(rid, r["content"])
+        elif mod in ("audio", "image") and r["media_path"]:
+            media_of.setdefault((rid, mod), r["media_path"])
+    conn.close()
+
+    # 分组：模态 → [(record_id, text, media_path)]
+    buckets = {"text": [], "audio": [], "image": []}
+    for rid, th in themes.items():
+        if not th:
+            continue
+        if rid in text_of:
+            buckets["text"].append((rid, text_of[rid], None))
+        for mod in ("audio", "image"):
+            p = media_of.get((rid, mod))
+            if p and os.path.exists(p):
+                buckets[mod].append((rid, None, p))
+
+    rng = random.Random(seed)
+    out = []
+    for mod, rows in buckets.items():
+        if sample and len(rows) > sample:
+            rows = rng.sample(rows, sample)
+        for i, (rid, txt, mp) in enumerate(rows):
+            out.append({
+                "query_id": f"corpus-{mod}-{i}",
+                "record_id": rid,
+                "text": txt or "",
+                "themes": themes[rid],
+                "modality": mod,
+                "media_path": mp,
+            })
+    return out
+
+
 def code_distance(engine):
     """同记录文本码与语音码的平均汉明距离。"""
     by_rec = {}
@@ -75,7 +126,7 @@ def code_distance(engine):
     return round(sum(dists) / len(dists), 2) if dists else None, len(dists)
 
 
-async def run(engine, queries):
+async def run(engine, queries, drop_self=False):
     # 九个格子：查询模态 × 结果模态。
     # 原版只有 text/audio 四格，图像查询（queries 表里有 93 条 image 查询）
     # 被 `if not text: return None` 直接跳过 —— 图像侧的效果从未被评测过，
@@ -131,6 +182,10 @@ async def run(engine, queries):
                 rid = h.get("record_id") or h.get("id")
                 if rid in seen:
                     continue
+                # ★ corpus 模式下查询记录自身就在库里：它不算命中，却仍会占着
+                #   top-K 的坑位 → 指标被高估。这里直接把它从候选里剔除。
+                if drop_self and rid == own:
+                    continue
                 seen.add(rid)
                 ranked.append(rid)
             cells[(qmod, rmod)].append(_ap(ranked, rel, TOP_K))
@@ -144,6 +199,12 @@ def main():
                     help="检索时排除该数据集的单元（训练不变）。用于验证"
                          "新通道是否只进不出：排除后九格若回到基线，"
                          "说明问题在查询侧覆盖而非对齐本身")
+    ap.add_argument("--query-source", default="table",
+                    choices=("table", "corpus"),
+                    help="table=用 queries 表的 280 条人工查询（默认，"
+                         "口径与历史评测一致）；corpus=用语料记录当查询")
+    ap.add_argument("--sample", type=int, default=0,
+                    help="corpus 模式下每个模态取多少条查询（0=全量）")
     ap.add_argument("--seed", type=int, default=42,
                     help="随机种子（0=不固定）。训练侧有 random.sample 抽样，"
                          "不固定种子时同一份语料重建会有约 ±2 个百分点的波动，"
@@ -178,12 +239,18 @@ def main():
             engine.units.pop(uid, None)
         print(f"已从检索侧排除 {args.exclude_dataset} 的 {len(targets)} 个单元")
 
-    queries = load_queries()
+    if args.query_source == "corpus":
+        queries = load_corpus_queries(sample=args.sample, seed=args.seed)
+        print(f"  ★ 用语料记录当查询：{len(queries)} 条"
+              f"（每模态上限 {args.sample or '全量'}）")
+    else:
+        queries = load_queries()
     print(f"查询 {len(queries)} 条（文 {sum(1 for q in queries if q['modality']=='text')} / "
           f"音 {sum(1 for q in queries if q['modality']=='audio')} / "
           f"图 {sum(1 for q in queries if q['modality']=='image')}）")
 
-    cells, skipped = asyncio.run(run(engine, queries))
+    cells, skipped = asyncio.run(
+        run(engine, queries, drop_self=(args.query_source == "corpus")))
     print(f"跳过 {skipped} 条（缺文本或媒体文件）\n")
 
     labels = {("text", "text"): "文搜文", ("text", "audio"): "文搜音",

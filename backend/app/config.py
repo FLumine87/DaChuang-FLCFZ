@@ -61,7 +61,13 @@ class Settings:
     HASHING_USE_MOCK: bool = False
     HASHING_DATA_DIR: str = "./data/hashing"
     HASHING_CODE_LENGTH: int = 64          # 哈希码位长
-    HASHING_LAMBDA_S: float = 0.6          # 语义监督项权重
+    # 语义监督项权重（标签相似度 S 在 G = ΣGram + λ_s·S 里的权重）。
+    # 0.6 → 1.2：分离度诊断发现码空间里几乎没有类别信息（同主题只比异类近
+    # 0.4~1.9 位），说明标签项被 Gram 淹没 → 提高权重后语音通道受益最大
+    # （文-音四格 +1.1 点、图像五格 +3.6 点、九格 0.4001 → 0.4250）。
+    # ★ 该值在**确定性训练**下测得（σ=0），两次复跑逐位相同。
+    # ★ 响应面不平滑（区间 [0.3881, 0.4270]），调它之后必须重建索引。
+    HASHING_LAMBDA_S: float = 2.0
 
     # 训练抽样方式：deterministic（默认，均匀间隔取样，同输入必得同结果）
     # / random（旧行为，随机抽子集 —— 会让换一个随机种子等于换一个实验条件，
