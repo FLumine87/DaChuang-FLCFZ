@@ -159,7 +159,7 @@ async def get_admin_dashboard(ctx: RequestContext):
 
 async def get_admin_screenings(ctx: RequestContext):
     from app.services.screening_assessment import build_symptom_query
-    rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC LIMIT 100")
+    rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC")
     # 检索与分析页的「筛查记录」列表要用真实记录作为检索样例：
     # 一次取回这批筛查的文本采集，再按 build_symptom_query 的同一口径
     # 生成自述 + 量表作答的检索式（不含姓名、分数与预警等级）。
@@ -659,7 +659,10 @@ _COLLECTION_KEYWORDS = ("压力", "睡眠", "焦虑", "抑郁", "难过", "孤�
 
 
 async def get_admin_data_collection(ctx: RequestContext):
-    """管理端多模态采集列表：合并个人端补充材料与上传文件，按时间倒序。"""
+    """管理端个人多模态采集：唯一账本是 screening_supplements。
+
+    media_files 属于通用上传/训练流程，可能与个人采集指向同一文件，不能混入个人记录计数。
+    """
     text_rows, audio_rows, image_rows = [], [], []
 
     supplements = await db.query_a(
@@ -668,7 +671,7 @@ async def get_admin_data_collection(ctx: RequestContext):
         "FROM screening_supplements sp "
         "LEFT JOIN screenings s ON s.screening_id = sp.screening_id "
         "LEFT JOIN users u ON u.id = COALESCE(sp.user_id, s.user_id) "
-        "ORDER BY sp.created_at DESC, sp.id DESC LIMIT 500")
+        "ORDER BY sp.created_at DESC, sp.id DESC")
     for row in supplements:
         kind = str(row["kind"] or "").lower()
         analysis = _collection_json(row["analysis"])
@@ -715,56 +718,6 @@ async def get_admin_data_collection(ctx: RequestContext):
                 "riskLevel": level,
             })
 
-    media = await db.query_a(
-        "SELECT mf.id, mf.file_type, mf.file_name, mf.description, mf.analysis_result, "
-        "mf.created_at, COALESCE(u.name, u.username, '未知用户') AS username "
-        "FROM media_files mf LEFT JOIN users u ON u.id = mf.uploaded_by "
-        "ORDER BY mf.created_at DESC, mf.id DESC LIMIT 500")
-    for row in media:
-        kind = str(row["file_type"] or "").lower()
-        analysis = _collection_json(row["analysis_result"])
-        level = _collection_level(analysis)
-        status = _collection_status(analysis)
-        submit_at = _collection_time(row["created_at"])
-        username = row["username"]
-        filename = row["file_name"] or ""
-        content = str(row["description"] or "")
-        if kind == "text":
-            text_rows.append({
-                "id": f"MED-{row['id']}",
-                "username": username,
-                "submitAt": submit_at,
-                "wordCount": len(content),
-                "preview": content[:80] or "（空文本）",
-                "sentiment": _collection_emotion(analysis),
-                "keywords": [word for word in _COLLECTION_KEYWORDS if word in content][:5],
-                "analysisStatus": status,
-                "riskLevel": level,
-            })
-        elif kind == "audio":
-            audio_rows.append({
-                "id": f"MED-{row['id']}",
-                "username": username,
-                "submitAt": submit_at,
-                "duration": "-",
-                "source": "录制" if "record" in filename.lower() or "录音" in filename else "上传",
-                "filename": filename or "未命名语音",
-                "emotion": _collection_emotion(analysis),
-                "speechRate": "-",
-                "analysisStatus": status,
-                "riskLevel": level,
-            })
-        elif kind == "image":
-            image_rows.append({
-                "id": f"MED-{row['id']}",
-                "username": username,
-                "submitAt": submit_at,
-                "filename": filename or "未命名图片",
-                "type": "其他",
-                "analysisStatus": status,
-                "annotation": content or str(analysis.get("conclusion") or "未标注")[:120],
-                "riskLevel": level,
-            })
 
     for rows in (text_rows, audio_rows, image_rows):
         rows.sort(key=lambda item: item["submitAt"], reverse=True)

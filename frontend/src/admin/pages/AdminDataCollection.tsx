@@ -644,7 +644,7 @@ export default function AdminDataCollection() {
         })}
       </div>
 
-      {/* 三个页签的条目来自 /api/admin/data-collection（个人端补充材料 + 上传文件）。 */}
+      {/* 三个页签与筛查管理共用个人采集账本；通用上传文件不计入个人采集。 */}
 
       <RetainedView active={activeTab === 'text'}><TextTab rows={data?.text ?? []} /></RetainedView>
       <RetainedView active={activeTab === 'audio'}><AudioTab rows={data?.audio ?? []} /></RetainedView>

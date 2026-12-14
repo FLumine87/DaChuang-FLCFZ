@@ -4,6 +4,18 @@ import { stewardApi, useSteward } from '../services/steward';
 import RiskSummaryCard from './RiskSummaryCard';
 
 const types=['INTJ','INTP','ENTJ','ENTP','INFJ','INFP','ENFJ','ENFP','ISTJ','ISFJ','ESTJ','ESFJ','ISTP','ISFP','ESTP','ESFP'];
+// 整句只是复述类型（如“我的 MBTI 是 ISFJ”）不算画像；MBTI 由右侧独立卡片展示。
+const mbtiEcho=/^[「」“”"'\s]*(我的\s*MBTI\s*(类型)?\s*(是|为|[:：])|我是)\s*[IE][NS][FT][JP]\s*[。．.!！「」“”"'\s]*$/i;
+const cleanPortrait=(list:{text:string;evidence_ids:string[]}[])=>{
+  const seen=new Set<string>();
+  return list.filter(p=>{
+    const text=p.text.trim();
+    if(mbtiEcho.test(text))return false;
+    const key=text.replace(/[\s。，、；：:！!？?．.,;]/g,'');
+    if(!key||seen.has(key))return false;
+    seen.add(key);return true;
+  });
+};
 
 export default function PsychologicalOverview() {
   const {data}=useSteward();
@@ -15,7 +27,7 @@ export default function PsychologicalOverview() {
   if (owner.current!==getCurrentSession()?.username) return null;
   if (!data?.settings.enabled) return <RiskSummaryCard summaryOnly />;
   const mbti=data.indicators?.mbti ?? data.snapshot.mbti;
-  const portrait=data.snapshot.portrait?.length ? data.snapshot.portrait : data.memories.filter(m=>m.status==='confirmed').slice(0,3).map(m=>({text:m.content,evidence_ids:m.evidence_ids}));
+  const portrait=cleanPortrait(data.snapshot.portrait?.length ? data.snapshot.portrait : data.memories.filter(m=>m.status==='confirmed').slice(0,3).map(m=>({text:m.content,evidence_ids:m.evidence_ids})));
   const observations=(data.snapshot.observations ?? []).filter(x=>!/(?:PHQ|GAD|SCL|ISI|PSS|\d+\s*\/\s*\d+)/i.test(x.text));
   const save=async()=>{
     if (!type || busy || owner.current!==getCurrentSession()?.username) return;

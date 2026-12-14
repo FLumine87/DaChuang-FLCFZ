@@ -36,7 +36,7 @@ const app = process.env.TEST_APP_URL || 'http://127.0.0.1:38982';
   const assessment = {
     id: 'test', status: 'ready', level: 'green', levelLabel: '稳定', conclusion: '保留的检索初筛结果',
     evidence: [], questions: [], recommendedScales: [], references: [], trace: [], missingFields: [],
-    nextAction: { type: 'none', label: '观察状态' }, repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 14 },
+    nextAction: { type: 'none', label: '观察状态' }, repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 30 },
     safetyStatus: 'none', ruleVersion: 'test', updatedAt: '', retrievalToken: 'test-token',
   };
   let reportRoute;

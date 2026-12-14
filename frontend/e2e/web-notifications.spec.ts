@@ -94,7 +94,7 @@ test('首页显示低分量表对应的综合等级，次数卡只展示活动�
       screeningActivity: { total: 36, byKind: { scale: 9, text: 13, audio: 4, image: 10 } },
     },
     '/api/personal/risk-summary': {
-      level: 'green', window_days: 14, window_start: '2026-11-21', window_end: '2026-12-04',
+      level: 'green', window_days: 30, window_start: '2026-11-05', window_end: '2026-12-04',
       coverage: { records: 14, scales: 8, multimodal: 6, dimension_count: 1, incompatible: 0 },
       decisions: [{ code: 'PHQ-9', label: '抑郁相关症状', level: 'green', scale, record_days: [], qualifying_days: 0,
         reasons: [], missing: [] }],

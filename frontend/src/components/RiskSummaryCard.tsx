@@ -181,7 +181,7 @@ export default function RiskSummaryCard({
                 {riskLabels[data.level]}
               </h3>
             </div>
-            <p className="mt-2 text-[12.5px] text-slate-400">近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录</p>
+            <p className="mt-2 text-[12.5px] text-slate-400">近{data.window_days ?? 30}天 · 已收录 {data.coverage.records} 条记录</p>
             <p className="mt-4 text-[13px] leading-6 text-slate-500">{riskOverview(data)}</p>
           </div>
         </>
@@ -204,7 +204,7 @@ export default function RiskSummaryCard({
               </h3>
             </div>
             <span className="shrink-0 rounded-full bg-white/60 px-2 py-0.5 text-[11px] opacity-70">
-              近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录
+              近{data.window_days ?? 30}天 · 已收录 {data.coverage.records} 条记录
             </span>
           </div>
           <p className="mt-2 text-xs leading-6 opacity-90">{riskOverview(data)}</p>

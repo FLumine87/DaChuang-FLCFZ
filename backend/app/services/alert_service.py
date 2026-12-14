@@ -124,6 +124,12 @@ async def get_alert_by_id(alert_id: int) -> Optional[dict]:
 
 
 async def create_alert(data: dict) -> dict:
+    if data.get("screening_id") is not None:
+        owner = await db.query_one_a(
+            "SELECT user_id FROM screenings WHERE id = ?", (data["screening_id"],))
+        if owner and owner.get("user_id") is not None:
+            from app.services import case_service
+            await case_service.ensure_personal_case(owner["user_id"])
     alert_id = await generate_alert_id()
     row_id = await db.execute_a(
         "INSERT INTO alerts (alert_id, screening_id, name, level, trigger, description, "

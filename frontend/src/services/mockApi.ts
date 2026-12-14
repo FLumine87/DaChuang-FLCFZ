@@ -915,6 +915,28 @@ export async function updateWarningStatus(
   await request.put(`/api/personal/warnings/${encodeURIComponent(id)}`, { status });
 }
 
+export interface PersonalArchiveSummary {
+  status: 'ready' | 'disabled' | 'unavailable' | 'empty';
+  overview?: string;
+  highlights?: string[];
+  suggestion?: string;
+  message?: string;
+  model?: string;
+  generatedAt?: string;
+  cached?: boolean;
+  coverage?: { scaleRecords?: number; multimodalRecords?: number; warnings?: number; windowDays?: number };
+}
+
+/** 由服务端读取本人多源记录并生成；前端不上传摘要依据。 */
+export async function generatePersonalArchiveSummary(refresh = false): Promise<PersonalArchiveSummary> {
+  if (USE_MOCK) return { status: 'unavailable', message: '演示模式未连接摘要模型' };
+  try {
+    return await request.post<PersonalArchiveSummary>('/api/personal/archive-summary', { refresh });
+  } catch {
+    return { status: 'unavailable', message: '摘要服务暂时无法连接' };
+  }
+}
+
 export async function getCases() {
   if (USE_MOCK) {
     await delay();

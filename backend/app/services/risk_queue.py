@@ -48,6 +48,9 @@ async def refresh(user_id, *, source_id=None, now=None):
     if user_id is None:
         return None
     uid = int(user_id)
+    # 实际风险预警走这里物化；即使尚无已完成量表，也要留下可跟进的案例。
+    from app.services import case_service
+    await case_service.ensure_personal_case(uid)
     revision = datetime.now(timezone.utc).isoformat(timespec='microseconds') + ':' + uuid.uuid4().hex
     summary = await risk_summary.summary(uid, now=now)
     statements = [

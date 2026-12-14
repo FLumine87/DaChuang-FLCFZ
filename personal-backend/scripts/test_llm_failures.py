@@ -53,5 +53,11 @@ class ModelFailureTests(unittest.TestCase):
     def test_content_parts_are_supported(self):
         self.assertEqual(self.call(lambda req:httpx.Response(200,json={'choices':[{'message':{'content':[{'type':'text','text':'OK'}]},'finish_reason':'stop'}]})),'OK')
 
+    def test_structured_output_disables_reasoning_only_for_spark(self):
+        with patch.object(llm.settings,'llm_base_url','https://maas-api.cn-huabei-1.xf-yun.com/v1'):
+            self.assertEqual(llm.structured_output_extra_body(),{'thinking':{'type':'disabled'}})
+        with patch.object(llm.settings,'llm_base_url','https://api.openai.com/v1'):
+            self.assertIsNone(llm.structured_output_extra_body())
+
 
 if __name__=='__main__':unittest.main()

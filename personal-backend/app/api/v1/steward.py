@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import os
 import json
+import re
 import time
 import uuid
 
@@ -180,6 +181,11 @@ def remember(body: MemoryInput, a=Depends(current)):
     mid = uuid.uuid4().hex
     eid = service.evidence_id(a['user_id'],'manual',mid)
     with db.transaction() as c:
+        # MBTI 是单一事实：保存新类型即取代旧的本人报告，避免多条类型并存互相冲突。
+        if re.search(service.MBTI_PATTERN, body.content, re.I):
+            for old in db.rows(c, "SELECT id,body FROM steward_evidence WHERE user_id=:u AND source='manual'", {'u':a['user_id']}):
+                if re.search(service.MBTI_PATTERN, old['body'], re.I):
+                    suppress(c, a['user_id'], old['id'])
         service.put_evidence(c,a['user_id'],'manual',mid,db.now(),body.content,{})
         db.execute(c,"INSERT INTO steward_memories(id,user_id,kind,content,evidence_ids,status,corrected,created_at) VALUES (:id,:u,'self_report',:t,:e,'confirmed',1,:at)",{'id':mid,'u':a['user_id'],'t':body.content,'e':db.dump([eid]),'at':db.now()})
         db.dirty(a['user_id'],c)

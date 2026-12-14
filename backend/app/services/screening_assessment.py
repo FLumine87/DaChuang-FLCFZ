@@ -12,7 +12,7 @@ from app.db import database as db
 
 RULE_VERSION = "screening-evidence-v3"
 QUESTIONNAIRE_VERSION = "2026-11-standard-v1"
-NEGATIVE_WINDOW_DAYS = max(1, int(os.getenv("SCREENING_NEGATIVE_WINDOW_DAYS", "14")))
+NEGATIVE_WINDOW_DAYS = max(1, int(os.getenv("SCREENING_NEGATIVE_WINDOW_DAYS", "30")))
 NEGATIVE_DAY_THRESHOLD = max(2, int(os.getenv("SCREENING_NEGATIVE_DAY_THRESHOLD", "3")))
 CHINA_TZ = timezone(timedelta(hours=8))
 SPECS = {"PHQ-9": (9, 3), "GAD-7": (7, 3), "ISI": (7, 4), "PSS-10": (10, 4),

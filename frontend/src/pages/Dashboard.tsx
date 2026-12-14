@@ -191,21 +191,27 @@ export default function Dashboard() {
        planItems —— 那套"按预警等级补一条 + 静态三条"的口径已被取代，
        留着只会让页面出现两套互相矛盾的待办。 */
 
-    /* 「最近预警」按**当前自然月**统计；当前月没有、但库里只有旧样例时，
-       不把旧数据说成「本月」，而是明确标注「样例月份 3 月」。 */
+    /* 最近预警同时报告本月新增和全部未结束事件；历史未处理不能因跨月而消失。 */
     const warnings = data.warningEvents ?? [];
     const monthWarnings = warnings.filter(
       (w) => String(w.createdAt ?? "").slice(0, 7) === currentMonth,
     );
+    const activeWarnings = warnings.filter((w) => w.status !== "resolved");
     const sampleWarnings = sampleMonth
       ? warnings.filter((w) => String(w.createdAt ?? "").slice(0, 7) === sampleMonth)
       : [];
-    const displayWarnings = monthWarnings.length ? monthWarnings : sampleWarnings;
-    const warningPeriodLabel = monthWarnings.length
-      ? "本月"
-      : sampleMonth
-        ? `样例月份 ${Number(sampleMonth.slice(5))} 月`
-        : "本月";
+    const displayWarnings = activeWarnings.length
+      ? activeWarnings
+      : monthWarnings.length
+        ? monthWarnings
+        : sampleWarnings;
+    const warningPeriodLabel = activeWarnings.length
+      ? "未结束"
+      : monthWarnings.length
+        ? "本月"
+        : sampleMonth
+          ? `样例月份 ${Number(sampleMonth.slice(5))} 月`
+          : "本月";
     const monthCounts = displayWarnings.reduce<Record<string, number>>((acc, w) => {
       const label = LEVEL_LABEL[w.level] ?? "—";
       acc[label] = (acc[label] ?? 0) + 1;
@@ -265,6 +271,7 @@ export default function Dashboard() {
       counts,
       maxCount,
       monthWarnings,
+      activeWarnings,
       displayWarnings,
       warningPeriodLabel,
       sampleMonth,
@@ -754,9 +761,11 @@ export default function Dashboard() {
             <div className="min-w-0">
               <h2 className="text-[20px] font-semibold text-slate-900">最近预警</h2>
               <p className="mt-1 text-[13px] text-slate-500">
-                {view.displayWarnings.length
-                  ? `${view.warningPeriodLabel} ${view.displayWarnings.length} 条 · ${view.monthBreakdown}`
-                  : "本月暂无新提醒"}
+                {view.activeWarnings.length
+                  ? `本月新增 ${view.monthWarnings.length} 条 · 未结束 ${view.activeWarnings.length} 条 · ${view.monthBreakdown}`
+                  : view.displayWarnings.length
+                    ? `${view.warningPeriodLabel} ${view.displayWarnings.length} 条 · ${view.monthBreakdown}`
+                    : "本月暂无新提醒，也没有未结束预警"}
               </p>
             </div>
             <Link
@@ -799,9 +808,9 @@ export default function Dashboard() {
               </li>
             ))}
             {!view.displayWarnings.length && (
-              <li className="py-6 text-center text-[13px] text-slate-400">本月暂无新提醒。</li>
+              <li className="py-6 text-center text-[13px] text-slate-400">本月暂无新提醒，也没有未结束预警。</li>
             )}
-            {view.sampleMonth && !view.monthWarnings.length && view.displayWarnings.length > 0 && (
+            {view.sampleMonth && !view.activeWarnings.length && !view.monthWarnings.length && view.displayWarnings.length > 0 && (
               <li className="text-center text-[11.5px] text-slate-400">
                 以上为 {Number(view.sampleMonth.slice(5))} 月演示样例；当前自然月暂无新提醒。
               </li>

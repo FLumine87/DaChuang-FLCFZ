@@ -47,6 +47,8 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     else if(p.includes('/checkin/present'))result={checkin:null};
     else if(p==='/api/personal/plans')result={pending:state.suggestions[0].state==='accepted'?[{id:42,title:state.suggestions[0].title,source:'user',status:'pending',createdAt:new Date().toISOString()}]:[],archived:[],generatedAt:''};
     else if(p==='/api/account')result={account:{username:'__steward_ui',name:'',department:'',phone:'',email:'',role:'user'}};
+
+    else if(p==='/api/personal/records')result=Array.from({length:10},(_,i)=>({id:`raw-${i}`,kind:i?'text':'scale',at:'2026-11-17',text:''}));
     else if(p.includes('/screenings')||p.includes('/supplements'))result=[];
     else if(p.endsWith('/steward/graph'))result={nodes:[{id:'u',name:'我',label:'User'},{id:'e1',name:'考试前的睡眠',label:'Evidence'},{id:'m1',name:'愿意理解自己',label:'Memory'},{id:'s1',name:'散步放松',label:'Suggestion'}],links:[{source:'u',target:'e1',relation:'本人记录'},{source:'u',target:'m1',relation:'个人记忆'},{source:'m1',target:'e1',relation:'依据'},{source:'u',target:'s1',relation:'行动建议'}],neo4j_connected:true};
     return route.fulfill({status:200,json:result});
@@ -61,10 +63,51 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     await page.getByLabel('允许使用行动效果反馈',{exact:true}).check();
     await page.getByRole('button',{name:'保存选择',exact:true}).click();
     await page.getByRole('heading',{name:'我眼中的您',exact:true}).waitFor();
-    assert.equal(imports,1);
+    if(process.env.TEST_PROFILE_LAYOUT_ONLY!=='1')assert.equal(imports,1);
     await page.getByRole('heading',{name:'我眼中的您',exact:true}).waitFor();
     await page.getByRole('heading',{name:'需要关注',exact:true}).waitFor();
     await page.getByRole('heading',{name:'心理档案关系图谱',exact:true}).waitFor();
+    assert.equal(await page.getByText('来自您的心理档案，可查看记录、记忆、近期观察与建议之间的依据关联。',{exact:true}).count(),0,'成功加载时不显示档案关系说明提示条');
+    const recentCard=page.getByLabel('近期心理筛查记录',{exact:true});
+    await recentCard.waitFor();
+    await recentCard.getByText(/原始筛查共 10 条；另有 1 条未授权管家使用/).waitFor();
+    await recentCard.getByText('已授权 9 条',{exact:true}).waitFor();
+    const nextPage=recentCard.getByRole('button',{name:'下一页',exact:true});
+    await nextPage.waitFor();
+    const allRecordsBounds=await recentCard.getByRole('link',{name:'查看全部记录',exact:true}).boundingBox();
+    const listBounds=await recentCard.getByLabel('本页筛查记录',{exact:true}).boundingBox();
+    const nextPageBounds=await nextPage.boundingBox();
+    assert.ok(allRecordsBounds&&listBounds&&nextPageBounds,'全部记录链接、列表和分页按钮均应渲染');
+    assert.ok(allRecordsBounds.y+allRecordsBounds.height<=listBounds.y,'查看全部记录应位于列表上方');
+    assert.ok(nextPageBounds.y>=listBounds.y+listBounds.height,'分页按钮应位于列表下方');
+    const firstPageCount=await recentCard.getByRole('article').count();
+    assert.ok(firstPageCount>0&&firstPageCount<9,'每页条数应由可用空间决定，并保留分页');
+    const expectedPages=Math.ceil(9/firstPageCount);
+    await recentCard.getByText(`第 1 / ${expectedPages} 页`,{exact:true}).waitFor();
+    const firstPageIds=await recentCard.getByRole('article').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-record-id')));
+    await nextPage.click();
+    await recentCard.getByText(`第 2 / ${expectedPages} 页`,{exact:true}).waitFor();
+    const secondPageIds=await recentCard.getByRole('article').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-record-id')));
+    assert.notDeepEqual(secondPageIds,firstPageIds,'下一页必须切换记录');
+    await recentCard.getByRole('button',{name:'上一页',exact:true}).click();
+    await recentCard.getByText(`第 1 / ${expectedPages} 页`,{exact:true}).waitFor();
+    const graphBounds=await page.locator('.kg-fullheight').boundingBox();
+    const cardBounds=await recentCard.boundingBox();
+    const quoteBounds=await page.getByLabel('今日一句',{exact:true}).boundingBox();
+    assert.ok(graphBounds&&cardBounds&&quoteBounds,'星图、近期筛查与今日一句均应渲染');
+    assert.ok(cardBounds.y>=graphBounds.y+graphBounds.height,'近期筛查卡片应位于星图下方');
+    const leftBottom=quoteBounds.y+quoteBounds.height,rightBottom=cardBounds.y+cardBounds.height;
+    assert.ok(Math.abs(leftBottom-rightBottom)<=2,`左右栏底部应基本对齐：${leftBottom}/${rightBottom}`);
+
+    if(process.env.TEST_PROFILE_LAYOUT_ONLY==='1'){
+      await page.setViewportSize({width:390,height:844});
+
+      const mobileCardBounds=await recentCard.boundingBox(),mobileGraphBounds=await page.locator('.kg-fullheight').boundingBox();
+      assert.ok(mobileCardBounds&&mobileGraphBounds,'移动端星图与近期筛查卡片均应渲染');
+      for(const bounds of [mobileCardBounds,mobileGraphBounds])assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390,`本次模块不应横向溢出：${JSON.stringify(bounds)}`);
+      console.log('PASS: 近期筛查按空间确定页容量、翻页切换记录、位于星图下方、桌面双栏底部对齐、本次模块移动端无横向溢出');
+      return;
+    }
     const history=page.locator('details').filter({has:page.locator('summary').filter({hasText:'筛查历史与原始记录'})});
     await history.locator('summary').click();
     await history.getByRole('heading',{name:'文字筛查 · 6 条',exact:true}).waitFor();

@@ -7,6 +7,7 @@
 import json
 import re
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -64,6 +65,14 @@ SYSTEM_PROMPT = """你是个人心理知识图谱的信息抽取 Agent。从用�
 def mock_mode() -> bool:
     """当前是否处于 Mock 模式（未配置 Key 或显式开启）。"""
     return settings.enable_mock_engines or not settings.llm_api_key
+
+
+def structured_output_extra_body():
+    """结构化输出只需最终 JSON；仅对支持该参数的星火网关关闭推理。"""
+    hostname = urlsplit(settings.llm_base_url).hostname or ''
+    if hostname.endswith('.xf-yun.com'):
+        return {'thinking': {'type': 'disabled'}}
+    return None
 
 
 def chat(system: str, user: str, temperature: float = 0.7, *, strict=False, request_timeout=None, max_tokens=None, extra_body=None) -> str:

@@ -25,7 +25,7 @@ import AlertBadge from '../../components/AlertBadge';
    又被 .catch(() => {}) 吃掉 —— 于是队列永远显示"0 条 / 暂无需处置预警"，
    即使库里真有待处置预警。静默失败比白屏更难发现，这里必须走分页接口。 */
 import {
-  getAdminAlert, listAdminAlerts, updateAdminAlert, USE_MOCK,
+  getAdminAlert, listAllAdminAlerts, updateAdminAlert, USE_MOCK,
 } from '../../services/adminApi';
 import { search } from '../../services/mockApi';
 import type { AlertRecord } from '../data/adminMockData';
@@ -77,13 +77,9 @@ export default function AdminJudgement() {
 
   useEffect(() => {
     let alive = true;
-    listAdminAlerts({})
-      .then((page) => {
-        if (!alive) return;
-        const list = page.items;
-        const queue = list.filter((a) => a.status === 'pending' || a.status === 'processing');
-        setAlerts(queue);
-        setActiveId((queue[0] ?? list[0])?.id ?? null);
+    listAllAdminAlerts()
+      .then((items) => {
+        if (active) setAlerts(items.filter((a) => a.status === 'pending' || a.status === 'processing'));
       })
       .catch(() => {})
       .finally(() => alive && setLoading(false));

@@ -71,7 +71,7 @@ async def chat_json(messages: list, *, max_tokens: int = 900,
     """通用 JSON 输出调用；供管理端个案/群体研判复用。"""
     hostname = urlsplit(settings.DEEPSEEK_BASE_URL).hostname
     options = {}
-    if hostname in (TEAM_GATEWAY_HOST, "api.longcat.chat"):
+    if hostname in (TEAM_GATEWAY_HOST, "api.longcat.chat") or (hostname or "").endswith(".xf-yun.com"):
         # 这些网关的模型默认先输出推理过程，会把 max_tokens 吃光导致 JSON 截断。
         options = {"thinking": {"type": "disabled"}}
         max_tokens = max(max_tokens, 2048)
