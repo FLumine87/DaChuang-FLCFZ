@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BACKEND)
@@ -60,7 +61,8 @@ class TagWriteTest(unittest.TestCase):
         })
         self.assertEqual(e.units["TAG-1"].get("tags"), [])
 
-        r = asyncio.run(review_service.set_tags("TAG-1", ["睡眠障碍"], 1))
+        with patch.object(review_service, "_consented_user_ids", return_value={9201}):
+            r = asyncio.run(review_service.set_tags("TAG-1", ["睡眠障碍"], 1))
         self.assertTrue(r["ok"])
         self.assertEqual(e.units["TAG-1"]["tags"], ["睡眠障碍"])
         self.assertEqual(e.records["TAG-1"]["tags"], ["睡眠障碍"])
@@ -72,9 +74,10 @@ class TagWriteTest(unittest.TestCase):
             "id": "TAG-2", "record_id": "TAG-2", "user_id": 9202,
             "summary": "和室友相处不太愉快", "date": "2026-11-21",
         })
-        asyncio.run(review_service.set_tags("TAG-2", ["人际"], 1))
-        self.assertEqual(e.units["TAG-2"]["tags"], ["人际"])
-        asyncio.run(review_service.set_tags("TAG-2", [], 1))
+        with patch.object(review_service, "_consented_user_ids", return_value={9202}):
+            asyncio.run(review_service.set_tags("TAG-2", ["人际"], 1))
+            self.assertEqual(e.units["TAG-2"]["tags"], ["人际"])
+            asyncio.run(review_service.set_tags("TAG-2", [], 1))
         self.assertEqual(e.units["TAG-2"]["tags"], [])
 
     def test_set_tags_unknown_record(self):

@@ -74,13 +74,24 @@ offline/datasets/*
 # 约 28 GB，代码不读取它（引擎读的是 offline/datasets），纯粹是本地参考。
 # 不进库：体积远超 GitHub 单文件/仓库限制，且数据集本身带使用条款。
 data/
+# 例外：frontend/src/data/ 是**前端源码**（量表定义、mock 数据、文案语料），不是数据集。
+# 上面这条 data/ 会把它一起忽略，导致新增文件在提交时被静默漏掉
+# （encouragements.ts 就差点没进库）。只解禁这一处，根目录 data/ 仍然忽略。
+!frontend/src/data/
 
 # ---- 环境变量（保留 .env.example / .env.production 示例）----
 .env
 .env.local
 .env.*.local
+# 生产部署密钥（模板见 .env.prod.example），绝不入库
+.env.prod
 # 「连接真实后端」的本地环境文件：只有本机代理地址，按环境各写一份，不入库
 frontend/.env.backend
+
+# ---- 大型模型与本地数据库：不入库（获取方式见 README「获取代码」）----
+# 模型约 91MB + 8.5MB，完整历史里仍有旧版本；新提交不再包含
+/backend/models/*.onnx
+/backend/data/dev.db
 
 # ---- 本地工具 / 对比产物（不入库）----
 # .screenshots/  截图工作目录；.trae/、.trae-html-share-packages/ 为 AI 工具产物
@@ -159,6 +170,7 @@ _shots/
 # 设计稿演示工程的依赖，不入库
 design/home-react/node_modules/
 .trial-data/
+.local-run/
 
 # ---- C++ 作业（Lab2/）的编译产物：不入库 ----
 # VS Code 的构建任务会把可执行文件和调试符号生成在源码旁边，

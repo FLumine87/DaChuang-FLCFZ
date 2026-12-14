@@ -31,7 +31,7 @@ class MockHashingEngine(HashingEngineInterface):
         },
         {
             "id": "RET-004",
-            "summary": "绘画测试分析：房树人测试显示自我认知偏低，社会支持感薄弱",
+            "summary": "绘画测试分析：画面内容显示自我认知偏低，社会支持感薄弱",
             "tags": ["自我认知", "社会支持"],
         },
         {
@@ -148,6 +148,9 @@ class MockHashingEngine(HashingEngineInterface):
         random.seed(hash(str(data)) % (2**32))
         bits = "".join(str(random.randint(0, 1)) for _ in range(64))
         return format(int(bits, 2), "016x")
+
+    def delete_record_sync(self, record_id: str) -> None:
+        """The mock engine only searches its built-in fixtures."""
 
     def stats(self) -> Dict:
         return {

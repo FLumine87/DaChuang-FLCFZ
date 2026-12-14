@@ -1,32 +1,59 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { usePageActive } from '../../services/pageActivity';
 import { Search, Sparkles, Loader2, Camera, ChevronDown, FolderOpen, Mic, Image as ImageIcon, X } from 'lucide-react';
-import { adminSearch, fetchRetrievalMedia } from '../../services/mockApi';
+import { adminSearch, fetchRetrievalMedia, getAdminScreeningRecords } from '../../services/mockApi';
+import { getAdminSupplementMedia, listAllAdminSupplements, type AdminSupplement } from '../../services/adminApi';
 import AdminAlertBadge from '../components/AdminAlertBadge';
 import CameraCapture from '../../components/CameraCapture';
-import ThemeHistogram from '../../components/ThemeHistogram';
 import MultimodalFlowTabs from '../components/MultimodalFlowTabs';
 import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 import { toCorpusWavFile } from '../../utils/audioRecorder';
-import type { RetrievalResult } from '../data/adminMockData';
-import { corpusRecords } from '../../data/corpusRecords';
-
-const LEVEL_NAME: Record<string, string> = { green: '稳定', yellow: '关注', orange: '警告', red: '高危' };
-const LEVEL_PILL: Record<string, string> = {
-  green: 'bg-success-50 text-success-600', yellow: 'bg-warning-50 text-warning-600',
-  orange: 'bg-orange-50 text-orange-600', red: 'bg-danger-50 text-danger-600',
-};
+import type { RetrievalResult, ScreeningRecord } from '../data/adminMockData';
 
 interface RagReport {
   summary: string;
   sections?: { title: string; content: string }[];
 }
 
+/** 未检索时的样例条目：与「筛查管理」一致，量表筛查和多模态采集放在同一张列表里。 */
+interface SampleItem {
+  key: string;
+  kind: 'scale' | 'text' | 'audio' | 'image';
+  id: string;
+  name: string;
+  date: string;
+  detail: string;
+  level?: 'green' | 'yellow' | 'orange' | 'red';
+  /** 点击后填进检索框的文本（量表/文本用） */
+  query: string;
+  supplement?: AdminSupplement;
+}
+
+const SAMPLE_TYPE_LABEL: Record<SampleItem['kind'], string> = {
+  scale: '量表', text: '文本', audio: '语音', image: '图像',
+};
+const SAMPLE_TYPE_STYLE: Record<SampleItem['kind'], string> = {
+  scale: 'bg-primary-50 text-primary-600',
+  text: 'bg-slate-100 text-slate-600',
+  audio: 'bg-warning-50 text-warning-600',
+  image: 'bg-success-50 text-success-600',
+};
+const RISK_LEVELS = ['green', 'yellow', 'orange', 'red'] as const;
+
 export default function AdminRetrieval() {
+  const pageActive = usePageActive();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
   const [loading, setLoading] = useState(false);
   const [shown, setShown] = useState(20);
+  /* 未检索时的样例列表：量表筛查 + 文本/语音/图像采集（与「筛查管理」同一口径）。 */
+  const [screeningList, setScreeningList] = useState<ScreeningRecord[]>([]);
+  const [supplementList, setSupplementList] = useState<AdminSupplement[]>([]);
+  const [samplesLoading, setSamplesLoading] = useState(true);
+  const [samplesError, setSamplesError] = useState('');
+  /** 正在把某条采集的原文件读成查询输入（按条目 key 标记） */
+  const [sampleBusy, setSampleBusy] = useState<string | null>(null);
   const [results, setResults] = useState<RetrievalResult[] | null>(null);
   const [report, setReport] = useState<RagReport | null>(null);
   // 查询模态与媒体：后端支持文本 / 图像 / 语音三种查询，这里补齐入口
@@ -37,6 +64,8 @@ export default function AdminRetrieval() {
   const [cameraOpen, setCameraOpen] = useState(false);
   /** 图像查询下拉：从文件选择 / 现场拍照 */
   const [imgMenuOpen, setImgMenuOpen] = useState(false);
+  /** 语音查询下拉：从文件选择 / 现场录音 */
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const busy = useRef(false);
@@ -158,6 +187,84 @@ export default function AdminRetrieval() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoQuery]);
 
+  /* 未检索时的样例列表：用管理端真实的筛查与采集记录，而不是训练语料。 */
+  useEffect(() => {
+    let active = true;
+    Promise.all([getAdminScreeningRecords(), listAllAdminSupplements()])
+      .then(([records, supplements]) => {
+        if (!active) return;
+        setScreeningList(records);
+        setSupplementList(supplements);
+        setSamplesError('');
+      })
+      .catch((reason: unknown) => {
+        if (active) setSamplesError(reason instanceof Error ? reason.message : '加载失败');
+      })
+      .finally(() => { if (active) setSamplesLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const samples: SampleItem[] = [
+    ...screeningList.map((r) => {
+      const generated = r.symptomQuery?.trim() || '';
+      return {
+        key: `scale-${r.id}`,
+        kind: 'scale' as const,
+        id: r.id,
+        name: r.name,
+        date: r.date,
+        detail: generated || '该记录暂无可生成检索式的自述内容',
+        level: r.alertLevel,
+        query: generated || r.questionnaire,
+      };
+    }),
+    ...supplementList.map((s) => ({
+      key: `supplement-${s.id}`,
+      kind: s.kind,
+      id: `SUP-${s.id}`,
+      name: s.name,
+      date: s.createdAt,
+      detail: s.text || s.description || s.filename || '未填写说明',
+      level: RISK_LEVELS.find((level) => level === s.analysis?.level),
+      query: (s.text || s.description || '').trim(),
+      supplement: s,
+    })),
+  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  /** 点击样例：量表/文本直接填入检索式；语音/图像把原文件读成该模态的查询输入。 */
+  const useSampleAsQuery = async (item: SampleItem) => {
+    setSearchError('');
+    setMediaError('');
+    if (item.kind === 'scale' || item.kind === 'text') {
+      mediaVersion.current += 1;
+      setReading(false);
+      setMedia(null);
+      setModality('text');
+      setQuery(item.query);
+      return;
+    }
+    const supplement = item.supplement;
+    if (!supplement?.hasMedia) {
+      setMediaError('该条采集没有可用的原文件，无法作为查询输入。');
+      return;
+    }
+    setSampleBusy(item.key);
+    try {
+      const { content, mimeType } = await getAdminSupplementMedia(supplement.id);
+      const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+      const fallbackExt = item.kind === 'image' ? '.jpg' : '.wav';
+      let name = supplement.filename || `${item.kind}-${supplement.id}${fallbackExt}`;
+      if (!/\.[a-z0-9]+$/i.test(name)) name += fallbackExt;
+      const file = new File([bytes], name, { type: mimeType });
+      setQuery(item.query);
+      await pickMedia(item.kind, file);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : '原文件读取失败');
+    } finally {
+      setSampleBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <MultimodalFlowTabs active="search" />
@@ -196,7 +303,7 @@ export default function AdminRetrieval() {
           <div className="relative">
             <button
               type="button"
-              onClick={() => setImgMenuOpen((open) => !open)}
+              onClick={() => { setAudioMenuOpen(false); setImgMenuOpen((open) => !open); }}
               aria-haspopup="menu"
               aria-expanded={imgMenuOpen}
               title="上传图像或现场拍照，作为图像查询线索"
@@ -246,17 +353,61 @@ export default function AdminRetrieval() {
               </>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => document.getElementById('admin-media-audio')?.click()}
-            className={`cursor-pointer rounded-lg border px-3 py-2.5 text-sm transition-colors ${
-              modality === 'audio'
-                ? 'border-primary-500 bg-primary-50 text-primary-600'
-                : 'border-slate-200 text-slate-600 hover:border-primary-300'
-            }`}
-          >
-            语音查询
-          </button>
+          {/* 语音查询：与图像查询一致，一个按钮 + 两个动作（从文件选择 / 现场录音） */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => { setImgMenuOpen(false); setAudioMenuOpen((open) => !open); }}
+              aria-haspopup="menu"
+              aria-expanded={audioMenuOpen}
+              title="上传语音或直接录音，作为语音查询线索"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-sm transition-colors ${
+                modality === 'audio'
+                  ? 'border-primary-500 bg-primary-50 text-primary-600'
+                  : 'border-slate-200 text-slate-600 hover:border-primary-300'
+              }`}
+            >
+              <Mic className="h-4 w-4" />
+              语音查询
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${audioMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {audioMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setAudioMenuOpen(false)} />
+                <div
+                  role="menu"
+                  aria-label="语音查询方式"
+                  className="absolute right-0 top-full z-20 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      document.getElementById('admin-media-audio')?.click();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm text-slate-600 transition-colors hover:bg-slate-50"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    从文件选择
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      void recorder.start();
+                    }}
+                    disabled={!recorder.supported}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    现场录音
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <button
             onClick={() => void handleSearch()}
             disabled={loading || reading || recorder.recording || (!query.trim() && !media)}
@@ -266,16 +417,18 @@ export default function AdminRetrieval() {
             {loading ? '检索中...' : '检索'}
           </button>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-          {recorder.recording ? <>
-            <span role="status">正在录音 {recorder.seconds} 秒</span>
-            <button type="button" onClick={recorder.stop} className="ui-button">停止并使用录音</button>
-            <button type="button" onClick={recorder.cancel} className="ui-button">取消录音</button>
-          </> : <button type="button" disabled={!recorder.supported || loading || reading} onClick={() => void recorder.start()} className="ui-button">录音查询</button>}
-          {reading && <span role="status">正在读取并转换媒体…</span>}
-          {recorder.error && <p role="alert" className="text-danger-600">{recorder.error}</p>}
-          {searchError && <p role="alert" className="text-danger-600">检索失败：{searchError}，可以重新点击检索。</p>}
-        </div>
+        {(recorder.recording || reading || recorder.error || searchError) && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+            {recorder.recording && <>
+              <span role="status">正在录音 {recorder.seconds} 秒</span>
+              <button type="button" onClick={recorder.stop} className="ui-button">停止并使用录音</button>
+              <button type="button" onClick={recorder.cancel} className="ui-button">取消录音</button>
+            </>}
+            {reading && <span role="status">正在读取并转换媒体…</span>}
+            {recorder.error && <p role="alert" className="text-danger-600">{recorder.error}</p>}
+            {searchError && <p role="alert" className="text-danger-600">检索失败：{searchError}，可以重新点击检索。</p>}
+          </div>
+        )}
 
         {(media || mediaError) && (
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
@@ -313,12 +466,6 @@ export default function AdminRetrieval() {
 
       {!loading && results && (
         <>
-          {/* 命中主题分布柱状图：一眼看出这批相似案例集中在哪些困扰主题上。
-              数据来自检索结果的 tags 字段，不需要额外接口。 */}
-          {results.length > 0 && (
-            <ThemeHistogram hits={results} />
-          )}
-
           <div className="ui-card divide-y divide-slate-100">
             {results.length === 0 && (
               <div className="px-5 py-12 text-center text-sm text-slate-400">
@@ -452,61 +599,74 @@ export default function AdminRetrieval() {
       )}
 
       {!loading && !results && (
-        /* 空状态不再只有一张图标：把语料库的真实记录列出来，
-           管理员可以直接点一条试检索 —— 和个人端检索页同一套做法。
-           管理端看得更"横"：带主题标签与风险等级，便于按类别挑样本。 */
+        /* 空状态列出与「筛查管理」同一套条目：量表筛查 + 文本/语音/图像采集。
+           点一条把对应的数据填进检索栏 —— 文本直接填入，语音/图像把原文件
+           读成该模态的查询输入，检索能力与手动上传时完全一致。 */
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-slate-800">语料库记录</h2>
+              <h2 className="text-base font-semibold text-slate-800">筛查与采集记录</h2>
               <p className="mt-1 text-xs text-slate-500">
-                共 {corpusRecords.length} 条真实语料，每条含文本 / 语音 / 图像三个单元。
-                点一条把它填进检索框。
+                共 {samples.length} 条，含量表筛查与文本 / 语音 / 图像采集。
+                点一条自动填入对应的查询数据。
               </p>
             </div>
             <span className="text-xs tabular-nums text-slate-400">
-              已显示 {Math.min(shown, corpusRecords.length)} / {corpusRecords.length}
+              已显示 {Math.min(shown, samples.length)} / {samples.length}
             </span>
           </div>
+          {samplesLoading && <p role="status" className="mt-4 text-sm text-slate-500">正在加载筛查与采集记录…</p>}
+          {!samplesLoading && samplesError && (
+            <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
+              记录加载失败：{samplesError}
+            </p>
+          )}
+          {!samplesLoading && !samplesError && samples.length === 0 && (
+            <p className="mt-4 rounded-lg bg-slate-50 p-6 text-center text-sm text-slate-500">
+              暂时没有筛查或采集记录。个人端提交量表或采集内容后，这里会列出可检索的条目。
+            </p>
+          )}
           <ul className="mt-4 grid gap-2">
-            {corpusRecords.slice(0, shown).map((r) => (
-              <li key={r.id}>
+            {samples.slice(0, shown).map((item) => (
+              <li key={item.key}>
                 <button
                   type="button"
-                  onClick={() => setQuery(r.text)}
-                  className="w-full rounded-lg border border-slate-100 p-3.5 text-left transition-colors hover:border-primary-300 hover:bg-primary-50/40"
+                  onClick={() => void useSampleAsQuery(item)}
+                  disabled={sampleBusy === item.key}
+                  className="w-full rounded-lg border border-slate-100 p-3.5 text-left transition-colors hover:border-primary-300 hover:bg-primary-50/40 disabled:cursor-wait disabled:opacity-70"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs">
-                      <span className="font-medium tabular-nums text-slate-600">{r.id}</span>
-                      <span className="tabular-nums text-slate-400">{r.date}</span>
-                      {r.context && <span className="text-slate-400">· {r.context}</span>}
+                    <span className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-medium tabular-nums text-slate-600">{item.id}</span>
+                      <span className="tabular-nums text-slate-400">{item.date}</span>
+                      <span className="text-slate-400">· {item.name || '未填写姓名'}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${SAMPLE_TYPE_STYLE[item.kind]}`}>
+                        {SAMPLE_TYPE_LABEL[item.kind]}
+                      </span>
                     </span>
                     <span className="flex items-center gap-2">
-                      <span className="flex flex-wrap gap-1">
-                        {r.themes.map((t) => (
-                          <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">
-                            {t}
-                          </span>
-                        ))}
-                      </span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${LEVEL_PILL[r.level]}`}>
-                        {LEVEL_NAME[r.level]}
-                      </span>
+                      {(item.kind === 'audio' || item.kind === 'image') && (
+                        <span className="text-xs text-slate-400">
+                          {sampleBusy === item.key ? '正在读取原文件…' : `点击以${SAMPLE_TYPE_LABEL[item.kind]}检索`}
+                        </span>
+                      )}
+                      {item.level
+                        ? <AdminAlertBadge level={item.level} size="sm" />
+                        : <span className="text-xs text-slate-400">未分析</span>}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-sm leading-6 text-slate-600">{r.text}</p>
+                  <p className="mt-1.5 line-clamp-2 text-sm leading-6 text-slate-600">{item.detail}</p>
                 </button>
               </li>
             ))}
           </ul>
-          {shown < corpusRecords.length && (
+          {shown < samples.length && (
             <button
               type="button"
               onClick={() => setShown((n) => n + 20)}
               className="ui-button mt-3 w-full"
             >
-              显示更多（还有 {corpusRecords.length - shown} 条）
+              显示更多（还有 {samples.length - shown} 条）
             </button>
           )}
         </div>
@@ -514,7 +674,7 @@ export default function AdminRetrieval() {
 
       {/* 现场拍照：拍完与"图像查询"走同一条 pickMedia 链路 */}
       <CameraCapture
-        open={cameraOpen}
+        open={cameraOpen && pageActive}
         onClose={() => setCameraOpen(false)}
         onCapture={(file) => pickMedia('image', file)}
       />

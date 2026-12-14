@@ -11,7 +11,8 @@ import { MousePointerClick, X } from 'lucide-react';
  *
  *   1. 空态永远在**顶部**，不再被左列拉到同高后垂直居中到首屏之外；
  *      并且空态是“图标 + 一句标题 + 一句说明”，看得出这里可以操作。
- *   2. 详情栏 `sticky` 且限高内滚 —— 列表再长，点完也能在视口里看到变化。
+ *   2. 默认详情栏 `sticky` 且限高内滚 —— 列表再长，点完也能在视口里看到变化；
+ *      需要读长文的页面可传 <DetailPanel expand>，让详情随内容自然增高、整页滚动。
  *   3. 选中态与加载态**互斥**，加载用骨架屏，不再出现“返回列表 + 正在加载”两行并排。
  *   4. 关闭用标题栏右侧的 ×（分栏里换一张卡就是“返回”，不需要“返回列表”按钮）。
  *
@@ -23,6 +24,9 @@ const WIDTH = {
   sm: 'lg:grid-cols-[minmax(0,1fr)_340px]',
   md: 'lg:grid-cols-[minmax(0,1fr)_minmax(340px,380px)]',
   lg: 'lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)]',
+  /* 预警处置这类“右侧要读长文”的页面：窗口越宽，详情栏跟着变宽，
+     避免浏览器最大化后仍挤在 380px 里逐行折行。 */
+  xl: 'lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] xl:grid-cols-[minmax(0,1fr)_minmax(440px,520px)] 2xl:grid-cols-[minmax(0,1fr)_minmax(520px,620px)]',
 } as const;
 
 export function MasterDetail({
@@ -30,7 +34,6 @@ export function MasterDetail({
   detail,
   width = 'md',
   align = 'start',
-  matchList = false,
 }: {
   /** 左列：列表 + 分页等 */
   list: ReactNode;
@@ -39,26 +42,10 @@ export function MasterDetail({
   width?: keyof typeof WIDTH;
   /**
    * start（默认）：两列各自按内容高度排；
-   * stretch：右栏拉到与左栏同高（管理端预警页用，避免右侧空出一条）。
+   * stretch：右栏拉到与左栏同高（避免右侧空出一条）。
    */
   align?: 'start' | 'stretch';
-  /**
-   * 详情栏高度跟随左列（而不是被自己的内容撑高）：
-   * 右侧经常比左侧高（表单/历史），用 absolute 让详情不参与行高计算，
-   * 行高只由列表决定，详情再撑满这一行。配合 <DetailPanel embedded>。
-   */
-  matchList?: boolean;
 }) {
-  if (matchList) {
-    return (
-      <div className={`grid items-start gap-5 ${WIDTH[width]}`}>
-        <div className="min-w-0">{list}</div>
-        <div className="relative self-stretch">
-          <div className="lg:absolute lg:inset-0 lg:flex lg:flex-col">{detail}</div>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className={`grid gap-5 ${align === 'stretch' ? 'items-stretch' : 'items-start'} ${WIDTH[width]}`}>
       <div className="min-w-0">{list}</div>
@@ -78,7 +65,7 @@ export function DetailPanel({
   emptyIcon,
   emptyTitle = '选择一项查看详情',
   emptyDescription,
-  embedded = false,
+  expand = false,
   children,
 }: {
   /** 当前选中的 id；null 表示未选中。同时用来判断移动端是否要滚到详情 */
@@ -93,7 +80,12 @@ export function DetailPanel({
   emptyIcon?: ReactNode;
   emptyTitle?: string;
   emptyDescription?: ReactNode;
-  embedded?: boolean;
+  /**
+   * 详情栏随内容自然增高（不再限高内滚）：
+   * 处置记录、处理历史这类长文不再关在一个几百像素的小窗里滚动，
+   * 由整页滚动承担；窗口变宽时配合 MasterDetail 的 xl 宽度一起延展。
+   */
+  expand?: boolean;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -118,9 +110,9 @@ export function DetailPanel({
       ref={ref}
       className={[
         'flex scroll-mt-24 flex-col rounded-2xl border border-slate-200 bg-white shadow-sm',
-        embedded
-          ? /* 嵌在等高的格子里：撑满、内部滚动，不再 sticky */
-            'h-full min-h-0'
+        expand
+          ? /* 随内容增高：长文不关在小窗里滚，改由整页滚动 */
+            'h-auto'
           : /* 粘顶：顶栏是 sticky 的 h-16，留 24px 呼吸位；限高后详情自己滚 */
             'lg:sticky lg:top-[88px] lg:max-h-[calc(100dvh-112px)]',
       ].join(' ')}
@@ -158,7 +150,10 @@ export function DetailPanel({
               )}
             </div>
           </header>
-          <div className="app-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <div className={[
+            'app-scrollbar px-5 py-4',
+            expand ? '' : 'min-h-0 flex-1 overflow-y-auto',
+          ].join(' ')}>
             {loading ? (
               <DetailSkeleton />
             ) : error ? (

@@ -30,7 +30,7 @@
 - **筛查管理与数据采集**：问卷模板、筛查记录、多模态数据查看
 - **复核**：处理学生提交的复核请求
 - **检索与分析**：文字 / 语音 / 图像 / 现场拍照四种查询；命中结果可加载单元媒体并放大查看
-- **预警研判与处置**：在一个工作台查看群体筛查、处理预警、核对个案证据与审核随访任务。合成个案可选用 DeepSeek 生成复核草案。
+- **预警研判与处置**：在一个工作台查看群体筛查、处理预警、核对个案证据与审核随访任务。合成个案可选用 DeepSeek 生成复核草案，账号设置里可开关（默认开启）。
 - **案例档案**：表格列表 + 右侧抽屉（筛查记录 / 跟进记录两个页签）
 
 - **Agent 工作台**：个人端 Agent 的调试与验收入口
@@ -129,7 +129,8 @@ backend\venv\Scripts\python.exe backend\scripts\build_real_corpus.py `
 | 真实语料 | `backend/data/hashing/real_corpus.db`（离线构建，不入库） | 真实中文语音 / 文本 / 人脸 / 面诊图的跨模态检索 |
 | 指标复现 | 同上，跑评测脚本 | 复现 mAP / 跨模态类别一致率 / 效率 |
 
-引擎启动时优先读 `real_corpus.db`，缺失则自动回退到 `corpus.db`。
+首次建立索引时，优先读取 `real_corpus.db`，缺失则回退到 `corpus.db`。已有 `index.db` 的环境会复用索引。
+若要把已使用合成语料的环境切换到真实语料，先停止该环境的业务后端，把离线构建的 `real_corpus.db` 放到其 `backend/data/hashing/` 目录，再进入 `backend`，用该环境的 Python 运行 `python scripts/switch_to_real_corpus.py`。脚本会备份旧索引，保留本环境的新增单元及审核状态。重启后可在检索页面核对「数据来源 真实数据集」。
 
 ## 技术栈
 
@@ -214,6 +215,26 @@ DaChuang-FLCFZ/
 - Node.js 18+（推荐 20 LTS）
 - npm 9+
 - 可选：Docker（Neo4j、容器化部署）
+
+### 获取代码
+
+仓库保留了完整开发历史，历史中包含早期提交的大模型文件，完整 `clone` 约 75MB。
+只使用最新代码时建议**浅克隆**（约 5–8MB）：
+
+```bash
+git clone --depth 1 git@github.com:FLumine87/DaChuang-FLCFZ.git
+```
+
+需要查看历史提交时再执行 `git fetch --unshallow` 补全。
+
+以下大文件不在最新代码中，首次使用前需补齐到 `backend/models/`：
+
+| 文件 | 体积 | 获取方式 |
+| --- | --- | --- |
+| `bge-small-zh.onnx` | 约 91MB | `python backend/scripts/fetch_bge_model.py`，或从已部署环境拷贝 |
+| `mobilenetv2-fer.onnx` | 约 8.5MB | 仅 `HASHING_IMAGE_FEATURE=cnn` 时需要 |
+
+缺失时服务仍可启动：文本特征降级为 TF 275 维，检索精度下降，启动日志会提示。
 
 ### 一键启动（Windows，推荐）
 
@@ -407,7 +428,7 @@ docker compose up -d
 
 ### 参赛队伍
 
-「传智杯」参赛队伍 **腾龙队** —— 范永鑫、张文震、黄婉琳
+参赛队伍 **腾龙队** —— 范永鑫、张文震、黄婉琳
 
 ### 项目贡献者与开发历程
 

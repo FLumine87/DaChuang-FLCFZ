@@ -50,12 +50,22 @@ class Settings:
     R2_PUBLIC_BASE_URL: str = ""
 
     ENABLE_MOCK_ENGINES: bool = True
+    # Enable ordinary automated review tasks only after the campus pilot has been reviewed.
+    RISK_ROUTINE_ALERTS_ENABLED: bool = False
 
-    # Agent safety: an external model needs this switch and per-screening consent.
+    # 用户端 RAG 报告是否允许外部模型；管理端「预警研判与处置」不看这个开关，
+    # 以账号设置页里存库的模型开关（agent_model_settings）为准。
     AGENT_ALLOW_EXTERNAL_LLM: bool = False
-    AGENT_DEMO_DEEPSEEK_ENABLED: bool = False
+    # 管理端 AI 研判开关的首次运行默认值，之后以账号设置页里的开关（存库）为准。
+    AGENT_DEMO_DEEPSEEK_ENABLED: bool = True
     AGENT_PSEUDONYM_KEY: str = ""
     AGENT_RULESET_VERSION: str = "1.0"
+
+    # 管理端 AI 研判（个案 + 群体）调用参数
+    AGENT_AI_TIMEOUT_SECONDS: int = 35      # 单次模型调用上限
+    AGENT_AI_MAX_SUBJECTS: int = 60         # 群体输入里最多带多少个匿名主体
+    AGENT_AI_MIN_DEPT_SIZE: int = 3         # 小于该人数的院系折叠为“其他”
+    AGENT_AI_MAX_MATERIALS: int = 6         # 个案输入里最多带多少条多模态材料
 
     # 动态跨模态哈希引擎配置
     HASHING_USE_MOCK: bool = False
@@ -139,21 +149,8 @@ class Settings:
     #   仅通道化            音搜文 0.5136
     #   通道化 + 分组监督   音搜文 0.5332（+2.0）
     HASHING_LAMBDA_STRONG: float = 1.0
-    # 主引擎的图像特征来源："hand" = 192 维手工描述子（强度分块 ⊕ HOG）；
-    # "cnn" = 微调 MobileNetV2 的 1280 维表情特征（models/mobilenetv2-fer.onnx）。
-    # 两者有真实权衡（实测同语料 653 查询）：
-    #   hand: 图搜图 0.197 / 图搜文 0.331 / 图搜音 0.257
-    #   cnn : 图搜图 0.362 / 图搜文 0.162 / 图搜音 0.132
-    # CNN 让图像自身检索大涨（同模态），却让图像查文本/语音崩塌 —— CNN 特征
-    # 由 FER 的 7 类表情定义，与文本语义空间不同构，强行放进共享码空间会偏。
-    # 因此主引擎默认保持 "hand"（队长原行为，跨模态可用），
-    # 图像单模态检索走独立图像库（image_index.py，CNN + PCA + ITQ）。
-    # 模型文件缺失或 onnxruntime 不可用时自动退回，不报错。
-    # 图像特征后端：hand = 手工 HOG 192 维；cnn = MobileNetV2-FER 微调 1280 维。
-    # 默认 cnn：HOG 抓不住表情细节，图像检索实测 图搜图 0.1455 / 图搜文 0.2521；
-    # 换成 CNN 后 图搜图 0.4521（3.1 倍）/ 图搜文 0.4295，图像五格均值 +12.8 点。
-    # ★ 切换后端必须重建索引（查询码与库码需同源），语料里的图像特征
-    #   也要用 scripts/refresh_corpus_media_features.py 刷新，否则不可复现。
+    # 主引擎的图像特征来源：cnn 为 MobileNetV2-FER 1280 维，hand 为 HOG 192 维。
+    # 切换后端时应更新语料中的预存图像特征，并重新训练投影、编码索引。
     HASHING_IMAGE_FEATURE: str = "cnn"
 
     # 语音特征后端：mfcc = 64 维手工统计量（默认，零依赖）；
@@ -235,6 +232,14 @@ class Settings:
                         if k in os.environ:
                             continue
                         setattr(self, k, _coerce(getattr(self, k), v))
+        # 环境变量优先：容器/云平台只注入环境变量、镜像里没有 .env 文件时，
+        # 上面的白名单和 .env 解析都不会生效，SECRET_KEY、DATABASE_URL、
+        # DEEPSEEK_* 等部署参数会被类默认值静默忽略。这里统一按字段类型覆盖。
+        for key in dir(self):
+            if not key.isupper() or key not in os.environ:
+                continue
+            if hasattr(self, key):
+                setattr(self, key, _coerce(getattr(self, key), os.environ[key]))
 
     def apply_worker_overrides(self, env) -> None:
         """Worker 环境下由入口调用：把 Cloudflare vars/secrets 覆盖到配置。
@@ -242,14 +247,17 @@ class Settings:
         vars/secrets 在 Worker env 上以同名字段暴露（纯字符串）；
         D1/R2 等非字符串绑定不经此处理（见 app.core.runtime）。
         """
-        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING",
+        bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING", "RISK_ROUTINE_ALERTS_ENABLED",
                      "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED"}
         for key in (
             "SECRET_KEY", "DEBUG", "ENABLE_MOCK_ENGINES", "AGENT_ALLOW_EXTERNAL_LLM",
+            "RISK_ROUTINE_ALERTS_ENABLED",
             "AGENT_DEMO_DEEPSEEK_ENABLED",
             "AGENT_PSEUDONYM_KEY", "AGENT_RULESET_VERSION",
             "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",
             "DEEPSEEK_MAX_TOKENS", "DEEPSEEK_TEMPERATURE",
+            "AGENT_AI_TIMEOUT_SECONDS", "AGENT_AI_MAX_SUBJECTS",
+            "AGENT_AI_MIN_DEPT_SIZE", "AGENT_AI_MAX_MATERIALS",
             "ZHIPUAI_API_KEY", "ZHIPUAI_MODEL", "ZHIPUAI_ENABLE_THINKING",
             "RAG_PROVIDER", "R2_BUCKET_NAME", "R2_PUBLIC_BASE_URL",
             "ACCESS_TOKEN_EXPIRE_MINUTES",

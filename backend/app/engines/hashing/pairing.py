@@ -238,7 +238,7 @@ def build_supervision(
                 S[j][i] = v
 
     # 对角线恒为 1
-    if isinstance(S, np.ndarray):
+    if _NP and isinstance(S, np.ndarray):
         np.fill_diagonal(S, 1.0)
     else:
         for i in range(n):

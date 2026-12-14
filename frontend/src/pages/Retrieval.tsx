@@ -1,15 +1,16 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { usePageActive } from '../services/pageActivity';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   corpusRecords,
   MODALITY_META,
   type Modality,
 } from '../data/corpusRecords';
 
-/** 语料记录等级外观：与全站 稳定/关注/警告/高危 同一套口径 */
+/** 语料记录的等级外观 */
 const LEVEL_NAME: Record<string, string> = {
   unknown: '未评估',
-  green: '稳定',
+  green: '正常',
   yellow: '关注',
   orange: '警告',
   red: '高危',
@@ -45,16 +46,16 @@ import {
   uploadFile,
   saveUserSupplement,
 } from '../services/mockApi';
-import { USE_MOCK } from '../services/http';
+import { getToken, USE_MOCK } from '../services/http';
+import { requestConsent } from '../services/consent';
 import { supplementModalityText } from '../services/localKg';
 import type { RetrievalResult, RetrievalIndexInfo } from '../data/mockData';
 import CameraCapture from '../components/CameraCapture';
-import ThemeHistogram from '../components/ThemeHistogram';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { toCorpusWavFile } from '../utils/audioRecorder';
 import { assessRetrieval, type RetrievalAnalysisReport as RagReport, type RetrievalAssessment } from '../services/screeningAssessment';
 import RetrievalAssessmentCard from '../components/RetrievalAssessmentCard';
-import type { CollectionAnalysis } from '../services/mockApi';
+import type { CollectionAnalysis, PersonalSupplement } from '../services/mockApi';
 import { readIncludeOriginalInput, readSaveToSystem } from '../services/retrievalPreferences';
 
 const modalityIcons = {
@@ -82,6 +83,13 @@ const SOURCE_LABELS: Record<string, string> = {
 
 type QueryModality = 'text' | 'image' | 'audio';
 
+/* 档案里的媒体是 /uploads/... 相对路径；跨域部署时补上 API 前缀 */
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
+function assetUrl(url: string): string {
+  if (/^(https?:|blob:|data:)/.test(url)) return url;
+  return `${API_BASE}${url}`;
+}
+
 /** 读取本地文件为纯 base64（后端只接受不含 data URL 前缀的内容） */
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -97,7 +105,11 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export default function Retrieval({ collectionReport }: { collectionReport?: CollectionAnalysis } = {}) {
+  const pageActive = usePageActive();
+  const pageActiveRef = useRef(pageActive);
+  useLayoutEffect(() => { pageActiveRef.current = pageActive; }, [pageActive]);
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'all' | 'text' | 'audio' | 'image'>('all');
   /* 返回条数：滑条控制 1~20 条（后端另有 1~50 的兜底夹取）。
@@ -119,11 +131,15 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
         传的内容在这张列表里看不到（"只上传不挂靠"的另一面）。 */
   const [mine, setMine] = useState<typeof corpusRecords>([]);
   const savedReportsRef = useRef<Map<number, CollectionAnalysis>>(new Map());
+  /* 补充记录原文缓存：按 id 打开某条记录时直接取它自己的文字/媒体，
+     不用 URL 上的 q 或文件名 —— 那是上一条内容的残留，容易串。 */
+  const supplementsRef = useRef<PersonalSupplement[]>([]);
   useEffect(() => {
     if (collectionReport) return;
     let alive = true;
     getPersonalSupplements().then((sups) => {
       if (!alive) return;
+      supplementsRef.current = sups;
       sups.forEach((item) => { if (item.analysis) savedReportsRef.current.set(item.id, item.analysis); });
       setMine(sups.map((item) => ({ id: `SUP-${item.id}`, date: item.createdAt ?? '', themes: [],
         level: item.analysis?.level ?? 'unknown', severity: 0, context: '我的检索记录', supplementId: item.id,
@@ -137,8 +153,6 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     };
   }, [collectionReport]);
   const [report, setReport] = useState<RagReport | null>(null);
-  // 两项偏好在「账号设置」页调整，这里只读取（见 services/retrievalPreferences）
-  const includeOriginalInputRef = useRef(readIncludeOriginalInput());
   /** 结论先展示，RAG 分析异步补充到同一张结论卡中。 */
   const [reportPhase, setReportPhase] = useState<'idle' | 'thinking' | 'done'>('idle');
   /** 当前报告请求的序号：思考期间再次检索时，旧请求回来直接丢弃 */
@@ -240,70 +254,56 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
 
   const canSearch = queryModality === 'text' ? !!query.trim() : !!mediaFile;
 
-  /* ── 送入检索数据 ─────────────────────────────────────────────────────────
-     默认开启：检索页的每一次查询，都和「心理筛查」页的采集一样算一条数据记录，
-     存下来之后首页「最近一次输入」、我的档案和管理端都能看到。
-     开关已移到「账号设置 → 检索与分析偏好」，这里只读本机设置。 */
-  const saveToSystemRef = useRef(readSaveToSystem());
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveMessage, setSaveMessage] = useState('');
-  /** 同一次输入点「检索范围」会反复触发检索（点范围即检索），但入库只该有一次：
-   *  按 模态 + 内容 + 文件 做指纹，存过就跳过；改字或换文件才算新的一条。 */
-  const persistedKeysRef = useRef<Map<string, CollectionAnalysis | null>>(new Map());
+  // 同一份输入切换检索范围时复用正在进行或已完成的保存。
+  const savesRef = useRef(new Map<string | File, Promise<CollectionAnalysis | null | undefined>>());
 
-  /** 把一次检索作为一条采集记录送入系统。
-   *
-   *  走的是「心理筛查」页采集落库的同一套接口：有已完成的筛查记录就挂在那条下，
-   *  一条都没有就挂到用户名下（首页同样读得到）。后端保存时会再跑一次哈希分析、
-   *  把内容写进待审核索引，所以首页「最近一次输入」、检索页「我的记录」、
-   *  管理端的数据审核与案例都能看到这条。
-   *
-   *  失败只报"没送进去"，不影响已经拿到的检索结果。 */
   const pushToSystem = async (input: {
     query: string;
     modality: QueryModality;
     file: File | null;
     sequence: number;
+    retrievalToken?: string;
+    automatic?: boolean;
   }) => {
     const text = input.query.trim();
-    if (input.modality === 'text' && !text) return;
-    if (input.modality !== 'text' && !input.file) return;
-
-    const key = `user|${input.modality}|${text}|${input.file ? `${input.file.name}:${input.file.size}:${input.file.lastModified}` : ''}`;
-    if (persistedKeysRef.current.has(key)) return persistedKeysRef.current.get(key);
+    const key = input.modality === 'text' ? text : input.file;
+    if (!key) return;
+    const session = getToken();
+    const canSave = () => getToken() === session && (!input.automatic || readSaveToSystem());
+    if (!canSave()) return;
 
     setSaveState('saving');
     setSaveMessage('正在送入系统…');
-    try {
-      /* 图像/语音要先落盘换成 url：后端按 uploads 路径再抽一次模态特征，
-         只给 base64 进不了索引，管理端也就看不到这条。 */
-      let payload: {
-        kind: 'text' | 'audio' | 'image';
-        text?: string;
-        filename?: string;
-        url?: string;
-        description?: string;
-      };
-      if (input.modality === 'text') {
-        payload = { kind: 'text', text };
-      } else {
-        const up = await uploadFile(input.file!);
-        payload = {
-          kind: input.modality,
-          filename: up.filename,
-          url: up.url,
-          description: up.analysis,
-        };
+    const save = async () => {
+      if (!(await requestConsent('archive')) || !canSave()) return;
+      const { modality: kind, retrievalToken, file } = input;
+      if (kind === 'text') {
+        return saveUserSupplement({ kind, text, retrievalToken, consent: true });
       }
-
-      const report = await saveUserSupplement({ ...payload, retrievalToken: retrievalTokenRef.current });
-
-      persistedKeysRef.current.set(key, report);
+      const { filename, url, analysis } = await uploadFile(file!);
+      if (!canSave()) return;
+      return saveUserSupplement({ kind, filename, url, description: analysis, retrievalToken, consent: true });
+    };
+    const saving = savesRef.current.get(key) ?? save();
+    savesRef.current.set(key, saving);
+    try {
+      const report = await saving;
+      if (report === undefined) {
+        if (savesRef.current.get(key) === saving) savesRef.current.delete(key);
+        if (input.sequence === searchSeqRef.current) {
+          setSaveState('idle');
+          setSaveMessage('');
+        }
+        return;
+      }
       if (input.sequence !== searchSeqRef.current) return report;
       setSaveState('saved');
-      setSaveMessage('已作为一条记录存入系统，检索初筛依据已保存到你的档案');
+      setSaveMessage('已作为一条记录存入系统，检索初筛依据已保存到您的档案');
       return report;
     } catch (e) {
+      if (savesRef.current.get(key) === saving) savesRef.current.delete(key);
       if (input.sequence !== searchSeqRef.current) return null;
       /* 图像/语音要先把文件传上去才能入库。本部署的文件上传后端未启用（固定 503），
          这种情况直接说清楚"只做了检索、没入库"，别把 axios 的英文错误抛给用户。 */
@@ -321,7 +321,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
   };
 
   const updateReport = (text: string, currentResults: RetrievalResult[], current: RetrievalAssessment) => {
-    const includeOriginal = includeOriginalInputRef.current;
+    const includeOriginal = readIncludeOriginalInput();
     const modality = current.queryModality ?? assessmentInputRef.current.modality;
     const fallback: RagReport = {
       summary: current.conclusion, riskLevel: current.levelLabel,
@@ -353,7 +353,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     });
   };
 
-  const refreshAssessment = async () => {
+  const refreshAssessment = async (followupAnswers?: Record<string, string>) => {
     const sequence = searchSeqRef.current;
     setAssessmentLoading(true); setAssessmentError(null);
     ++reportSeqRef.current;
@@ -362,10 +362,11 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
       const updated = await assessRetrieval({
         query: assessmentQueryRef.current, modality: assessmentInputRef.current.modality,
         supplementId: assessment?.supplementId,
-        retrievalToken: retrievalTokenRef.current,
+        retrievalToken: retrievalTokenRef.current, followupAnswers,
       });
       if (sequence !== searchSeqRef.current) return;
       setAssessment(updated);
+      if (followupAnswers) window.dispatchEvent(new Event('risk-summary-changed'));
       updateReport(assessmentQueryRef.current, results ?? [], updated);
     } catch (e) {
       if (sequence === searchSeqRef.current) setAssessmentError(e instanceof Error ? e.message : '评估更新失败，请重试');
@@ -374,8 +375,12 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     }
   };
 
-  const openSavedAssessment = async (row: (typeof corpusRecords)[number], reportOverride?: CollectionAnalysis) => {
-    if (!row.supplementId) { setQuery(row.text); return; }
+  const openSavedAssessment = async (
+    row: (typeof corpusRecords)[number],
+    reportOverride?: CollectionAnalysis,
+    inputOverride?: { modality?: QueryModality; file?: File | null },
+  ) => {
+    if (!row.supplementId) return;
     const sequence = ++searchSeqRef.current;
     ++reportSeqRef.current;
     const saved = reportOverride ?? savedReportsRef.current.get(row.supplementId);
@@ -385,11 +390,17 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
       summary: hit.summary || '', tags: hit.tags ?? [], date: hit.date || '',
       alertLevel: ['green', 'yellow', 'orange', 'red'].includes(hit.alertLevel) ? hit.alertLevel as 'green' | 'yellow' | 'orange' | 'red' : 'unknown',
     }));
+    setLoading(false);
+    setSaveState('idle'); setSaveMessage('');
     setQuery(row.text); setResults(previousHits); setReport(null); setReportPhase('idle'); setAssessment(null);
     setAssessmentLoading(true); setAssessmentError(null); setError(null);
     assessmentQueryRef.current = row.text;
     savedContextRef.current = { id: row.supplementId, query: row.text };
-    assessmentInputRef.current = { query: row.text, modality: saved?.modality ?? (row.text ? 'text' : row.audio ? 'audio' : 'image'), file: null };
+    assessmentInputRef.current = {
+      query: row.text,
+      modality: inputOverride?.modality ?? saved?.modality ?? (row.text ? 'text' : row.audio ? 'audio' : 'image'),
+      file: inputOverride?.file ?? null,
+    };
     setIndexInfo((saved?.index ?? null) as RetrievalIndexInfo | null);
     try {
       const current = await assessRetrieval({ query: row.text, supplementId: row.supplementId });
@@ -402,15 +413,87 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     } finally { if (sequence === searchSeqRef.current) setAssessmentLoading(false); }
   };
 
+  /* 「用这条去检索」：只认记录 id —— 文字、语音/图片都从这条记录自己身上取，
+     不读 URL 上的 q / 文件名，避免把上一条记录的内容串到这一条。
+       · 纯文字：文字进输入框，不挂媒体；
+       · 文字 + 语音/图片：文字进输入框，同时取回原文件挂到媒体线索；
+       · 纯语音/图片：输入框留空，只挂这条记录自己的媒体。
+     最后打开它已保存的检索结论（没有保存过就按 id 现取一次评估）。 */
+  const openSupplementRecord = async (supplementId: number, fallbackQuery = '') => {
+    const sequence = ++searchSeqRef.current;
+    ++reportSeqRef.current;
+    setLoading(false);
+    setResults(null);
+    setIndexInfo(null);
+    setAssessment(null);
+    setAssessmentLoading(true);
+    setAssessmentError(null);
+    setReport(null);
+    setReportPhase('idle');
+    setSaveState('idle');
+    setSaveMessage('');
+    clearMedia();
+    setQuery('');
+    setError(null);
+
+    /* 优先用「筛查记录」跳转时随路由带过来的这条记录本身；
+       刷新 / 其它入口没有携带时，再按 id 从档案里取，最后才退回 URL 上的文字。 */
+    const carried = (location.state as { supplement?: PersonalSupplement } | null)?.supplement ?? null;
+    let item: PersonalSupplement | null = carried && carried.id === supplementId ? carried : null;
+    if (!item) item = supplementsRef.current.find((s) => s.id === supplementId) ?? null;
+    if (!item) {
+      try {
+        const sups = await getPersonalSupplements();
+        supplementsRef.current = sups;
+        item = sups.find((s) => s.id === supplementId) ?? null;
+      } catch {
+        /* 取不到记录也继续按 id 打开结论，不影响用户查看已保存的分析 */
+      }
+    }
+    if (sequence !== searchSeqRef.current) return;
+
+    const modality: QueryModality = item?.kind === 'audio' || item?.kind === 'image' ? item.kind : 'text';
+    const text = (item ? item.text ?? '' : fallbackQuery).trim();
+
+    setQueryModality(modality);
+    setQuery(text);
+
+    let media: File | null = null;
+    if (item && modality !== 'text' && item.url) {
+      try {
+        const resp = await fetch(assetUrl(item.url));
+        if (resp.ok) {
+          const blob = await resp.blob();
+          media = new File([blob], item.filename || `${modality}-${item.id}`, { type: blob.type || undefined });
+        }
+      } catch {
+        /* 原文件取不回来时只少一张缩略图 / 播放器，结论照常展示 */
+      }
+    }
+    if (sequence !== searchSeqRef.current) return;
+    if (media) {
+      setMediaFile(media);
+      setMediaPreview(URL.createObjectURL(media));
+    }
+
+    void openSavedAssessment({
+      id: `SUP-${supplementId}`, date: item?.createdAt ?? '', themes: [], level: item?.analysis?.level ?? 'unknown',
+      severity: 0, context: '我的记录', text, audio: '', image: '', supplementId,
+      screeningId: item?.screeningId,
+    }, item?.analysis, { modality, file: media });
+  };
+
   const saveAssessmentInput = async () => {
     const sequence = searchSeqRef.current;
+    const retrievalToken = retrievalTokenRef.current;
     setAssessmentLoading(true); setAssessmentError(null);
     try {
-      const saved = await pushToSystem({ ...assessmentInputRef.current, sequence });
+      const saved = await pushToSystem({ ...assessmentInputRef.current, sequence, retrievalToken });
       if (sequence !== searchSeqRef.current) return;
+      if (saved === undefined) return;
       const supplementId = saved?.supplementId ?? saved?.assessment?.supplementId;
       if (!supplementId) throw new Error('本次输入尚未完成保存与评估，请检查保存提示后重试。');
-      const current = await assessRetrieval({ query: assessmentQueryRef.current, supplementId, retrievalToken: retrievalTokenRef.current });
+      const current = await assessRetrieval({ query: assessmentQueryRef.current, supplementId, retrievalToken });
       if (sequence !== searchSeqRef.current) return;
       setAssessment(current);
       savedContextRef.current = { id: supplementId, query: assessmentQueryRef.current };
@@ -438,6 +521,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     if (!effCanSearch) return;
     const effScope = scopeOverride ?? scope;
     const effTopK = topKOverride ?? topK;
+    const autoSave = persistOverride ?? readSaveToSystem();
     const sequence = ++searchSeqRef.current;
     ++reportSeqRef.current;
     const returnSupplementId = queryModality === 'text'
@@ -475,24 +559,25 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
       if (sequence !== searchSeqRef.current) return;
       setResults((res.results ?? []) as RetrievalResult[]);
       setIndexInfo((res.index ?? null) as RetrievalIndexInfo | null);
-      retrievalTokenRef.current = res.assessment?.retrievalToken;
+      const retrievalToken = res.assessment?.retrievalToken;
+      retrievalTokenRef.current = retrievalToken;
       if (res.assessment) { setAssessment(res.assessment); setAssessmentLoading(false); }
       setLoading(false);
       /* 送入系统放在结果渲染之后：即使这一步失败，也不影响这一屏的检索结果。 */
       try {
-        const saved = !returnSupplementId && (persistOverride ?? saveToSystemRef.current)
-          ? await pushToSystem({ query: effQuery, modality: queryModality, file: mediaFile, sequence })
+        const saved = !returnSupplementId && autoSave
+          ? await pushToSystem({ query: effQuery, modality: queryModality, file: mediaFile, sequence, retrievalToken, automatic: true })
           : null;
         if (sequence !== searchSeqRef.current) return;
         const current = await assessRetrieval({
-          query: effQuery, modality: queryModality, retrievalToken: retrievalTokenRef.current,
+          query: effQuery, modality: queryModality, retrievalToken,
           supplementId: returnSupplementId ? Number(returnSupplementId) : saved?.supplementId ?? saved?.assessment?.supplementId,
         });
         if (sequence !== searchSeqRef.current) return;
         setAssessment(current);
         if (current.supplementId && queryModality === 'text') savedContextRef.current = { id: current.supplementId, query: effQuery };
         retrievalTokenRef.current = current.retrievalToken;
-        if (searchParams.get('assessmentSupplementId')) {
+        if (pageActiveRef.current && searchParams.get('assessmentSupplementId')) {
           const next = new URLSearchParams(searchParams);
           next.delete('assessmentSupplementId'); next.delete('screeningId'); next.delete('q');
           setSearchParams(next, { replace: true });
@@ -588,10 +673,11 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
     const savedId = Number(searchParams.get('assessmentSupplementId'));
     if ((!autoQuery.trim() && !savedId) || autoRanRef.current === autoContext) return;
     autoRanRef.current = autoContext;
-    if (!autoQuery.trim() && Number.isInteger(savedId) && savedId > 0) {
-      void openSavedAssessment({ id: `SUP-${savedId}`, date: '', themes: [], level: 'unknown', severity: 0,
-        context: '我的记录', text: '', audio: '', image: '', supplementId: savedId,
-        screeningId: searchParams.get('screeningId') || undefined });
+    /* 带记录 id 时一律按这条记录自己的内容挂载（文字 / 语音 / 图片），
+       不再用 URL 上的 q 去跑一次文本检索 —— 否则纯图片条目会把生成的特征说明
+       当查询词，也容易串到上一条内容。 */
+    if (Number.isInteger(savedId) && savedId > 0) {
+      void openSupplementRecord(savedId, autoQuery);
       return;
     }
     setQuery(autoQuery);
@@ -900,6 +986,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
             report={report} reportPhase={reportPhase}
             onSave={() => void saveAssessmentInput()}
             onRefresh={() => void refreshAssessment()}
+            onFollowup={(answers) => void refreshAssessment(answers)}
             onRetryReport={() => { if (assessment) updateReport(assessmentQueryRef.current, results, assessment); }}
           />
           <div className="ui-card ">
@@ -974,12 +1061,6 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
                 </button>
               </div>}
             </div>
-            {/* 命中主题分布柱状图：让使用者一眼看出"这批相似参考集中在哪些困扰主题上"，
-                而不是逐条去读。数据直接来自检索结果的 tags 字段（不需要额外接口）。
-                放在结果列表之上作为可视化摘要。 */}
-            <div className="px-5 pt-5">
-              <ThemeHistogram hits={results} />
-            </div>
             <div className="divide-y divide-slate-100">
               {(showAllResults ? results : results.slice(0, 3)).map((result) => {
                 const Icon = modalityIcons[result.modality] ?? FileText;
@@ -1032,7 +1113,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
                     </div>
                     <p className="text-sm text-slate-600 mt-2">{result.summary}</p>
                     <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs leading-5">
-                      <p className="font-medium text-slate-700">本次用途：{reference?.usage === 'screening' ? '用于形成上方初筛结论' : reference?.usage === 'followup' ? '用于选择补充问题' : reference?.usage === 'explanation' ? '用于解释参考' : '候选参考，未用于风险定级'}</p>
+                      <p className="font-medium text-slate-700">本次用途：{reference?.usage === 'screening' ? reference.referenceWeight === 2 ? '主题原文参考，可用于选择追问' : '用于说明匹配情绪或主题' : reference?.usage === 'followup' ? '用于选择补充问题' : reference?.usage === 'explanation' ? '用于解释参考' : '候选参考，未用于风险定级'}</p>
                       {reference && <p className="mt-1 text-slate-500">{reference.reason}{reference.questionIds.length ? ` · 关联问题 ${reference.questionIds.join('、')}` : ''}</p>}
                       {!reference && <p className="mt-1 text-slate-500">相似度表示检索相关性，不是本人患病概率。</p>}
                     </div>
@@ -1192,7 +1273,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
                 记录与参考语料
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                「我的记录」只属于你自己；「参考语料」是系统内置的相似样例，不是你的历史。
+                「我的记录」只属于您自己；「参考语料」是系统内置的相似样例，不是您的历史。
                 {HIST_MODE_DESC[histMode]}
                 ；点一条直接用它的文本检索。
               </p>
@@ -1268,15 +1349,18 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
                     </span>
                     <span className="text-[11.5px] text-slate-400">
                       {group === 'mine'
-                        ? '仅你自己采集的内容，属于个人历史'
-                        : '系统内置样例，用于参考和对比，不属于你的历史'}
+                        ? '仅您自己采集的内容，属于个人历史'
+                        : '系统内置样例，用于参考和对比，不属于您的历史'}
                     </span>
                   </li>
                 )}
               <li>
                 <button
                   type="button"
-                  onClick={() => void openSavedAssessment(r)}
+                  onClick={() => {
+                    if (r.supplementId) void openSupplementRecord(r.supplementId, r.text);
+                    else { clearMedia(); setQuery(r.text); }
+                  }}
                   className="w-full rounded-xl border border-slate-100 p-4 text-left transition-colors hover:border-primary-300 hover:bg-primary-50/40"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1336,7 +1420,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
           {historyTotal === 0 && (
             <p className="mt-4 rounded-xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-400">
               {historySource === 'mine'
-                ? '你还没有采集过这个模态的记录。可以先去「心理筛查」补一条，或切到「参考语料」看看系统样例。'
+                ? '您还没有采集过这个模态的记录。可以先去「心理筛查」补一条，或切到「参考语料」看看系统样例。'
                 : '当前筛选下还没有记录。切回「全部来源」或「全部模态」试试。'}
             </p>
           )}
@@ -1391,7 +1475,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
 
       {/* 现场拍照：拍完与"从文件选择"走同一条 pickMedia → base64 → 检索链路 */}
       <CameraCapture
-        open={cameraOpen}
+        open={cameraOpen && pageActive}
         onClose={() => setCameraOpen(false)}
         onCapture={(file) => pickMedia('image', file)}
       />

@@ -38,6 +38,10 @@ def main():
                     choices=("image", "audio"))
     ap.add_argument("--limit", type=int, default=0, help="只处理前 N 条（调试用）")
     args = ap.parse_args()
+    cnn_features = None
+    if args.modality == "image" and str(settings.HASHING_IMAGE_FEATURE).lower() == "cnn":
+        from app.engines.hashing.engine import DynamicCrossModalHashingEngine
+        cnn_features = DynamicCrossModalHashingEngine()._cnn_image_feature
 
     conn = sqlite3.connect(args.db)
     cur = conn.cursor()
@@ -52,17 +56,13 @@ def main():
 
     done = fail = skip = 0
     t0 = time.time()
-    for unit_id, path, feat in rows:
+    for unit_id, path, _feature in rows:
         if not path or not os.path.exists(path):
             skip += 1
             continue
         try:
             if args.modality == "image":
-                if str(settings.HASHING_IMAGE_FEATURE).lower() == "cnn":
-                    from app.engines.hashing.engine import DynamicCrossModalHashingEngine
-                    vec = DynamicCrossModalHashingEngine()._cnn_image_feature(path)
-                else:
-                    vec = RF.image_feature(path)
+                vec = cnn_features(path) if cnn_features else RF.image_feature(path)
             else:
                 vec = RF.audio_feature(path)
         except Exception as exc:

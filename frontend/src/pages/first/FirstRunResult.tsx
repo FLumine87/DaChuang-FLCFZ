@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import StewardPanel from '../../components/StewardPanel';
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -165,12 +166,13 @@ export default function FirstRunResult() {
       }
       body={
         <>
-          本次结果帮助你了解近期状态。
+          本次结果帮助您了解近期状态。
           <br />
           也为之后的记录提供参考。
         </>
       }
       steps={firstRunSteps(4)}
+      afterBody={<StewardPanel />}
     >
       {/* ============ 本次筛查报告卡 ============ */}
       {/* 长宽固定：切「结果摘要 / 分析依据 / 后续建议」时卡片尺寸不变，内容多就在卡内滚动（用户要求：方框长宽不要变） */}
@@ -273,7 +275,7 @@ export default function FirstRunResult() {
                   免责声明保持小号浅灰，一眼就能看出哪句是本次结果。 */}
               <p className="text-[17px] font-medium leading-8 text-slate-900">
                 {isPss
-                  ? "本次记录反映你过去一个月的主观压力感受。之后可以结合生活情况，回看自己的得分变化。"
+                  ? "本次记录反映您过去一个月的主观压力感受。之后可以结合生活情况，回看自己的得分变化。"
                   : result.description}
               </p>
               <p className="text-[12px] leading-5 text-slate-400">
@@ -372,7 +374,7 @@ export default function FirstRunResult() {
 
           {tab === "advice" && (
             <ul className="grid gap-4">
-              {adviceList(draft.level ?? result.level).map((item) => (
+              {adviceList(result.level).map((item) => (
                 <li key={item.title} className="flex items-start gap-3">
                   <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary-50 text-primary-600">
                     <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />

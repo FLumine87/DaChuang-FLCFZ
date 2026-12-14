@@ -1,4 +1,5 @@
 from urllib.parse import unquote
+from app.services import notifications as notices
 from app.services import review_requests_service as service
 
 async def send(ctx):
@@ -20,7 +21,7 @@ async def staff_action(ctx, request_id):
     return await service.staff_action(ctx, unquote(str(request_id)))
 
 async def notifications(ctx):
-    return await service.notifications(ctx)
+    return await notices.list_notices(ctx)
 
 async def read(ctx, notification_id):
-    return await service.read_notification(ctx, unquote(str(notification_id)))
+    return await notices.mark_read(ctx, unquote(str(notification_id)))

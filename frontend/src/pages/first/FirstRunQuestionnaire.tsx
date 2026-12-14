@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { usePageActive } from '../../services/pageActivity';
+import { Link, useSearchParams } from "react-router-dom";
+import { useWorkspaceNavigate } from '../../services/useWorkspaceNavigate';
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,6 +14,7 @@ import {
 import { calculateQuestionnaireScore, QUESTIONNAIRE_ANSWER_ENCODING, QUESTIONNAIRE_VERSION, questionnaires } from "../../data/questionnaireData";
 import { getScaleGuide } from "../../data/scaleGuide";
 import { submitScreening } from "../../services/mockApi";
+import { requestConsent } from "../../services/consent";
 import { getCurrentSession } from "../../auth/session";
 import {
   getDraft,
@@ -42,7 +45,7 @@ import ScaleIntroDialog from "./ScaleIntroDialog";
  *      可展开具体求助方式；它不占用左侧主视觉，也不是量表介绍。
  */
 export default function FirstRunQuestionnaire() {
-  const navigate = useNavigate();
+  const navigate = useWorkspaceNavigate();
   const [params] = useSearchParams();
   const scaleParam = params.get("scale") ?? getFirstRunState().scaleId ?? null;
   const definition = useMemo(
@@ -189,6 +192,7 @@ export default function FirstRunQuestionnaire() {
     setError("");
     setSaving(true);
     try {
+      if (!(await requestConsent())) return;
       const totalScore = calculateQuestionnaireScore(definition.id, answers);
       const maxScore = questions[0].options.reduce((max, option) => Math.max(max, option.value), 0) * total;
       const result = definition.scoring(totalScore);
@@ -505,7 +509,7 @@ function SafetySupportCard() {
         需要支持时
       </h4>
       <p className="mt-2.5 text-[13px] leading-6 text-slate-600">
-        无论选择哪一项，你都可以先停下来寻求支持。
+        无论选择哪一项，您都可以先停下来寻求支持。
       </p>
 
       {open ? (
@@ -571,8 +575,9 @@ function EnterToAdvance({
   enabled: boolean;
   onEnter: () => boolean;
 }) {
+  const pageActive = usePageActive();
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !pageActive) return;
     const handleKey = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || event.repeat || event.metaKey || event.ctrlKey) return;
       const target = event.target as HTMLElement | null;
@@ -582,6 +587,6 @@ function EnterToAdvance({
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [enabled, onEnter]);
+  }, [enabled, onEnter, pageActive]);
   return null;
 }

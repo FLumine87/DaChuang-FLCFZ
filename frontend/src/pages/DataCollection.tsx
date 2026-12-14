@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  FileText, Mic, ImageIcon, Upload, Sparkles,
+  FileText, Mic, ImageIcon, Upload, Sparkles, Camera,
   Square, Play, Pause, Trash2, CheckCircle2, AlertCircle, X,
   ClipboardList, Search, ArrowRight,
 } from 'lucide-react';
@@ -10,8 +10,12 @@ import {
   saveUserSupplement,
   type CollectionAnalysis,
 } from '../services/mockApi';
+import { requestConsent } from '../services/consent';
 import ScreeningWorkspace from './ScreeningWorkspace';
 import Retrieval from './Retrieval';
+import CurrentSafetyNotice from '../components/CurrentSafetyNotice';
+import { RetainedView } from '../components/RetainedWorkspace';
+import { usePageActive } from '../services/pageActivity';
 
 interface PersistResult {
   ok: boolean;
@@ -25,7 +29,7 @@ async function persistCollection(
   payload: { text?: string; filename?: string; url?: string; description?: string },
 ): Promise<PersistResult> {
   try {
-    const report = await saveUserSupplement({ kind, ...payload, analysisMode: 'retrieval' });
+    const report = await saveUserSupplement({ kind, ...payload, analysisMode: 'retrieval', consent: true });
     return { ok: true, report };
   } catch {
     /* 落库失败不阻塞用户 —— 文件已经传上去了，页面照常提示成功 */
@@ -86,6 +90,9 @@ function useCollectionRevision(onInputChange: () => void) {
 
 // ─── Audio Tab ────────────────────────────────────────────────────────────────
 function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
+  const pageActive = usePageActive();
+  const activeRef = useRef(pageActive);
+  useEffect(() => { activeRef.current = pageActive; }, [pageActive]);
   const { revision, invalidate } = useCollectionRevision(onInputChange);
   const [recordState, setRecordState] = useState<RecordState>('idle');
   const [elapsed, setElapsed] = useState(0);
@@ -103,6 +110,18 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
   const uploadRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (pageActive) return;
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (recorderRef.current?.state === 'recording') {
+      recorderRef.current.stop();
+      setRecordState('stopped');
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    Object.values(audioRefs.current).forEach((audio) => audio.pause());
+    setPlayingId(null);
+  }, [pageActive]);
+
+  useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -116,6 +135,11 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
     setRecordState('requesting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!activeRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecordState('idle');
+        return;
+      }
       streamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
@@ -198,7 +222,7 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[360px]">
       {/* Recorder */}
       <div className="ui-card p-5">
         <h3 className="font-semibold text-slate-800 mb-4">实时录音</h3>
@@ -296,6 +320,8 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
             onClick={async () => {
               const sequence = revision.current;
               setUploadError('');
+              const agreed = await requestConsent();
+              if (!agreed || sequence !== revision.current) return;
               const failed: string[] = [];
               for (const entry of audioList) {
                 if (!entry.file) continue;
@@ -352,24 +378,96 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
   const { revision, invalidate } = useCollectionRevision(onInputChange);
   const [images, setImages] = useState<ImageEntry[]>([]);
   const [submitted, setSubmitted] = useState(false);
+  const [submittedCount, setSubmittedCount] = useState(0);
   const [uploadError, setUploadError] = useState('');
   const [dragging, setDragging] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  const addFiles = useCallback((files: FileList | null) => {
-    if (!files?.length) return;
+  const addFiles = useCallback((files: FileList | File[] | null) => {
+    if (!files) return;
+    const list = Array.from(files).filter((file) => file.type.startsWith('image/'));
+    if (!list.length) return;
     invalidate();
     setSubmitted(false);
-    Array.from(files).forEach((file) => {
-      if (!file.type.startsWith('image/')) return;
-      const url = URL.createObjectURL(file);
-      setImages((prev) => [
-        ...prev,
-        { id: Date.now().toString() + Math.random(), name: file.name, url, size: formatBytes(file.size), file },
-      ]);
-    });
-    setSubmitted(false);
+    setImages((prev) => [
+      ...prev,
+      ...list.map((file) => ({
+        id: Date.now().toString() + Math.random(),
+        name: file.name,
+        url: URL.createObjectURL(file),
+        size: formatBytes(file.size),
+        file,
+      })),
+    ]);
   }, [invalidate]);
+
+  useEffect(() => {
+    if (!cameraOpen) return;
+    let cancelled = false;
+    setCameraError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('当前浏览器不支持直接拍照，请改用选择文件。');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      // 桌面端没有后置摄像头时，回退到任意可用摄像头。
+      .catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
+      .then((stream) => {
+        if (cancelled || !videoRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        videoRef.current.srcObject = stream;
+        void videoRef.current.play();
+      })
+      .catch(() => {
+        if (!cancelled) setCameraError('无法访问摄像头（授权被拒绝或没有可用设备），可改用选择文件。');
+      });
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, [cameraOpen]);
+
+  useEffect(() => {
+    if (!cameraOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCameraOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [cameraOpen]);
+
+  const capturePhoto = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) {
+      setCameraError('摄像头尚未就绪，请稍候再试。');
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob) {
+      setCameraError('拍照失败，请重试。');
+      return;
+    }
+    const now = new Date();
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const name = `photo-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-`
+      + `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.jpg`;
+    addFiles([new File([blob], name, { type: 'image/jpeg' })]);
+    setCameraOpen(false);
+  };
 
   const remove = (id: string) => {
     invalidate();
@@ -378,25 +476,14 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <>
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[360px]">
       {/* Drop zone */}
       <div className="ui-card p-5">
         <h3 className="font-semibold text-slate-800 mb-2">绘画 / 图像上传</h3>
         <p className="text-sm text-slate-500 mb-4">
-          可上传房树人绘画或情绪记录配图。图片仅用于辅助了解情绪表达，不能单独作为诊断依据。
+          可上传情绪记录配图。图片仅用于辅助了解情绪表达，不能单独作为诊断依据。
         </p>
-        <div
-          onClick={() => fileRef.current?.click()}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
-          className={`border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition-colors
-            ${dragging ? 'border-primary-500 bg-primary-50' : 'border-slate-200 hover:border-primary-400 hover:bg-primary-50/30'}`}
-        >
-          <ImageIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-sm text-slate-600">拖拽图片到此处，或点击选择文件</p>
-          <p className="text-xs text-slate-400 mt-1">支持 JPG、PNG、WEBP，最大 20MB</p>
-        </div>
         <input
           ref={fileRef}
           type="file"
@@ -405,90 +492,169 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
           className="hidden"
           onChange={(e) => addFiles(e.target.files)}
         />
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setCameraOpen(true)}
+            className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 px-4 py-8 text-center transition-colors hover:border-primary-400 hover:bg-primary-50/30 cursor-pointer"
+          >
+            <Camera className="w-8 h-8 text-slate-400" />
+            <p className="text-sm font-medium text-slate-700">拍照</p>
+            <p className="text-xs leading-5 text-slate-400">调用摄像头拍摄</p>
+          </button>
+          <div
+            onClick={() => fileRef.current?.click()}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+            className={`flex h-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors
+              ${dragging ? 'border-primary-500 bg-primary-50' : 'border-slate-200 hover:border-primary-400 hover:bg-primary-50/30'}`}
+          >
+            <Upload className="w-8 h-8 text-slate-400" />
+            <p className="text-sm font-medium text-slate-700">选择文件</p>
+            <p className="text-xs leading-5 text-slate-400">拖拽或点击，支持 JPG、PNG、WEBP，最大 20MB</p>
+          </div>
+        </div>
         <div className="mt-3 space-y-1 text-xs leading-5 text-slate-500">
-          <p className="text-[12px]">房树人（HTP）：画一幅包含房子、树和人的图，拍照或扫描后上传；不需要画得好看。</p>
-          <p>情绪记录配图：上传能表达当天心情的照片或画，例如风景或涂鸦。</p>
+          <p>情绪记录配图：上传能表达当天心情的照片或画。</p>
         </div>
       </div>
 
-      {/* Preview */}
+      {/* Preview：送入哈希引擎后清空列表，只保留提交结果 */}
       <div className="ui-card p-5 flex flex-col gap-4">
-        <h3 className="font-semibold text-slate-800">已上传图像（{images.length}）</h3>
-
-        {images.length === 0 ? (
-          <div className="text-center py-12 text-slate-400 text-sm">上传后图像预览显示在这里</div>
+        {submitted ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+            <CheckCircle2 className="w-8 h-8 text-success-600" />
+            <p className="text-sm text-success-700">已提交 {submittedCount} 张图像，图像哈希编码完成</p>
+            <p className="text-xs text-slate-400">如需继续提交，重新拍照或选择文件即可。</p>
+          </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 overflow-y-auto max-h-72">
-            {images.map((img) => (
-              <div key={img.id} className="relative group rounded-lg overflow-hidden border border-slate-200">
-                <img src={img.url} alt={img.name} className="w-full h-28 object-cover" />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center">
-                  <button
-                    onClick={() => remove(img.id)}
-                    aria-label="移除这张图片"
-                    className="bg-white rounded-md p-1 cursor-pointer"
-                  >
-                    <X className="w-4 h-4 text-danger-500" />
-                  </button>
-                </div>
-                <p className="text-xs text-slate-500 truncate px-2 py-1 bg-white">{img.name}</p>
-              </div>
-            ))}
-          </div>
-        )}
+          <>
+            <h3 className="font-semibold text-slate-800">已上传图像（{images.length}）</h3>
 
-        {images.length > 0 && !submitted && (
-          <button
-            onClick={async () => {
-              const sequence = revision.current;
-              setUploadError('');
-              const failed: string[] = [];
-              for (const img of images) {
-                if (!img.file) continue;
-                try {
-                  const up = await uploadFile(img.file);
+            {images.length === 0 ? (
+              <div className="text-center py-12 text-slate-400 text-sm">上传后图像预览显示在这里</div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 overflow-y-auto max-h-72">
+                {images.map((img) => (
+                  <div key={img.id} className="relative group rounded-lg overflow-hidden border border-slate-200">
+                    <img src={img.url} alt={img.name} className="w-full h-28 object-cover" />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center">
+                      <button
+                        onClick={() => remove(img.id)}
+                        aria-label="移除这张图片"
+                        className="bg-white rounded-md p-1 cursor-pointer"
+                      >
+                        <X className="w-4 h-4 text-danger-500" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-500 truncate px-2 py-1 bg-white">{img.name}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {images.length > 0 && (
+              <button
+                onClick={async () => {
+                  const sequence = revision.current;
+                  setUploadError('');
+                  const agreed = await requestConsent();
+                  if (!agreed || sequence !== revision.current) return;
+                  const failed: string[] = [];
+                  for (const img of images) {
+                    if (!img.file) continue;
+                    try {
+                      const up = await uploadFile(img.file);
+                      if (sequence !== revision.current) return;
+                      const res = await persistCollection('image', { filename: up.filename, url: up.url, description: up.analysis });
+                      if (sequence !== revision.current) return;
+                      if (!res.ok) throw new Error('本次采集保存失败，请重试');
+                      if (res.report) onReport(res.report);
+                    } catch (e) {
+                      console.error('上传图像失败', e);
+                      failed.push(img.name);
+                    }
+                  }
+                  // 同上：只有真正全部成功才报成功，避免"哈希编码完成"的误报
                   if (sequence !== revision.current) return;
-                  const res = await persistCollection('image', { filename: up.filename, url: up.url, description: up.analysis });
-                  if (sequence !== revision.current) return;
-                  if (!res.ok) throw new Error('本次采集保存失败，请重试');
-                  if (res.report) onReport(res.report);
-                } catch (e) {
-                  console.error('上传图像失败', e);
-                  failed.push(img.name);
-                }
-              }
-              // 同上：只有真正全部成功才报成功，避免"哈希编码完成"的误报
-              if (sequence !== revision.current) return;
-              if (failed.length) {
-                setUploadError(`${failed.length} 张图像未能上传：${failed.join('、')}`);
-              } else {
-                setSubmitted(true);
-              }
-            }}
-            className="inline-flex items-center justify-center gap-2 py-2.5 bg-primary-500 text-white rounded-lg hover:bg-primary-600 text-sm font-medium transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" /> 送入动态哈希引擎
-          </button>
-        )}
-        {submitted && (
-          <div className="flex items-center gap-2 py-2.5 px-4 bg-success-50 rounded-lg border border-success-500/30">
-            <CheckCircle2 className="w-4 h-4 text-success-600" />
-            <p className="text-sm text-success-700">已提交 {images.length} 张图像，图像哈希编码完成</p>
-          </div>
-        )}
-        {uploadError && (
-          <div className="flex items-start gap-2 py-2.5 px-4 bg-danger-50 rounded-lg border border-danger-500/30">
-            <AlertCircle className="w-4 h-4 text-danger-600 mt-0.5 shrink-0" />
-            <p className="text-sm text-danger-700">
-              {uploadError}
-              <span className="text-danger-600/80">
-                （本部署的文件上传后端尚未启用，返回 503；数据未送入哈希引擎）
-              </span>
-            </p>
-          </div>
+                  if (failed.length) {
+                    setUploadError(`${failed.length} 张图像未能上传：${failed.join('、')}`);
+                  } else {
+                    setSubmittedCount(images.length);
+                    setImages([]);
+                    setSubmitted(true);
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-2 py-2.5 bg-primary-500 text-white rounded-lg hover:bg-primary-600 text-sm font-medium transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" /> 送入动态哈希引擎
+              </button>
+            )}
+            {uploadError && (
+              <div className="flex items-start gap-2 py-2.5 px-4 bg-danger-50 rounded-lg border border-danger-500/30">
+                <AlertCircle className="w-4 h-4 text-danger-600 mt-0.5 shrink-0" />
+                <p className="text-sm text-danger-700">
+                  {uploadError}
+                  <span className="text-danger-600/80">
+                    （本部署的文件上传后端尚未启用，返回 503；数据未送入哈希引擎）
+                  </span>
+                </p>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
+
+    {cameraOpen && (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="拍照采集"
+      >
+        <div className="w-full max-w-lg rounded-2xl bg-white p-4 shadow-xl">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-semibold text-slate-800">拍照</h3>
+            <button
+              type="button"
+              onClick={() => setCameraOpen(false)}
+              aria-label="关闭拍照"
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-black">
+            <video ref={videoRef} playsInline muted className="h-full w-full object-contain" />
+            {cameraError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/60 p-4 text-center text-sm leading-6 text-white">
+                {cameraError}
+              </div>
+            )}
+          </div>
+          <div className="mt-4 flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setCameraOpen(false)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => void capturePhoto()}
+              disabled={Boolean(cameraError)}
+              className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              <Camera className="h-4 w-4" /> 拍摄
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -518,6 +684,12 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
     setSaving(true);
     setError('');
     try {
+      const agreed = await requestConsent();
+      if (sequence !== revision.current) return;
+      if (!agreed) {
+        setError('未同意上传，本次记录没有保存。');
+        return;
+      }
       const res = await persistCollection('text', { text: content });
       if (sequence !== revision.current) return;
       if (res.ok) {
@@ -534,12 +706,12 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
 
   return (
     /* 纯文本采集：量表入口已经独立成「量表填写」标签页，这里只留文字记录本身 */
-    <div className="ui-card p-5">
+    <div className="ui-card p-5 min-h-[360px] flex flex-col">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="font-semibold text-slate-800">文本采集</h3>
           <p className="mt-1 text-sm text-slate-500">
-            描述你近期的情绪状态、睡眠情况、人际关系和学习压力变化。
+            描述您近期的情绪状态、睡眠情况、人际关系和学习压力变化。
           </p>
         </div>
         <span className="text-xs text-slate-400">{freeText.length} 字</span>
@@ -555,11 +727,12 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
           setError('');
         }}
         placeholder="今天感觉……最近睡眠……人际上……"
-        className="mt-4 w-full h-40 p-3 border border-slate-200 rounded-lg text-sm text-slate-700 resize-none focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+        className="mt-4 w-full flex-1 min-h-32 p-3 border border-slate-200 rounded-lg text-sm text-slate-700 resize-none focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
       />
-      <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
+      {!saved && <CurrentSafetyNotice draft={freeText} />}
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-auto pt-3">
         <p className="text-xs leading-5 text-slate-500">
-          这段文字会保存到你的档案，仅用于自我回顾与检索分析。
+          这段文字会保存到您的档案，仅用于自我回顾与检索分析。
         </p>
         <button
           onClick={submitDiary}
@@ -573,7 +746,7 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-success-500/30 bg-success-50 py-2.5 px-4">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-success-600" />
           <p className="min-w-0 flex-1 text-sm leading-6 text-success-700">
-            记录已保存到你的档案，可在「筛查记录」里回看。
+            记录已保存到您的档案，可在「筛查记录」里回看。
           </p>
           {/* 直接把这次写的内容带进检索页并自动分析 —— 用户不用再手动搜一遍。
               带上 supplementId 还能直接打开这条记录已算好的结论。 */}
@@ -598,7 +771,7 @@ function TextTab({ onReport, onInputChange }: CollectionInputProps) {
   );
 }
 
-// 结果只属于当前表单会话；切换标签卸载后不恢复历史结果。
+// 当前表单会话随工作页保留，修改输入时才清理旧结果。
 function CollectionSession({ kind }: { kind: 'text' | 'audio' | 'image' }) {
   const [report, setReport] = useState<CollectionAnalysis | null>(null);
   const clearReport = useCallback(() => setReport(null), []);
@@ -689,11 +862,13 @@ export default function DataCollection() {
         })}
       </div>
 
-      {(activeTab === 'text' || activeTab === 'audio' || activeTab === 'image') && <CollectionSession key={activeTab} kind={activeTab} />}
-      {activeTab === 'scale' && <ScreeningWorkspace />}
+      {(['text', 'audio', 'image'] as const).map((kind) => (
+        <RetainedView key={kind} active={activeTab === kind}><CollectionSession kind={kind} /></RetainedView>
+      ))}
+      <RetainedView active={activeTab === 'scale'}><ScreeningWorkspace /></RetainedView>
       {/* 检索分析：与采集同页。Retrieval 的根元素是 space-y-6 的普通容器，
           直接嵌进来即可，不需要为它另做一套页面外壳。 */}
-      {activeTab === 'retrieval' && <Retrieval />}
+      <RetainedView active={activeTab === 'retrieval'}><Retrieval /></RetainedView>
 
 
     </div>

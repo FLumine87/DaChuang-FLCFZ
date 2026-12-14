@@ -53,9 +53,7 @@ class AdminWorkflowTest(unittest.IsolatedAsyncioTestCase):
         self.other_id = db.execute(
             "INSERT INTO users (username, password_hash, name, role) VALUES (?, ?, ?, ?)",
             ("other_test", "unused", "乙", "user"))
-        questionnaire_id = db.execute(
-            "INSERT INTO questionnaires (code, name, max_score) VALUES (?, ?, ?)",
-            ("PHQ-9", "PHQ-9", 27))
+        questionnaire_id = db.query_one("SELECT id FROM questionnaires WHERE code = 'PHQ-9'")["id"]
         self.screening_id = db.execute(
             "INSERT INTO screenings (screening_id, user_id, name, questionnaire_id, score, "
             "max_score, status, alert_level, screening_date) "
@@ -118,7 +116,8 @@ class AdminWorkflowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.query_one("SELECT role FROM users WHERE username = 'rogue'")["role"], "user")
 
     async def test_personal_search_does_not_return_indexed_private_records(self):
-        async def fake_search(_data):
+        async def fake_search(_data, *, viewer):
+            self.assertEqual(viewer, {"user_id": self.user_id, "role": "user"})
             return ([
                 {"id": "scr-7", "record_id": "scr-7", "summary": "私有作答"},
                 {"id": "corpus-1", "record_id": "corpus-1", "summary": "公开语料"},
@@ -189,7 +188,7 @@ class AdminWorkflowTest(unittest.IsolatedAsyncioTestCase):
         safe_answers = {str(index): 0 for index in range(1, 10)}
         status, response = await self.call("POST", "/api/personal/screenings", role="user",
                                            payload={"questionnaire": "PHQ-9", "answers": safe_answers,
-                                                    "score": 27, "level": "red", "name": "乙"})
+                                                    "consent": True, "score": 27, "level": "red", "name": "乙"})
         self.assertEqual(status, 200, response)
         screening = db.query_one("SELECT * FROM screenings WHERE screening_id = ?",
                                  (response["data"]["id"],))
@@ -205,15 +204,16 @@ class AdminWorkflowTest(unittest.IsolatedAsyncioTestCase):
         risky_answers = {str(index): 2 for index in range(1, 10)}
         status, response = await self.call("POST", "/api/personal/screenings", role="user",
                                            payload={"questionnaire": "PHQ-9", "answers": risky_answers,
-                                                    "score": 0, "level": "green"})
+                                                    "consent": True, "score": 0, "level": "green"})
         self.assertEqual(status, 200, response)
-        self.assertEqual(response["data"]["riskLevel"], "red")
+        self.assertEqual(response["data"]["riskLevel"], "orange")
+        self.assertEqual(response["data"]["safetyStatus"], "needs_review")
         status, response = await self.call("GET", "/api/personal/warnings", role="user")
         self.assertEqual(status, 200)
         self.assertEqual(len(response["data"]), 2)
 
         status, _ = await self.call("POST", "/api/personal/screenings", role="user",
-                                    payload={"questionnaire": "PHQ-9", "answers": {"1": 3}})
+                                    payload={"questionnaire": "PHQ-9", "answers": {"1": 3}, "consent": True})
         self.assertEqual(status, 400)
 
 

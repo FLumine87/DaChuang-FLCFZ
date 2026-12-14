@@ -136,7 +136,9 @@ class DeepSeekRAGEngine(RAGEngineInterface):
             if report:
                 if screening_data.get("screening_assessment"):
                     from app.services.screening_assessment import lock_report
-                    report = lock_report(report, screening_data["screening_assessment"])
+                    report = lock_report(report, screening_data["screening_assessment"],
+                                         reference_texts=screening_data.get("reference_texts"),
+                                         personal_home=bool(screening_data.get("personal_home")))
                 report["subject"] = screening_data.get("name", "被试")
                 report["date"] = datetime.now().strftime("%Y-%m-%d")
                 # 如实标记：这一段只有真正拿到大模型输出才会走到
@@ -158,7 +160,12 @@ class DeepSeekRAGEngine(RAGEngineInterface):
     def _build_prompt(self, screening_data: Dict, knowledge_text: str) -> str:
         if screening_data.get("screening_assessment"):
             from app.services.screening_assessment import assessment_prompt
-            return assessment_prompt(screening_data["screening_assessment"], knowledge_text, screening_data.get("original_input"))
+            prompt = assessment_prompt(screening_data["screening_assessment"], knowledge_text, screening_data.get("original_input"),
+                                       reference_texts=screening_data.get("reference_texts"),
+                                       personal_home=bool(screening_data.get("personal_home")))
+            if screening_data.get('personal_context'):
+                prompt += '\n【获准使用的个人档案，仅用于个性化解释与建议，不得改变本次筛查结论】\n' + screening_data['personal_context']
+            return prompt
         score = screening_data.get("score", 0)
         max_score = screening_data.get("max_score", 100)
         alert_level = screening_data.get("alert_level", "green")
@@ -215,7 +222,7 @@ class DeepSeekRAGEngine(RAGEngineInterface):
 
 要求：分析必须具体引用检索命中案例的证据（相似度、风险分布），不要泛泛而谈；
 报告全文不得出现"得分 0 分 / 满分 100 分"之类的量表得分表述（本场景没有量表）。
-请直接返回JSON，不要包含其他文字。"""
+直接称呼用户时统一使用「您」，保留引用的用户原话。请直接返回JSON，不要包含其他文字。"""
 
     def _call_deepseek(self, prompt: str) -> str:
         url = f"{settings.DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions"

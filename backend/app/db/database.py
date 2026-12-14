@@ -27,7 +27,12 @@ CREATE TABLE IF NOT EXISTS users (
     department    TEXT,
     phone         TEXT,
     email         TEXT,
+    avatar        TEXT,
     is_active     INTEGER DEFAULT 1,
+    -- 是否同意把本人筛查数据用于模型训练：默认不同意，个人端设置页可开启
+    training_consent    INTEGER DEFAULT 0,
+    training_consent_at DATETIME,
+    submit_without_prompt INTEGER NOT NULL DEFAULT 0,
     created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -287,6 +292,42 @@ CREATE INDEX IF NOT EXISTS ix_action_plans_user ON action_plans(user_id, status)
 -- 去重逻辑放在代码里：同 rule_key 若还有待办、或完成未满冷却期，就跳过。
 CREATE INDEX IF NOT EXISTS ix_action_plans_rule ON action_plans(user_id, rule_key);
 
+CREATE TABLE IF NOT EXISTS web_notification_reads (
+    recipient_id INTEGER NOT NULL,
+    notice_id TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipient_id, notice_id)
+);
+CREATE TABLE IF NOT EXISTS risk_review_notices (
+    id TEXT PRIMARY KEY,
+    recipient_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_notices_recipient ON risk_review_notices(recipient_id, created_at);
+
+CREATE TABLE IF NOT EXISTS risk_review_tasks (
+    alert_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    track TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    latest_day TEXT NOT NULL,
+    valid_until TEXT,
+    current INTEGER NOT NULL DEFAULT 1,
+    evidence TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_risk_review_tasks_subject ON risk_review_tasks(user_id, track, subject, latest_day);
+CREATE TABLE IF NOT EXISTS risk_task_sync (
+    user_id INTEGER PRIMARY KEY,
+    revision TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_media_fingerprints (
+    user_id INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (user_id, file_path)
+);
+
 -- 心理日记的「便签」：给某一条记录补一段自己的注解。
 -- 与记录分开存而不是加列到 screening_supplements，原因有两条：
 --   1) 不必给既有表做 ALTER，老库直接可用；
@@ -341,6 +382,20 @@ def init_db_sync() -> None:
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if "user_id" not in columns:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+        # 头像：存储 256×256 JPEG 的 data URL，纯新增列，ALTER 即可
+        user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        if "avatar" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+        # 训练数据同意（个人端设置页开关）：默认 0 = 不同意。
+        # 只有明确开启后，本人的筛查/记录才可能被审核发布进共享训练集；
+        # 判定点见 engines/hashing/engine.py::_collect_db_rows。
+        if "training_consent" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN training_consent INTEGER DEFAULT 0")
+        if "training_consent_at" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN training_consent_at DATETIME")
+        # 旧字段代表跳过提交，不能迁移为同意直接提交。
+        if "submit_without_prompt" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN submit_without_prompt INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_screenings_user_id ON screenings(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_cases_user_id ON cases(user_id)")
         # Agent 知识图谱迁移层（对应 worker/seed/002）：早期本地库缺这两列，
@@ -446,7 +501,16 @@ def init_db_sync() -> None:
                         conn.execute(f"UPDATE {table} SET review_status = 'approved'")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_screenings_review ON screenings(review_status)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_supplements_review ON screening_supplements(review_status)")
+        from app.handlers.steward_bridge import SCHEMA as steward_schema
+        conn.executescript(steward_schema)
+        from app.services.risk_summary import SCHEMA as risk_schema
+        for statement in risk_schema:
+            conn.execute(statement)
         _seed_demo_accounts(conn)
+        # 量表模板：个人端提交量表时按 code 查表，表空会报「问卷不存在」。
+        # 启动时补齐个人端的量表模板，保留现有模板及记录。
+        from app.db.questionnaires import seed_questionnaires
+        seed_questionnaires(conn)
         conn.commit()
 
 
@@ -525,6 +589,11 @@ async def init_db() -> None:
         if env is None:
             return
         await env.DB.exec(SCHEMA_SQL)
+        from app.handlers.steward_bridge import SCHEMA as steward_schema
+        await env.DB.exec(steward_schema)
+        from app.services.risk_summary import SCHEMA as risk_schema
+        for statement in risk_schema:
+            await env.DB.prepare(statement).run()
     else:
         init_db_sync()
 

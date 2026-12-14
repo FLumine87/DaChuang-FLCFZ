@@ -119,6 +119,17 @@ class BridgeStore:
         finally:
             conn.close()
 
+    def delete_record(self, record_id: str) -> bool:
+        if not os.path.isfile(self.units_path):
+            return False
+        conn = self._conn()
+        try:
+            with conn:
+                cursor = conn.execute("DELETE FROM bridge_units WHERE record_id = ?", (record_id,))
+                return cursor.rowcount > 0
+        finally:
+            conn.close()
+
     def load_units(self) -> Dict[str, Dict]:
         conn = self._conn()
         try:

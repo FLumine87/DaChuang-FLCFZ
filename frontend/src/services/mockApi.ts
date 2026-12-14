@@ -210,7 +210,13 @@ export interface SearchResponse<T> {
   assessment?: RetrievalAssessment;
 }
 
+export interface DashboardInput {
+  id:string; kind:'scale'|'text'|'audio'|'image'; at:string; text:string;
+  recordId?:string|null; supplement?:PersonalSupplement; scale?:PersonalScreeningRecord;
+}
 export interface DashboardResponse {
+  latestInput?:DashboardInput|null;
+  screeningActivity?: { total:number; byKind:Record<DashboardInput['kind'],number> };
   moodTrend: MoodTrendPoint[];
   warningDistribution: { name: string; value: number; color: string }[];
   warningEvents: WarningEvent[];
@@ -324,7 +330,10 @@ function mockLoginResult(username: string, password: string): LoginResult {
 
 export async function apiLogin(
   username: string,
-  password: string
+  password: string,
+  /** 验证码（服务端生成、服务端校验）；离线演示流程不会用到 */
+  captchaId?: string,
+  captchaCode?: string
 ): Promise<LoginResult> {
   if (USE_MOCK) {
     await delay();
@@ -334,7 +343,11 @@ export async function apiLogin(
   try {
     const data = await request.post<{ token: string; role: string; name: string }>(
       '/api/auth/login',
-      { username, password },
+      {
+        username,
+        password,
+        ...(captchaId ? { captchaId, captchaCode: captchaCode ?? '' } : {}),
+      },
       { timeout: AUTH_TIMEOUT }
     );
     // 后端返回的role可能是'admin'或'counselor'，前端统一处理
@@ -434,6 +447,23 @@ export async function getScreeningRecords(): Promise<PersonalScreeningRecord[]> 
   }
 }
 
+/** Unified screening history. Scales and media remain distinct source records. */
+export async function getPersonalScreeningHistory(): Promise<DashboardInput[]> {
+  if (!USE_MOCK) {
+    try {
+      const rows = await request.get<DashboardInput[]>('/api/personal/records');
+      return rows.map(row => row.scale ? {...row, scale:withLocalRetrieval([row.scale])[0]} : row);
+    } catch (err) {
+      if (!fallbackToDemo(err)) throw err;
+    }
+  }
+  const [scales,media] = await Promise.all([getScreeningRecords(),getPersonalSupplements()]);
+  return [
+    ...scales.filter(s=>s.status==='completed').map<DashboardInput>(s=>({id:`scale:${s.id}`,kind:'scale',at:s.date,recordId:s.id,text:`${s.questionnaire}：${s.score}/${s.maxScore}分`,scale:s})),
+    ...media.map<DashboardInput>(s=>({id:`media:${s.id}`,kind:s.kind,at:s.createdAt || '',recordId:s.screeningId,text:s.text || s.filename || '',supplement:s})),
+  ];
+}
+
 /**
  * 把本次「检索与解释」的快照挂到这条筛查记录上（L1：只存在浏览器本地）。
  *
@@ -494,7 +524,8 @@ export async function submitScreening(data: {
       maxScore: data.maxScore,
     };
   }
-  return request.post('/api/personal/screenings', data);
+  /* 调用方已确认同意或读取了账号的免确认设置。 */
+  return request.post('/api/personal/screenings', { ...data, consent: true });
 }
 
 /** 采集分析报告里的一条命中记录（后端 /api/personal/supplements 返回）。 */
@@ -559,7 +590,7 @@ export async function saveScreeningSupplement(
   }
   const data = await request.post<{ id: number; report?: CollectionAnalysis | null }>(
     `/api/personal/screenings/${encodeURIComponent(recordId)}/supplement`,
-    supplement,
+    { ...supplement, consent: true },
   );
   return data?.report ?? null;
 }
@@ -593,6 +624,7 @@ export interface PersonalSupplement {
  * 与挂记录路径一样，返回哈希检索引擎的检索报告。
  */
 export async function saveUserSupplement(supplement: {
+  consent: true;
   analysisMode?: 'retrieval';
   retrievalToken?: string;
   kind: 'text' | 'audio' | 'image';
@@ -717,6 +749,8 @@ export interface MyAccount {
   department: string;
   phone: string;
   email: string;
+  /** 头像：前端压缩后的 data URL；空字符串表示未设置 */
+  avatar: string;
 }
 
 export async function getMyAccount(): Promise<MyAccount | null> {
@@ -736,6 +770,12 @@ export async function updateMyAccount(input: {
   return data?.account ?? null;
 }
 
+export async function updateMyAvatar(avatar: string): Promise<MyAccount | null> {
+  if (USE_MOCK) return null;
+  const data = await request.put<{ account: MyAccount | null }>('/api/account/avatar', { avatar });
+  return data?.account ?? null;
+}
+
 export async function changeMyPassword(input: {
   oldPassword: string;
   newPassword: string;
@@ -743,6 +783,25 @@ export async function changeMyPassword(input: {
   if (USE_MOCK) return false;
   await request.post<{ changed: boolean }>('/api/account/password', input);
   return true;
+}
+
+/** 训练数据同意状态：默认关闭，关闭时本人记录不进共享训练集 */
+export interface TrainingConsent {
+  enabled: boolean;
+  /** 开启时间（关闭后为空） */
+  sinceAt: string;
+  /** 后端给的说明文案，避免前后端两套说法 */
+  note: string;
+}
+
+export async function getTrainingConsent(): Promise<TrainingConsent | null> {
+  if (USE_MOCK) return { enabled: false, sinceAt: '', note: '' };
+  return request.get<TrainingConsent>('/api/account/training-consent');
+}
+
+export async function setTrainingConsent(enabled: boolean): Promise<TrainingConsent | null> {
+  if (USE_MOCK) return { enabled, sinceAt: '', note: '' };
+  return request.put<TrainingConsent>('/api/account/training-consent', { enabled });
 }
 
 /** 演示数据整包：demo 模式与"演示会话被真实后端拒绝"两种情况共用同一份 */
@@ -814,13 +873,13 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   }
 }
 
-export async function getWarnings(): Promise<WarningEvent[]> {
+export async function getWarnings(alertId?: string): Promise<WarningEvent[]> {
   if (USE_MOCK) {
     await delay();
     return [...warningEvents];
   }
   try {
-    return await request.get<WarningEvent[]>('/api/personal/warnings');
+    return await request.get<WarningEvent[]>('/api/personal/warnings', { params: { alert: alertId } });
   } catch (err) {
     /* 同 getDashboardData：演示会话拿不到真实预警时退回演示数据 */
     if (!fallbackToDemo(err)) throw err;
@@ -938,6 +997,7 @@ export async function fetchRetrievalMedia(unitId: string): Promise<RetrievalMedi
 
 /** RAG 深度报告请求体：带上检索命中的精简信息，供大模型做检索增强分析 */
 export interface RagReportRequest {
+  audience?: 'personal_home';
   analysisMode?: 'retrieval';
   includeOriginalInput?: boolean;
   retrievalToken?: string;
@@ -967,7 +1027,7 @@ export async function fetchRagReport<T>(payload: RagReportRequest): Promise<{ re
   }
   return request.post<{ report: T | null; mock: boolean }>(
     '/api/personal/rag-report',
-    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput },
+    { query: payload.query, hits: payload.hits, screeningId: payload.screeningId, supplementId: payload.supplementId, analysisMode: payload.analysisMode, retrievalToken: payload.retrievalToken, includeOriginalInput: payload.includeOriginalInput, audience: payload.audience },
     { timeout: 90_000 },
   );
 }
@@ -1037,6 +1097,16 @@ export async function getAdminScreeningRecords(): Promise<AdminScreeningRecord[]
     return [...adminScreeningRecords];
   }
   return request.get<AdminScreeningRecord[]>('/api/admin/screenings');
+}
+
+/** 删除筛查管理里的一条筛查记录（按公开 screening_id 编码，如 SCR-XXX）。 */
+export async function deleteAdminScreeningRecord(id: string): Promise<boolean> {
+  if (USE_MOCK) {
+    await delay();
+    return true;
+  }
+  await request.del<{ deleted: number }>(`/api/admin/screenings/${encodeURIComponent(id)}`);
+  return true;
 }
 
 export async function getAdminAlerts(): Promise<AlertRecord[]> {

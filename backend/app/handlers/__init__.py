@@ -4,9 +4,20 @@ auth_level: None=公开 / 'user'=需登录 / 'admin'=需管理员
 """
 from app.handlers import (auth, screening, alerts, cases, retrieval, upload,
                           dashboard, personal, admin, knowledge_graph, warning_agent,
-                          agent_workspace, review, reviews)
+                          agent_workspace, review, reviews, steward_bridge, risk)
 
 ROUTES = [
+    ("GET", "/api/personal/risk-summary", risk.personal, "user"),
+    ("GET", "/api/admin/risk-summary", risk.population, "admin"),
+    ("GET", "/api/admin/cases/{case_id}/risk-summary", risk.case, "admin"),
+    ("POST", "/api/admin/cases/{case_id}/risk-reviews", risk.review, "admin"),
+    ("GET", "/api/internal/steward/risk-summary", risk.internal_summary, None),
+    ("GET", "/api/internal/steward/risk-context", risk.context, None),
+    ("POST", "/api/internal/steward/risk-consent", risk.consent, None),
+    ("POST", "/api/internal/steward/risk-extraction", risk.extraction, None),
+    ("GET", "/api/internal/steward/context", steward_bridge.context, None),
+    ("POST", "/api/internal/steward/plan", steward_bridge.plan, None),
+    ("POST", "/api/personal/steward/feedback", steward_bridge.feedback, "user"),
     ("POST", "/api/personal/retrieval-screening", personal.personal_retrieval_screening, "user"),
     ("POST", "/api/admin/reviews", reviews.send, "admin"),
     ("GET", "/api/admin/reviews", reviews.staff_list, "admin"),
@@ -19,15 +30,20 @@ ROUTES = [
 
     ("POST", "/api/agent-workspace/cases/{case_id}/runs", agent_workspace.run_case, "admin"),
     ("GET", "/api/agent-workspace", agent_workspace.overview, "admin"),
+    ("GET", "/api/agent-workspace/model", agent_workspace.model_settings, "admin"),
+    ("PUT", "/api/agent-workspace/model", agent_workspace.update_model_settings, "admin"),
     ("POST", "/api/agent-workspace/runs", agent_workspace.run, "admin"),
     ("GET", "/api/agent-workspace/cases/{case_id}", agent_workspace.case_detail, "admin"),
     ("PUT", "/api/agent-workspace/tasks/{task_id}", agent_workspace.update_task, "admin"),
     # ---- 认证（公开）----
+    # 登录验证码：四位字母，服务端生成与校验；演示账号会回传 demoCode 供前端自动填充
+    ("GET", "/api/auth/captcha", auth.captcha, None),
     ("POST", "/api/auth/login", auth.login, None),
     ("POST", "/api/auth/register", auth.register, None),
     ("POST", "/api/auth/logout", auth.logout, None),
 
     # ---- 个人端 ----
+    ("GET", "/api/personal/records", personal.get_personal_records, "user"),
     ("GET", "/api/personal/screenings", personal.get_personal_screenings, "user"),
     ("POST", "/api/personal/screenings", personal.submit_personal_screening, "user"),
     # 「多模态采集」上传成功后把补充挂到记录上（前端 persistCollection 调用）
@@ -62,7 +78,16 @@ ROUTES = [
     # auth 用 "user" 级别 = 任何已登录角色，管理端也能用同一套接口。
     ("GET", "/api/account", personal.get_my_account, "user"),
     ("PUT", "/api/account", personal.update_my_account, "user"),
+    ("PUT", "/api/account/avatar", personal.update_my_avatar, "user"),
     ("POST", "/api/account/password", personal.change_my_password, "user"),
+    # 训练数据同意开关（个人端设置页）：关闭时本人记录不进入共享训练集
+    ("GET", "/api/account/training-consent", personal.get_training_consent, "user"),
+    ("PUT", "/api/account/training-consent", personal.set_training_consent, "user"),
+    # 主动提交时是否跳过逐次确认，默认关闭。
+    ("GET", "/api/account/consent-prompt", personal.get_consent_prompt, "user"),
+    ("PUT", "/api/account/consent-prompt", personal.set_consent_prompt, "user"),
+    # 档案关系图谱：「我的心理档案」页右侧画布的数据源（此前 404，画布因此空白）
+    ("GET", "/api/v1/steward/graph", personal.get_steward_graph, "user"),
 
     # 心理日记：每条记录的便签（写 / 改 / 清空）与删除记录本身
     ("PUT", "/api/personal/supplements/{supplement_id}/note", personal.save_supplement_note, "user"),
@@ -73,7 +98,10 @@ ROUTES = [
     ("GET", "/api/admin/dashboard", admin.get_admin_dashboard, "admin"),
     ("GET", "/api/admin/work-queue", admin.get_admin_work_queue, "admin"),
     ("GET", "/api/admin/screenings", admin.get_admin_screenings, "admin"),
+    ("DELETE", "/api/admin/screenings/{screening_id}", admin.delete_admin_screening, "admin"),
     ("GET", "/api/admin/supplements", admin.get_admin_supplements, "admin"),
+    ("GET", "/api/admin/supplements/{supplement_id}/media", admin.get_admin_supplement_media, "admin"),
+    ("DELETE", "/api/admin/supplements/{supplement_id}", admin.delete_admin_supplement, "admin"),
     ("GET", "/api/admin/alerts", admin.get_admin_alerts, "admin"),
     ("GET", "/api/admin/alerts/{alert_id}", admin.get_admin_alert_detail, "admin"),
     ("PUT", "/api/admin/alerts/{alert_id}", admin.update_admin_alert, "admin"),

@@ -1,10 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ChevronDown, ChevronRight, Clock, Filter, RotateCcw, ShieldAlert,
 } from 'lucide-react';
 import { type WarningEvent } from '../data/mockData';
 import { getWarnings, updateWarningStatus } from '../services/mockApi';
 import AlertBadge from '../components/AlertBadge';
+import RiskSummaryCard from '../components/RiskSummaryCard';
+import { reviewTaskLabel } from '../services/riskSummary';
 import StatusBadge from '../components/StatusBadge';
 import { MasterDetail, DetailPanel } from '../components/MasterDetail';
 
@@ -20,6 +23,8 @@ import { MasterDetail, DetailPanel } from '../components/MasterDetail';
  *     并明确写出「左侧每一条都能点开」。
  */
 export default function Alerts() {
+  const [params] = useSearchParams();
+  const requestedAlert = params.get('alert');
   const [filterLevel, setFilterLevel] = useState<'all' | 'red' | 'orange' | 'yellow' | 'green'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'new' | 'tracking' | 'resolved'>('all');
   const [selectedAlert, setSelectedAlert] = useState<string | null>(null);
@@ -30,17 +35,24 @@ export default function Alerts() {
   const userClosed = useRef(false);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const data = await getWarnings();
-        setWarningEvents(data);
-      } catch (e) {
-        console.error('加载预警失败', e);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    let active = true;
+    setLoading(true);
+    if (requestedAlert) {
+      userClosed.current = false;
+      setFilterLevel('all');
+      setFilterStatus('all');
+      setSelectedAlert(requestedAlert);
+      setStatusNotice(null);
+    }
+    void getWarnings(requestedAlert ?? undefined).then((data) => {
+      if (active) setWarningEvents(data);
+    }).catch((error: unknown) => {
+      if (active) console.error('加载预警失败', error);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [requestedAlert]);
 
   const filtered = useMemo(
     () =>
@@ -51,6 +63,11 @@ export default function Alerts() {
       }),
     [warningEvents, filterLevel, filterStatus],
   );
+
+  /* 未处置的一直铺在外面；已处置的收进一个折叠块，
+     否则历史越积越多，真正要处理的几条会被淹掉。 */
+  const activeList = useMemo(() => filtered.filter((a) => a.status !== 'resolved'), [filtered]);
+  const resolvedList = useMemo(() => filtered.filter((a) => a.status === 'resolved'), [filtered]);
 
   /* 默认选中第一条：右侧首屏就有内容，“点卡片 → 右侧变化”这层关系才看得见。
      筛选后如果当前选中的已经不在列表里，就顺延到新列表的第一条。 */
@@ -63,9 +80,9 @@ export default function Alerts() {
     /* 用户刚点 × 关掉详情：保持关闭，不要马上又默认选中第一条 */
     if (userClosed.current) return;
     if (!filtered.some((a) => a.id === selectedAlert)) {
-      setSelectedAlert(filtered[0].id);
+      setSelectedAlert((activeList[0] ?? filtered[0]).id);
     }
-  }, [loading, filtered, selectedAlert]);
+  }, [loading, filtered, activeList, selectedAlert]);
 
   const selected = warningEvents.find((a) => a.id === selectedAlert);
 
@@ -95,16 +112,61 @@ export default function Alerts() {
   };
 
   const stats = [
-    { label: '新触发', count: warningEvents.filter((a) => a.status === 'new').length, tone: 'text-danger-600' },
-    { label: '跟踪中', count: warningEvents.filter((a) => a.status === 'tracking').length, tone: 'text-primary-600' },
-    { label: '已缓解', count: warningEvents.filter((a) => a.status === 'resolved').length, tone: 'text-success-600' },
-    { label: '高风险', count: warningEvents.filter((a) => a.level === 'red').length, tone: 'text-orange-600' },
+    { label: '待处理', count: warningEvents.filter((a) => a.status === 'new' && !a.staleEvidence).length, tone: 'text-danger-600' },
+    { label: '跟踪中', count: warningEvents.filter((a) => a.status === 'tracking' && !a.staleEvidence).length, tone: 'text-primary-600' },
+    { label: '已处理', count: warningEvents.filter((a) => a.status === 'resolved').length, tone: 'text-success-600' },
+    { label: '优先处理', count: warningEvents.filter((a) => a.level === 'red' && a.status !== 'resolved' && !a.staleEvidence).length, tone: 'text-orange-600' },
   ];
 
   const filterSelect = 'cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white py-2 pr-8 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
+  /* 单条预警卡片：未处置列表和"已处置"折叠块共用，避免两份一样的 JSX 走偏 */
+  const renderAlert = (alert: WarningEvent) => {
+    const isSelected = selectedAlert === alert.id;
+    return (
+          <button
+            type="button"
+            onClick={() => {
+              userClosed.current = false;
+              setSelectedAlert(alert.id);
+              setStatusNotice(null);
+            }}
+            aria-pressed={isSelected}
+            className={`group w-full cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-sm transition ${
+              isSelected
+                ? 'border-primary-500 ring-1 ring-primary-200'
+                : 'border-slate-200 hover:border-primary-300 hover:shadow'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <AlertBadge level={alert.level} label={reviewTaskLabel(alert)} />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-slate-800">{alert.title}</p>
+                  <p className="mt-0.5 text-xs text-slate-400">{alert.id}</p>
+                </div>
+              </div>
+              <StatusBadge status={alert.status} />
+            </div>
+            <p className="mt-2.5 line-clamp-2 text-sm leading-6 text-slate-600">{alert.reason}</p>
+            <div className="mt-2 flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1 text-slate-400">
+                <Clock className="h-3 w-3" /> {alert.createdAt}
+              </span>
+              {/* 明确写出“可以点开” —— 评审说不知道右边会有内容，问题就出在这 */}
+              <span className="inline-flex items-center gap-0.5 font-medium text-primary-600">
+                {isSelected ? '正在查看' : '查看详情'}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </button>
+    );
+  };
+
   return (
     <div className="space-y-5">
+      <RiskSummaryCard compact />
+      <p className="text-xs text-slate-500">以下为历史预警事件，保留触发时的等级和处置状态；当前综合状态见上方。</p>
       {/* 统计：原来的四张卡各占一行高度，把下面的“列表 + 详情”挤到首屏之外；
           改成同一张卡里四格，省下约 70px，也是这里最要紧的纵向空间。 */}
       <div className="ui-card grid grid-cols-2 divide-slate-100 p-0 sm:grid-cols-4 sm:divide-x">
@@ -133,7 +195,7 @@ export default function Alerts() {
             <option value="red">危险</option>
             <option value="orange">警告</option>
             <option value="yellow">关注</option>
-            <option value="green">稳定</option>
+            <option value="green">正常</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         </div>
@@ -173,49 +235,23 @@ export default function Alerts() {
                 ))}
               </div>
             )}
-            {!loading &&
-              filtered.map((alert) => {
-                const isSelected = selectedAlert === alert.id;
-                return (
-                  <button
-                    type="button"
-                    key={alert.id}
-                    onClick={() => {
-                      userClosed.current = false;
-                      setSelectedAlert(alert.id);
-                      setStatusNotice(null);
-                    }}
-                    aria-pressed={isSelected}
-                    className={`group w-full cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-sm transition ${
-                      isSelected
-                        ? 'border-primary-500 ring-1 ring-primary-200'
-                        : 'border-slate-200 hover:border-primary-300 hover:shadow'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <AlertBadge level={alert.level} />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-800">{alert.title}</p>
-                          <p className="mt-0.5 text-xs text-slate-400">{alert.id}</p>
-                        </div>
-                      </div>
-                      <StatusBadge status={alert.status} />
-                    </div>
-                    <p className="mt-2.5 line-clamp-2 text-sm leading-6 text-slate-600">{alert.reason}</p>
-                    <div className="mt-2 flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1 text-slate-400">
-                        <Clock className="h-3 w-3" /> {alert.createdAt}
-                      </span>
-                      {/* 明确写出“可以点开” —— 评审说不知道右边会有内容，问题就出在这 */}
-                      <span className="inline-flex items-center gap-0.5 font-medium text-primary-600">
-                        {isSelected ? '正在查看' : '查看详情'}
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+            {!loading && activeList.map((alert) => renderAlert(alert))}
+
+            {!loading && resolvedList.length > 0 && filterStatus !== 'resolved' && (
+              <details className="group mt-1">
+                <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
+                    已处置的预警（{resolvedList.length}）
+                  </span>
+                  <span className="text-slate-400">默认收起，点开查看历史</span>
+                </summary>
+                <div className="mt-3 space-y-3">
+                  {resolvedList.map((alert) => renderAlert(alert))}
+                </div>
+              </details>
+            )}
+
             {!loading && filtered.length === 0 && (
               <div className="ui-card px-6 py-12 text-center">
                 <ShieldAlert className="mx-auto h-8 w-8 text-slate-200" />
@@ -224,7 +260,7 @@ export default function Alerts() {
                 </p>
                 <p className="mx-auto mt-1.5 max-w-[300px] text-xs leading-5 text-slate-400">
                   {warningEvents.length === 0
-                    ? '系统检测到“情绪持续下行、压力过载或睡眠显著下降”时，会在这里推送分级预警与建议。'
+                    ? '需要人工复核的筛查会在这里显示处理进度。'
                     : '试试把「等级」或「状态」改成全部。'}
                 </p>
               </div>
@@ -236,7 +272,7 @@ export default function Alerts() {
             selectionKey={selectedAlert}
             title={selected?.title}
             subtitle={selected ? `${selected.id} · ${selected.createdAt}` : undefined}
-            meta={selected ? <AlertBadge level={selected.level} /> : undefined}
+            meta={selected ? <AlertBadge level={selected.level} label={reviewTaskLabel(selected)} /> : undefined}
             onClose={() => {
               userClosed.current = true;
               setSelectedAlert(null);
@@ -246,8 +282,8 @@ export default function Alerts() {
             emptyTitle={warningEvents.length === 0 ? '暂时没有预警' : '选择一条预警查看详情'}
             emptyDescription={
               warningEvents.length === 0
-                ? '出现需要关注的信号时，这里会显示触发原因、建议动作，并支持标记为跟踪中或已缓解。'
-                : '左侧每一条都能点开：查看触发原因与建议动作，并标记为跟踪中或已缓解。'
+                ? '出现复核任务时，这里会显示触发原因、建议和处理进度。'
+                : '选择左侧记录可查看触发原因和处理进度。'
             }
           >
             {selected && (
@@ -270,7 +306,7 @@ export default function Alerts() {
                   ))}
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-slate-400">状态</dt>
-                    <dd><StatusBadge status={selected.status} /></dd>
+                    <dd>{selected.staleEvidence ? '综合依据已变化' : selected.reviewTrack && selected.status === 'resolved' ? '已复核' : <StatusBadge status={selected.status} />}</dd>
                   </div>
                 </dl>
 
@@ -280,7 +316,7 @@ export default function Alerts() {
                 </div>
 
                 <div className="flex gap-2">
-                  {selected.status === 'new' && (
+                  {!selected.reviewTrack && selected.status === 'new' && (
                     <button
                       onClick={() => handleStatusChange('tracking')}
                       disabled={statusNotice?.kind === 'busy'}
@@ -289,7 +325,7 @@ export default function Alerts() {
                       标记为跟踪中
                     </button>
                   )}
-                  {selected.status === 'tracking' && (
+                  {!selected.reviewTrack && selected.status === 'tracking' && (
                     <button
                       onClick={() => handleStatusChange('resolved')}
                       disabled={statusNotice?.kind === 'busy'}
@@ -303,7 +339,7 @@ export default function Alerts() {
                       {statusNotice.text}
                     </p>
                   )}
-                  {selected.status === 'resolved' && (
+                  {!selected.reviewTrack && selected.status === 'resolved' && (
                     /* 误点保护：回退按钮放在这条"已缓解"提示的右侧（详情底部），
                        而不是状态徽标旁边 —— 用户标记完看到的就是这里。 */
                     <div className="flex w-full items-center gap-3 rounded-lg bg-success-50 px-3 py-2">

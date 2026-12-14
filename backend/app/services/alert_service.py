@@ -2,6 +2,7 @@
 from datetime import datetime
 from typing import Optional
 import uuid
+import json
 
 from app.db import database as db
 from app.core.exceptions import HttpError
@@ -169,24 +170,38 @@ async def update_alert(alert_id: int, data: dict, actor_id: int = None) -> Optio
                 "AND role IN ('admin', 'counselor')", (assignee_id,))
             if not assignee:
                 raise HttpError(400, "处理人不存在或不可用")
+    follow_up = row.get('follow_up_notes') or ''
+    if status == row['status'] and (follow_up == note or follow_up.endswith('\n' + note)):
+        note = ''
     changed = status != row["status"] or assignee_id != row["assignee_id"] or bool(note)
     if not changed:
         return row
-    follow_up = row.get("follow_up_notes") or ""
     if note:
         follow_up = (follow_up + "\n" + note).strip()
-    await db.execute_a(
-        "UPDATE alerts SET status = ?, assignee_id = ?, follow_up_notes = ?, "
-        "resolved_at = CASE WHEN ? = 'resolved' THEN CURRENT_TIMESTAMP ELSE resolved_at END, "
-        "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (status, assignee_id, follow_up, status, alert_id),
-    )
+    entries = []
+    if status == 'resolved' and row['status'] != 'resolved':
+        task = await db.query_one_a("SELECT user_id,evidence FROM risk_review_tasks WHERE alert_id=? AND track='safety'",
+                                    (row['alert_id'],))
+        if task:
+            if actor_id is None:
+                raise HttpError(403, "安全线索需要工作人员复核")
+            evidence = json.loads(task['evidence'])
+            entries.append((
+                "INSERT INTO risk_reviews(user_id,item_id,source_hash,action,note,actor_id,created_at) "
+                "SELECT ?,?,?,'resolve_safety',?,?,CURRENT_TIMESTAMP FROM alerts WHERE id=? AND status=?",
+                (task['user_id'], evidence['id'], evidence['source_hash'], note, actor_id, alert_id, row['status']),
+            ))
     if actor_id is not None:
-        await db.execute_a(
-            "INSERT INTO alert_events (alert_id, actor_id, from_status, to_status, note) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (alert_id, actor_id, row["status"], status, note or None),
-        )
+        entries.append(("INSERT INTO alert_events(alert_id,actor_id,from_status,to_status,note) "
+                        "SELECT id,?,status,?,? FROM alerts WHERE id=? AND status=?",
+                        (actor_id, status, note or None, alert_id, row['status'])))
+    entries.append((
+        "UPDATE alerts SET status=?,assignee_id=?,follow_up_notes=?, "
+        "resolved_at=CASE WHEN ?='resolved' THEN CURRENT_TIMESTAMP ELSE resolved_at END, "
+        "updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?",
+        (status, assignee_id, follow_up, status, alert_id, row['status']),
+    ))
+    await db.batch_a(entries)
     return await get_alert_by_id(alert_id)
 
 

@@ -12,6 +12,7 @@ Worker：保持 503 占位——R2 尚未激活（wrangler.toml 中 r2_buckets �
 整条采集链路在真实模式下不可用（2026-10-14 修复）。
 """
 import os
+import hashlib
 import re
 import time
 import uuid
@@ -29,6 +30,27 @@ UPLOAD_ROOT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "uploads",
 )
+
+def resolve_upload_path(url: str) -> str | None:
+    """Resolve a stored upload URL to a file within the upload directory."""
+    if not url.startswith("/uploads/"):
+        return None
+    root = os.path.realpath(UPLOAD_ROOT)
+    candidate = os.path.realpath(os.path.join(root, url.removeprefix("/uploads/")))
+    if candidate.startswith(root + os.sep) and os.path.isfile(candidate):
+        return candidate
+    return None
+
+
+def resolve_index_media(url: str, user_id: int | None, modality: str) -> str | None:
+    """Only attach a stored media file to an index entry for its uploader."""
+    path = resolve_upload_path(url)
+    if path is None or user_id is None:
+        return None
+    file_type = {"audio": "audio", "image": "images"}.get(modality)
+    owner = db.query_one("SELECT id FROM media_files WHERE file_path=? AND uploaded_by=? AND file_type=?",
+                         (url, user_id, file_type))
+    return path if owner else None
 
 # 单文件上限（本地演示足够；更大的视频等素材不在采集场景里）
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
@@ -93,7 +115,7 @@ def _analyze(kind_dir: str, path: str) -> str:
                 return f"已完成 {len(feat)} 维语音特征（MFCC+韵律）提取与哈希编码，可在「检索与分析」中按语音检索。"
     except Exception:
         pass
-    return "文件已保存并登记到你的档案；该类型暂未纳入哈希编码。"
+    return "文件已保存并登记到您的档案；该类型暂未纳入哈希编码。"
 
 
 async def upload_file(ctx: RequestContext):
@@ -137,13 +159,17 @@ async def upload_file(ctx: RequestContext):
         uploaded_by = int((ctx.user or {}).get("sub"))
     except (TypeError, ValueError):
         pass
-    await db.execute_a(
+    file_url = f"/uploads/{kind_dir}/{stored_name}"
+    writes = [(
         "INSERT INTO media_files (file_id, screening_id, file_type, file_name, file_path, "
         "file_size, mime_type, description, analysis_result, uploaded_by) "
         "VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (file_id, kind_dir, _safe_name(filename), f"/uploads/{kind_dir}/{stored_name}",
-         len(payload), mime, analysis, analysis, uploaded_by),
-    )
+        (file_id, kind_dir, _safe_name(filename), file_url, len(payload), mime, analysis, analysis, uploaded_by),
+    )]
+    if uploaded_by is not None and kind_dir in ('images', 'audio'):
+        writes.append(('INSERT INTO risk_media_fingerprints(user_id,file_path,digest) VALUES (?,?,?)',
+                       (uploaded_by, file_url, hashlib.sha256(payload).hexdigest())))
+    await db.batch_a(writes)
 
     return success_response(data={
         "file_id": file_id,

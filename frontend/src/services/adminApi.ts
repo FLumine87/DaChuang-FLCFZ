@@ -19,9 +19,10 @@ export interface AdminSupplement {
   screeningId?: string;
   text?: string;
   filename?: string;
+  hasMedia?: boolean;
   description?: string;
   createdAt: string;
-  analysis?: { levelLabel?: string; conclusion?: string; reason?: string; alertId?: string; [key: string]: unknown };
+  analysis?: { level?: string; levelLabel?: string; conclusion?: string; reason?: string; alertId?: string; [key: string]: unknown };
 }
 
 export async function listAdminSupplements(filters: {
@@ -29,6 +30,28 @@ export async function listAdminSupplements(filters: {
 }): Promise<Page<AdminSupplement>> {
   if (USE_MOCK) return { items: [], total: 0, page: 1, pageSize: 50 };
   return request.get<Page<AdminSupplement>>(`/api/admin/supplements?${params(filters)}`);
+}
+
+/** 采集接口固定 50 条一页；翻完所有页，供需要完整列表的页面使用。 */
+export async function listAllAdminSupplements(): Promise<AdminSupplement[]> {
+  const items: AdminSupplement[] = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const data = await listAdminSupplements({ page });
+    items.push(...data.items);
+    if (data.items.length === 0 || items.length >= data.total) break;
+  }
+  return items;
+}
+
+export function getAdminSupplementMedia(id: number) {
+  return request.get<{ content: string; mimeType: string }>(`/api/admin/supplements/${id}/media`);
+}
+
+/** 删除筛查管理里的一条多模态采集记录（连带便签与上传的媒体文件）。 */
+export async function deleteAdminSupplement(id: number): Promise<boolean> {
+  if (USE_MOCK) return true;
+  await request.del<{ deleted: number }>(`/api/admin/supplements/${id}`);
+  return true;
 }
 
 export interface AdminStats {
@@ -63,6 +86,7 @@ export interface AlertEvent {
 }
 
 export interface AdminAlertDetail extends AlertRecord {
+  reviewEvidence?: import('./riskSummary').RiskDecision | null;
   assigneeId: number | null;
   followUpNotes: string;
   score: number | null;
@@ -92,11 +116,13 @@ export interface AdminCaseDetail extends CaseRecord {
 
 export interface WorkQueue {
   date: string; timezone: string; openAlerts: number; unassignedAlerts: number;
+  todayUnassignedAlerts: number;
   dueToday: number; overdue: number; pendingReview: number;
   tasks: { id: string; subject: string; caseId?: string; title: string; state: string; assignee: string; due_at: string }[];
 }
 export async function getWorkQueue(): Promise<WorkQueue> {
   if (USE_MOCK) return { date: '', timezone: '', openAlerts: 0, unassignedAlerts: 0,
+    todayUnassignedAlerts: 0,
     dueToday: 0, overdue: 0, pendingReview: 0, tasks: [] };
   return request.get<WorkQueue>('/api/admin/work-queue');
 }
@@ -137,14 +163,14 @@ export async function getAdminDashboard(): Promise<AdminDashboardData> {
 }
 
 export async function listAdminAlerts(filters: {
-  keyword?: string; level?: string; status?: string; page?: number; pageSize?: number;
+  keyword?: string; level?: string; status?: string; track?: string; page?: number; pageSize?: number;
 }): Promise<Page<AlertRecord>> {
   const pageSize = filters.pageSize ?? 50;
   if (USE_MOCK) {
     const filtered = demoAlerts.filter((a) =>
       (!filters.keyword || a.name.includes(filters.keyword) || a.id.includes(filters.keyword)) &&
       (!filters.level || a.level === filters.level) &&
-      (!filters.status || a.status === filters.status));
+      (!filters.status || a.status === filters.status) && !filters.track);
     const page = filters.page || 1;
     return {
       items: filtered.slice((page - 1) * pageSize, page * pageSize),
@@ -152,7 +178,7 @@ export async function listAdminAlerts(filters: {
     };
   }
   return request.get<Page<AlertRecord>>(`/api/admin/alerts?${params({
-    keyword: filters.keyword, level: filters.level, status: filters.status,
+    keyword: filters.keyword, level: filters.level, status: filters.status, track: filters.track,
     page: filters.page, page_size: pageSize,
   })}`);
 }

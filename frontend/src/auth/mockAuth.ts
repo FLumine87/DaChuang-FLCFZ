@@ -56,7 +56,10 @@ export function login(
   const p = password.trim();
   if (!u || !p) return { ok: false, message: '用户名和密码不能为空' };
 
-  if (u === 'adminer' && p === 'admin') {
+  /* adminer/admin 是仓库内置的本地演示账号；admin/admin123 是线上部署环境公开的
+     演示账号（见 .env.production）。离线兜底时两种都接受，避免登录页自动填入的
+     演示账号在断网场景下反而登不进去。 */
+  if ((u === 'adminer' && p === 'admin') || (u === 'admin' && p === 'admin123')) {
     return { ok: true, role: 'admin' };
   }
 

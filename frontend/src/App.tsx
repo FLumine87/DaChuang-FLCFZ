@@ -1,15 +1,17 @@
 import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, type ReactElement } from 'react';
 import Layout from './components/Layout';
+import RetainedWorkspace from './components/RetainedWorkspace';
 import ScrollToTop from './components/ScrollToTop';
 import ScrollHint from './components/ScrollHint';
 import Dashboard from './pages/Dashboard';
 import DashboardV2 from './pages/DashboardV2';
-import ReviewTasks from './pages/ReviewTasks';
 
 import DataCollection from './pages/DataCollection';
 import ScreeningRecords from './pages/ScreeningRecords';
 import AccountSettings from './pages/AccountSettings';
+import PrivacyPolicy from './pages/PrivacyPolicy';
+import ConsentHost from './components/ConsentHost';
 import Alerts from './pages/Alerts';
 import Cases from './pages/Cases';
 import SystemSelector from './pages/SystemSelector';
@@ -33,7 +35,9 @@ import FirstRunResult from './pages/first/FirstRunResult';
    拆出去之后：首屏包变小，这三个页面各自一小块，切换时先出占位再填内容。 */
 const ChatPage = lazy(() => import('./pages/me/ChatPage'));
 const KgPage = lazy(() => import('./pages/me/KgPage'));
+const ProfilePage = lazy(() => import('./pages/me/ProfilePage'));
 const FeedPage = lazy(() => import('./pages/me/FeedPage'));
+const ActionsPage = lazy(() => import('./pages/me/ActionsPage'));
 import { getCurrentSession } from './auth/session';
 
 function RequireRole({ role, children }: { role: 'admin' | 'user'; children: ReactElement }) {
@@ -47,6 +51,12 @@ function RequireRole({ role, children }: { role: 'admin' | 'user'; children: Rea
   }
 
   return children;
+}
+
+function SessionWorkspaces() {
+  const session = getCurrentSession();
+  if (!session) return <Navigate to="/auth" replace />;
+  return <RetainedWorkspace key={`${session.role}:${session.username}`} groupShells />;
 }
 
 /** 按需加载的占位：给一块与页面同色的骨架，避免切换时闪白 */
@@ -90,6 +100,7 @@ export default function App() {
     {/* 路由切换即滚回顶部：单页应用不会自动复位滚动位置，
         否则从翻到中间的页面点进登录/首次引导/量表页，会停在上一页的高度上。
         放在 Suspense 内、Routes 之前，保证每次路径变化都执行。 */}
+    <ConsentHost />
     <ScrollToTop />
     {/* 「下面还有内容」的底部提醒，仅手机端显示；滚到底自动消失 */}
     <ScrollHint />
@@ -99,6 +110,10 @@ export default function App() {
       {/* 旧地址兼容：原 /auth 是「介绍 + 登录」合页，现统一到登录页 */}
       <Route path="/auth" element={<Navigate to="/login" replace />} />
       <Route path="/selector" element={<SystemSelector />} />
+      {/* 隐私政策放在角色守卫之外：个人端与管理端都能从侧栏页脚进来看，
+          不会被各自的 RequireRole 拦住 */}
+      <Route path="/privacy" element={<PrivacyPolicy />} />
+      <Route element={<SessionWorkspaces />}>
 
       {/* 个人端首次登录的欢迎页：独立成页（不带侧栏，与登录页同一套顶栏）。
           只在账号第一次登录时由登录页跳进来；主页空状态的入口也会走到这里，
@@ -155,14 +170,13 @@ export default function App() {
         <Route path="diary" element={<Navigate to="/personal/records" replace />} />
         {/* 账号设置：整页而不是弹窗，从顶栏头像菜单进来 */}
         <Route path="settings" element={<AccountSettings />} />
-        <Route path="reviews" element={<ReviewTasks />} />
 
         <Route path="alerts" element={<Alerts />} />
         <Route path="cases" element={<Cases />} />
         {/* 智能心理助手（个人端 Agent + 知识图谱） */}
         <Route path="me/chat" element={<ChatPage />} />
-        <Route path="me/kg" element={<KgPage />} />
-        <Route path="me/feed" element={<FeedPage />} />
+        <Route path="me/kg" element={<ProfilePage />} />
+        <Route path="me/feed" element={<ActionsPage />} />
         <Route path="*" element={<Navigate to="/personal/dashboard" replace />} />
       </Route>
 
@@ -185,6 +199,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
       </Route>
 
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </Suspense>

@@ -25,7 +25,7 @@ class RetrievalEvidenceTests(unittest.TestCase):
             'sections':[{'title':'参考依据','content':'据' * 300}, {'title':'冗长旧格式','content':'不要展示'}],
             'recommendations':['记录情绪变化。', '安排适当休息。']}, assessment)
         self.assertEqual(report['summary'], '结合本人自述与检索结果，情绪目前呈积极倾向。')
-        self.assertEqual(report['risk_level'], 'low')
+        self.assertEqual(report['risk_level'], 'unknown')
         self.assertEqual([s['title'] for s in report['sections']], ['参考依据'])
         self.assertLessEqual(len(report['sections'][0]['content']), 180)
         self.assertEqual(report['recommendations'], ['记录情绪变化。', '安排适当休息。'])
@@ -55,7 +55,8 @@ class RetrievalEvidenceTests(unittest.TestCase):
     def test_safety_risk_stays_fixed_without_replacing_model_advice_with_navigation(self):
         assessment = rs.build_retrieval_screening('我现在想伤害自己', [hit('a', 'happy')])
         report = sa.lock_report({'summary':'需及时核实安全线索', 'recommendations':['联系身边可信任的人陪伴，并及时寻求专业支持。', '查看专业复核建议']}, assessment)
-        self.assertEqual(report['risk_level'], 'high')
+        self.assertEqual(report['risk_level'], 'unknown')
+        self.assertTrue(report['assessment']['safetyUrgent'])
         self.assertEqual(report['recommendations'], ['联系身边可信任的人陪伴，并及时寻求专业支持。'])
         self.assertNotIn(assessment['nextAction']['label'], report['recommendations'])
 
@@ -67,8 +68,8 @@ class RetrievalEvidenceTests(unittest.TestCase):
     def test_identical_input_different_hits_changes_conclusion(self):
         positive = rs.build_retrieval_screening('同一输入', [hit('a', 'happy')])
         negative = rs.build_retrieval_screening('同一输入', [hit('b', 'sad')])
-        self.assertEqual(positive['level'], 'green')
-        self.assertEqual(negative['level'], 'yellow')
+        self.assertIsNone(positive['level'])
+        self.assertIsNone(negative['level'])
         self.assertNotEqual(positive['conclusion'], negative['conclusion'])
         self.assertEqual(positive['references'][0]['usage'], 'screening')
 
@@ -81,7 +82,7 @@ class RetrievalEvidenceTests(unittest.TestCase):
         single = [hit('a', 'happy', record='one'), hit('b', 'sad', record='two')]
         triple = [single[0], hit('a2', 'happy', record='one', modality='audio'), hit('a3', 'happy', record='one', modality='image'), single[1]]
         self.assertEqual(rs.build_retrieval_screening('', single)['levelLabel'], rs.build_retrieval_screening('', triple)['levelLabel'])
-        self.assertIn('2条来源记录', rs.build_retrieval_screening('', triple)['retrievalContribution'])
+        self.assertEqual(len(rs.build_retrieval_screening('', triple)['referencesUsed']), 2)
 
     def test_low_relevance_or_only_risk_colours_abstains(self):
         for hits in ([hit('a', 'sad', .2)], [{'id': 'a', 'similarity': .99, 'alertLevel': 'red', 'tags': ['SDS-抑郁']}], []):
@@ -90,8 +91,44 @@ class RetrievalEvidenceTests(unittest.TestCase):
             self.assertEqual(result['questions'], [])
             self.assertEqual(result['recommendedScales'], [])
 
+    def test_reference_excerpts_follow_adoption_visibility_and_same_source_pairing(self):
+        rows = [hit('EATD-1-aud', 'sad', .99, record='EATD-1', modality='audio'),
+                hit('EATD-1-txt', 'sad', .98, record='EATD-1'),
+                hit('private', 'sad', .97), hit('user-submission', 'sad', .96),
+                hit('candidate', 'sad', .50), hit('unpaired', 'sad', .95, modality='audio'),
+                hit('image', 'sad', .94, modality='image'),
+                hit('next', 'sad', .93), hit('third', 'sad', .92), hit('fourth', 'sad', .91)]
+        assessment = rs.build_retrieval_screening('', rows)
+        units = {row['id']: {'record_id': row['recordId'], 'modality': row['modality'],
+                             'dataset': 'EATD-Corpus' if row['recordId'] == 'EATD-1' else 'test',
+                             'scope': 'public', 'content': row['id']} for row in rows}
+        units['EATD-1-txt'].update(content='张同学的电话13800138000，邮箱student@example.test。睡不好。', deid_terms=['张同学'])
+        units['private']['scope'] = 'private'
+        units['user-submission']['user_id'] = 3
+        units['third']['content'] = '长' * 500
+        excerpts = rs.reference_texts(assessment, units)
+        self.assertEqual([item['id'] for item in excerpts], ['EATD-1-aud', 'next', 'third'])
+        self.assertEqual(excerpts[0]['textUnitId'], 'EATD-1-txt')
+        self.assertEqual(excerpts[0]['similarity'], .99)
+        self.assertIn('睡不好', excerpts[0]['text'])
+        self.assertNotRegex(excerpts[0]['text'], r'张同学|13800138000|student@example.test')
+        self.assertEqual(len(excerpts[-1]['text']), rs.REFERENCE_TEXT_LIMIT)
+        units['EATD-1-txt']['scope'] = 'rejected'
+        self.assertEqual([item['id'] for item in rs.reference_texts(assessment, units)], ['next', 'third', 'fourth'])
+
     def test_explicit_safety_signal_cannot_be_hidden_by_positive_matches(self):
-        self.assertEqual(rs.build_retrieval_screening('我现在想伤害自己', [hit('a', 'happy')])['level'], 'red')
+        assessment = rs.build_retrieval_screening('我现在想伤害自己', [hit('a', 'happy')])
+        self.assertIsNone(assessment['level'])
+        self.assertTrue(assessment['safetyUrgent'])
+
+    def test_traceable_same_topic_text_prioritizes_questions_and_deduplicates_weak_matches(self):
+        weak = {**hit('image', 'sad', .98, record='record-1', modality='image'), 'pairing_type': 'weak_cross_dataset'}
+        strong = {**hit('text', 'sad', .83, record='record-1'), 'dataset': 'EATD-Corpus', 'summary': '入睡困难，常常早醒'}
+        report = rs.build_retrieval_screening('任意查询', [weak, strong])
+        self.assertEqual([(ref['id'], ref['referenceWeight']) for ref in report['references']], [('image', 0), ('text', 2)])
+        self.assertEqual(report['questions'][0]['domain'], 'ISI')
+        self.assertEqual(report['questions'][0]['referenceIds'], ['text'])
+        self.assertIsNone(report['level'])
 
     def test_snapshot_is_owner_bound_tamper_protected_and_not_login_token(self):
         token = rs.seal_snapshot(1, rs.snapshot('', [hit('a', 'sad')], 'audio'))
@@ -120,14 +157,24 @@ class RetrievalEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rag_original_input_uses_owned_snapshot_and_can_be_disabled(self):
         token = rs.seal_snapshot(1, rs.snapshot('真正的本人自述', [hit('a', 'happy')], 'text'))
+        hashing = SimpleNamespace(_ensure_initialized=AsyncMock(), units={
+            'a': {'record_id': 'a', 'modality': 'text', 'scope': 'public',
+                  'dataset': 'test', 'content': '语料中的参考原文'},
+        })
         for enabled in (True, False):
             engine = AsyncMock()
             engine.generate_report.return_value = {'summary':'综合结论','sections':[], 'recommendations':[], 'mock':False}
-            with patch.object(personal, 'get_rag_engine', return_value=engine):
+            with patch.object(personal, 'get_rag_engine', return_value=engine), \
+                 patch.object(personal, 'get_hashing_engine', return_value=hashing), \
+                 patch('app.services.steward_context.personal_context', AsyncMock(return_value='')):
                 data = (await personal.personal_rag_report(self.ctx({'analysisMode':'retrieval','retrievalToken':token,
-                    'includeOriginalInput':enabled,'query':'不能替换快照的伪造输入'})))['data']
-            context = engine.generate_report.call_args.args[0]['original_input']
+                    'includeOriginalInput':enabled,'query':'不能替换快照的伪造输入',
+                    'hits':[{'id':'a', 'summary':'伪造的参考原文'}]})))['data']
+            args = engine.generate_report.call_args.args[0]
+            context = args['original_input']
             self.assertEqual(context['text'], '真正的本人自述' if enabled else '')
+            self.assertEqual([item['text'] for item in args['reference_texts']], ['语料中的参考原文'])
+            self.assertNotIn('reference_texts', args['screening_assessment'])
             self.assertEqual(data['report']['originalInput']['used'], enabled)
             self.assertEqual(data['report']['originalInput']['enabled'], enabled)
 
@@ -143,10 +190,10 @@ class RetrievalEndpointTests(unittest.IsolatedAsyncioTestCase):
                      patch.object(personal, '_resolve_upload_path', return_value='/local/actual-file'), \
                      patch.object(personal.assessment_service, 'owned_context', side_effect=AssertionError('must not read questionnaires')):
                     data = (await personal.save_personal_supplement(self.ctx({'kind':modality,'text':'开心' if modality == 'text' else '',
-                        'url':'/uploads/test','analysisMode':'retrieval'})))['data']
+                        'url':'/uploads/test','analysisMode':'retrieval','consent':True})))['data']
                 report = data['report']
                 self.assertEqual(report['assessment']['analysisMode'], 'retrieval')
-                self.assertEqual(report['assessment']['level'], 'green')
+                self.assertIsNone(report['assessment']['level'])
                 self.assertEqual(report['retrievalSnapshot']['modality'], modality)
                 self.assertEqual(report['hits'][0]['mediaMeta']['dataset'], 'test')
                 kwargs = engine.search_with_info.call_args.kwargs
@@ -175,11 +222,13 @@ class RetrievalEndpointTests(unittest.IsolatedAsyncioTestCase):
         from app.engines.rag import zhipu_rag_engine as zhipu
         assessment = rs.build_retrieval_screening('MODEL-PRIVATE-TEXT', [hit('a', 'happy')])
         generated = {'summary':'综合本人文字后的分析结论','risk_level':'high',
-                     'sections':[{'title':'参考依据','content':'本次自述与已采用参考。'}], 'recommendations':['留意近期情绪变化。']}
+                     'sections':[{'title':'参考依据','content':'本次自述与已采用参考。'}], 'recommendations':['留意近期情绪变化。'],
+                     'referenceIds':['a','invented','a']}
         for provider in ('deepseek', 'zhipu'):
             for enabled in (True, False):
                 with self.subTest(provider=provider, enabled=enabled):
-                    data = {'screening_assessment':assessment,'original_input':{'enabled':enabled,'text':'MODEL-PRIVATE-TEXT'}}
+                    data = {'screening_assessment':assessment,'original_input':{'enabled':enabled,'text':'MODEL-PRIVATE-TEXT'},
+                            'reference_texts':[{'id':'a','text':'CORPUS-TEXT'}]}
                     if provider == 'deepseek':
                         engine = DeepSeekRAGEngine()
                         engine.retrieve = AsyncMock(return_value=[])
@@ -195,17 +244,19 @@ class RetrievalEndpointTests(unittest.IsolatedAsyncioTestCase):
                             report = await engine.generate_report(data)
                         prompt = engine._client.chat.completions.create.call_args.kwargs['messages'][0]['content']
                     self.assertEqual('MODEL-PRIVATE-TEXT' in prompt, enabled)
+                    self.assertIn('CORPUS-TEXT', prompt)
+                    self.assertEqual(report['referenceIds'], ['a'])
                     self.assertFalse(report['mock'])
                     self.assertEqual(report['summary'], generated['summary'])
                     self.assertEqual(report['recommendations'], generated['recommendations'])
-                    self.assertEqual(report['risk_level'], 'low')
+                    self.assertEqual(report['risk_level'], 'unknown')
 
     async def test_image_search_uses_exact_returned_hits_without_reading_scale(self):
         rows = [hit('img-a', 'happy', modality='image'), hit('aud-a', 'happy', modality='audio')]
         with patch.object(personal, 'perform_search', AsyncMock(return_value=(rows, {}, 'image', None))), \
              patch.object(personal.assessment_service, 'owned_context', side_effect=AssertionError('must not read questionnaires')):
             result = (await personal.personal_search(self.ctx({'modality': 'image', 'screeningId': 'any'})))['data']
-            self.assertEqual(result['assessment']['level'], 'green')
+            self.assertIsNone(result['assessment']['level'])
             token = result['assessment']['retrievalToken']
             with patch.object(personal, 'perform_search', side_effect=AssertionError('must not rerun as text')):
                 restored = (await personal.personal_retrieval_screening(self.ctx({'retrievalToken': token})))['data']['assessment']
@@ -226,6 +277,7 @@ class RetrievalEndpointTests(unittest.IsolatedAsyncioTestCase):
         token = rs.seal_snapshot(1, rs.snapshot(query, [hit('a', 'happy')], 'text'))
         with patch.object(personal, '_analyze_collection', side_effect=AssertionError('old path must not run')), \
              patch.object(personal, '_index_supplement', AsyncMock()):
-            saved = (await personal.save_personal_supplement(self.ctx({'kind':'text','text':query,'retrievalToken':token})))['data']
-        self.assertEqual(saved['report']['assessment']['level'], 'green')
+            saved = (await personal.save_personal_supplement(self.ctx({'kind':'text','text':query,'retrievalToken':token,'consent':True})))['data']
+        self.assertEqual(saved['report']['assessment']['level'], 'yellow')
+        self.assertEqual(saved['report']['assessment']['referencesUsed'], ['a'])
         self.assertEqual(saved['report']['assessment']['analysisMode'], 'retrieval')
