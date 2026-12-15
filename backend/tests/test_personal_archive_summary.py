@@ -1,7 +1,9 @@
+import asyncio
 import json
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -140,6 +142,27 @@ class PersonalArchiveSummaryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     service._valid_output(value)
+
+    async def test_lock_works_across_separate_event_loops(self):
+        self.media("用于不同事件循环的文字记录。")
+        with self.model() as chat:
+            first = await asyncio.to_thread(lambda: asyncio.run(service.generate(self.uid)))
+            second = await asyncio.to_thread(lambda: asyncio.run(service.generate(self.uid)))
+        self.assertEqual(first["status"], "ready")
+        self.assertTrue(second["cached"])
+        self.assertEqual(chat.call_count, 1)
+
+    async def test_busy_generation_returns_pending_without_second_model_call(self):
+        self.media("用于并发占用测试的另一份记录。")
+        lock = service._locks.setdefault(self.uid, threading.Lock())
+        lock.acquire()
+        try:
+            with self.model() as chat:
+                result = await service.generate(self.uid)
+                self.assertEqual(result["status"], "pending")
+                self.assertEqual(chat.call_count, 0)
+        finally:
+            lock.release()
 
     async def test_spark_json_disables_reasoning(self):
         response = {"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}

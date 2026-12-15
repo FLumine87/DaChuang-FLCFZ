@@ -233,6 +233,7 @@ export default function Cases() {
   const [recordTab, setRecordTab] = useState<'screening' | 'retrieval'>('screening');
   const [aiSummary, setAiSummary] = useState<PersonalArchiveSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
+  const summaryBusy = summaryLoading || aiSummary?.status === 'pending';
 
   useEffect(() => {
     (async () => {
@@ -276,12 +277,34 @@ export default function Cases() {
     return () => { active = false; };
   }, []);
 
-  async function refreshAiSummary() {
+  async function refreshAiSummary(refresh = true) {
     setSummaryLoading(true);
-    const value = await generatePersonalArchiveSummary(true);
+    const value = await generatePersonalArchiveSummary(refresh);
     setAiSummary(value);
     setSummaryLoading(false);
   }
+
+  useEffect(() => {
+    if (aiSummary?.status !== 'pending') return;
+    let active = true;
+    let timer = 0;
+    const poll = async () => {
+      // 等本次请求结束后再决定下一次，避免重叠请求和 pending→pending 停止。
+      const value = await generatePersonalArchiveSummary(false);
+      if (!active) return;
+      setAiSummary(value);
+      if (value.status === 'pending') {
+        timer = window.setTimeout(poll, 1500);
+      } else {
+        setSummaryLoading(false);
+      }
+    };
+    timer = window.setTimeout(poll, 1500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [aiSummary?.status]);
 
   // 头像独立取一次，并跟随设置页的更新事件同步
   useEffect(() => {
@@ -385,18 +408,18 @@ export default function Cases() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span className="text-[11px] text-slate-400">
-              {summaryLoading ? 'AI 生成中' : aiSummary?.status === 'ready' ? 'AI 综合摘要' : '规则摘要'}
+              {summaryBusy ? 'AI 生成中' : aiSummary?.status === 'ready' ? 'AI 综合摘要' : '规则摘要'}
             </span>
-            <button type="button" aria-label="重新生成档案摘要" disabled={summaryLoading}
+            <button type="button" aria-label="重新生成档案摘要" disabled={summaryBusy}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-primary-300 disabled:opacity-50"
               onClick={() => void refreshAiSummary()}>
-              <RefreshCw className={`h-3 w-3 ${summaryLoading ? 'animate-spin' : ''}`} />重新生成
+              <RefreshCw className={`h-3 w-3 ${summaryBusy ? 'animate-spin' : ''}`} />重新生成
             </button>
           </div>
         </div>
-        {summaryLoading ? (
+        {summaryBusy ? (
           <div className="space-y-3 px-5 py-6" role="status">
-            <p className="text-[13px] text-slate-500">AI 正在综合分析近期量表、多模态记录、预警与风险…</p>
+            <p className="text-[13px] text-slate-500">{aiSummary?.status === 'pending' ? '已有摘要生成任务正在进行，正在自动获取结果…' : 'AI 正在综合分析近期量表、多模态记录、预警与风险…'}</p>
             <div className="h-3 w-11/12 animate-pulse rounded bg-slate-100" />
             <div className="h-3 w-4/5 animate-pulse rounded bg-slate-100" />
           </div>

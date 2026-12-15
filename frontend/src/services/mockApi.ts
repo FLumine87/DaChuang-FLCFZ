@@ -916,7 +916,7 @@ export async function updateWarningStatus(
 }
 
 export interface PersonalArchiveSummary {
-  status: 'ready' | 'disabled' | 'unavailable' | 'empty';
+  status: 'ready' | 'pending' | 'disabled' | 'unavailable' | 'empty';
   overview?: string;
   highlights?: string[];
   suggestion?: string;
