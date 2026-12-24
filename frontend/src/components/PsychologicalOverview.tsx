@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { getCurrentSession } from '../auth/session';
 import { stewardApi, useSteward } from '../services/steward';
+import { CareReview } from './CareReview';
 import RiskSummaryCard from './RiskSummaryCard';
 
 const types=['INTJ','INTP','ENTJ','ENTP','INFJ','INFP','ENFJ','ENFP','ISTJ','ISFJ','ESTJ','ESFJ','ISTP','ISFP','ESTP','ESFP'];
@@ -50,6 +51,7 @@ export default function PsychologicalOverview() {
         <article className="rounded-2xl border border-violet-100 bg-violet-50/60 p-4" aria-label="MBTI人格倾向"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium text-violet-800">MBTI · 自我理解</h3><button className="text-xs text-violet-700" onClick={()=>setEdit(!edit)}>{mbti ? '更正类型' : '填写我的类型'}</button></div><p className="mt-3 text-3xl font-semibold tracking-wider text-violet-900">{mbti?.type ?? '暂未判断'}</p><p className="mt-2 text-xs font-medium text-violet-700">{mbti ? mbti.status==='self_report' ? '本人提供的类型' : 'AI探索性倾向 · 待确认' : '现有信息不足以判断四字母类型'}</p>{mbti?.reason && <p className="mt-2 text-xs leading-6 text-slate-600">{mbti.reason}</p>}<p className="mt-3 text-[11px] leading-5 text-slate-500">用于了解偏好，不是正式MBTI测评，也不决定心理风险。</p>
           {edit && <div className="mt-3 space-y-2"><select aria-label="我的MBTI类型" value={type} onChange={e=>setType(e.target.value)} className="w-full rounded-lg border border-violet-200 bg-white p-2 text-sm"><option value="">选择您已了解的类型</option>{types.map(t=><option key={t}>{t}</option>)}</select><button disabled={!type||busy} onClick={()=>void save()} className="rounded-lg bg-violet-600 px-3 py-2 text-xs text-white disabled:opacity-50">保存本人类型</button></div>}{error && <p role="alert" className="mt-2 text-xs text-rose-600">{error}</p>}
         </article>
+        <CareReview/>
       </div>
     </div>
   </section>;

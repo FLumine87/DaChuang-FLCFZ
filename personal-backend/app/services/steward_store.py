@@ -46,13 +46,16 @@ SCHEMA = [
 
 def init():
     with engine.begin() as c:
-        for statement in SCHEMA:
+        from .care import SCHEMA as care_schema
+        for statement in SCHEMA + care_schema:
             c.execute(text(statement))
         columns = {column['name'] for column in inspect(c).get_columns('steward_chat_runs')}
         if 'thread_id' not in columns:
             execute(c, "ALTER TABLE steward_chat_runs ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'legacy'")
         if 'checkin_id' not in columns:
             execute(c, 'ALTER TABLE steward_chat_runs ADD COLUMN checkin_id INTEGER')
+        # Retire the old scheduled digests without disturbing user appointments.
+        execute(c, "DELETE FROM care_tasks WHERE kind='care' AND topic IN ('每周回顾','每月回顾') AND status IN ('scheduled','delivered')")
         execute(c, 'CREATE INDEX IF NOT EXISTS ix_steward_runs_thread ON steward_chat_runs(user_id,thread_id,created_at)')
         execute(c, """INSERT INTO steward_chat_threads(user_id,id,title,created_at,updated_at)
                    SELECT user_id,'legacy','历史对话',MIN(created_at),MAX(created_at)

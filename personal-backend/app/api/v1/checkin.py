@@ -32,6 +32,12 @@ from ...schemas.checkin import (
 from ...schemas.inference import CopingRecommendation
 from ...services import checkin_service, daily_checkin_agent, recommendation_agent
 from ...services.llm_client import mock_mode
+from ...services import steward_store as db
+
+
+def managed(user):
+    with db.transaction() as c:
+        return bool(db.one(c,"SELECT 1 FROM steward_imports WHERE user_id=:u AND kind='care-managed'",dict(u=str(user['sub']))))
 
 # 整个路由组统一要求登录（第 1 步）。逐个接口另做归属校验（第 3 步）。
 router = APIRouter(tags=["daily-checkin"], dependencies=[Depends(require_user)])
@@ -40,7 +46,7 @@ router = APIRouter(tags=["daily-checkin"], dependencies=[Depends(require_user)])
 @router.post("/checkin/present", response_model=DailyCheckinEnsureResponse)
 def present_daily_checkin(user_id: str, user: dict = Depends(require_user)):
     assert_owns(user, user_id, what="该用户的问询")
-    item = checkin_service.present_daily_checkin(user_id) if settings.enable_daily_checkin else None
+    item = checkin_service.present_daily_checkin(user_id) if settings.enable_daily_checkin and not managed(user) else None
     return DailyCheckinEnsureResponse(
         user_id=user_id, created=False, checkin=item,
         message=item.message if item else "", neo4j_connected=neo4j_health(),
@@ -66,7 +72,7 @@ def ensure_daily_checkin(
     （不落库，避免把兜底文案混进真实问询记录）。
     """
     assert_owns(user, user_id, what="该用户的问询")
-    if not settings.enable_daily_checkin:
+    if not settings.enable_daily_checkin or managed(user):
         # 总开关关闭时不生成、不返回，前端静默不弹窗
         return DailyCheckinEnsureResponse(
             user_id=user_id,

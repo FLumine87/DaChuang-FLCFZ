@@ -12,6 +12,7 @@
  *
  * 检测结果首栏展示统一的近期综合风险，单次量表分数在对应报告中查看。
  */
+import { CareCard } from '../components/Care';
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -497,6 +498,7 @@ export default function Dashboard() {
             <span className="shrink-0 font-medium">继续作答 →</span>
           </Link>
         )}
+        <CareCard/>
       </div>
 
       {/* ============ ③ 今日行动计划（右栏） ============

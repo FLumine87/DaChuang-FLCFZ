@@ -27,7 +27,7 @@ export const stewardApi = {
   refresh: () => mutate('/refresh', 'POST'),
   evidence: (offset = 0, ids: string[] = []) => personalRequest<Evidence[]>(`${root}/evidence?offset=${offset}&ids=${encodeURIComponent(ids.join(','))}`),
   forget: (id: string) => mutate(`/evidence/${id}`, 'DELETE'),
-  remember: (content: string) => mutate('/memories', 'POST', { content }),
+  remember: (content: string, expires?:number) => mutate('/memories', 'POST', { content, expires }),
   memory: (id: string, action: string, content = '') => mutate(`/memories/${id}`, 'PUT', { action, content }),
   clear: () => mutate('/memory', 'DELETE'),
   suggestion: (id: string, action: string, title = '') => mutate(`/suggestions/${id}`, 'POST', { action, title }),
@@ -41,9 +41,9 @@ export const stewardApi = {
   ),
   importHistory: (messages: unknown[]) =>
     mutate<{ imported: boolean; legacy_deleted?: boolean }>('/chat/import', 'POST', { messages: messages.slice(-200) }),
-  chat: (threadId: string, id: string, message: string, history: unknown[], checkinId?: number, signal?: AbortSignal) =>
+  chat: (threadId: string, id: string, message: string, history: unknown[], checkinId?: number, signal?: AbortSignal, mode?:string, message_id?:string) =>
     personalRequest<{ id: string }>(`${root}/chat/runs`, {
-      method: 'POST', body: JSON.stringify({ id, message, history, thread_id: threadId, checkin_id: checkinId }), signal,
+      method: 'POST', body: JSON.stringify({ id, message, history, thread_id: threadId, checkin_id: checkinId, mode, message_id }), signal,
     }),
   run: (id: string, signal?: AbortSignal) => personalRequest<ChatRun>(`${root}/chat/runs/${id}`, { signal }),
   retry: (id: string) => personalRequest(`${root}/chat/runs/${id}/retry`, { method:'POST' }),
@@ -91,8 +91,8 @@ export function useSteward() {
 }
 
 export async function* streamSteward(threadId: string, id: string, message: string, history: unknown[],
-                                    checkinId?: number, signal?: AbortSignal): AsyncGenerator<{ delta?: string; replace?: string; error?: string; run_id?: string }> {
-  const run = await stewardApi.chat(threadId, id, message, history, checkinId, signal);
+                                    checkinId?: number, signal?: AbortSignal, mode?:string, messageId?:string): AsyncGenerator<{ delta?: string; replace?: string; error?: string; run_id?: string }> {
+  const run = await stewardApi.chat(threadId, id, message, history, checkinId, signal, mode, messageId);
   yield { run_id:run.id };
   let previous = '';
   while (!signal?.aborted) {

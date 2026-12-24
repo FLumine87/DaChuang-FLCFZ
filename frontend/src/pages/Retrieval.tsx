@@ -1,3 +1,4 @@
+import { Schedule } from '../components/Care';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePageActive } from '../services/pageActivity';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -989,6 +990,7 @@ export default function Retrieval({ collectionReport }: { collectionReport?: Col
             onFollowup={(answers) => void refreshAssessment(answers)}
             onRetryReport={() => { if (assessment) updateReport(assessmentQueryRef.current, results, assessment); }}
           />
+          {assessment?.supplementId && !assessmentLoading && !assessmentError && <Schedule key={assessment.supplementId} source={'multimodal:'+assessment.supplementId} title="最近的感受有变化吗？" label="帮我跟进这次筛查"/>}
           <div className="ui-card ">
             <div className="flex items-center justify-between p-5 border-b border-slate-100">
               <div>

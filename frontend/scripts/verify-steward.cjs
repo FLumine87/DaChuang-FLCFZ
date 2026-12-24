@@ -23,7 +23,8 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
   const browser=await chromium.launch({headless:true,...(process.env.TEST_BROWSER_PATH?{executablePath:process.env.TEST_BROWSER_PATH}:{})});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.addInitScript(token=>{localStorage.setItem('psych_token_persistent',token);},token('__steward_ui'));
+  await page.addInitScript(token=>{localStorage.setItem('psych_token_persistent',token);
+    localStorage.setItem('psych_chat:v1:__steward_ui',JSON.stringify({messages:[{role:'user',text:'合成历史',id:1}]}));},token('__steward_ui'));
   await page.route('**/api/**',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname,method=req.method(),body=req.postDataJSON();
     const auth=req.headers()['authorization'];
@@ -39,7 +40,8 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     else if(p.includes('/steward/suggestions/')){state.suggestions[0].state=body.action==='accept'?'accepted':'dismissed';state.suggestions[0].plan_id=42;result={saved:true};}
     else if(p==='/api/personal/steward/feedback'){feedback++;result={saved:true};}
     else if(p.endsWith('/steward/safety'))result={crisis_hits:[]};
-    else if(p.endsWith('/steward/chat/runs')){chatRequests++;run={id:rid,message:body.message,reply:'后台生成到一半',status:'running',created_at:new Date().toISOString()};result={id:rid};}
+    else if(p.endsWith('/steward/chat/threads'))result=run&&own?[{id:run.thread_id,title:run.message,updated_at:run.created_at}]:[];
+    else if(p.endsWith('/steward/chat/runs')){chatRequests++;run={id:rid,thread_id:body.thread_id,message:body.message,reply:'后台生成到一半',status:'running',created_at:new Date().toISOString()};result={id:rid};}
     else if(p.includes('/steward/chat/runs/'))result={...run,reply:finished?'后台生成到一半，切页后也已完成。':'后台生成到一半',status:finished?'done':'running'};
     else if(p.endsWith('/steward/chat/history'))result=own&&run?[{...run,reply:finished?'后台生成到一半，切页后也已完成。':'后台生成到一半',status:finished?'done':'running'}]:[];
     else if(p.includes('/chat/companion/stream'))return route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"delta":"临时回应，不形成记忆。"}\n\ndata: [DONE]\n\n'});
@@ -57,7 +59,7 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
   try{
     await page.goto(app+'/#/personal/me/kg');
     await page.getByRole('button',{name:'选择来源并开启',exact:true}).click();
-    await page.getByLabel('开启心理管家（关闭即暂停分析与使用记忆）').check();
+    await page.getByLabel('开启心理管家',{exact:true}).check();
     await page.getByLabel('允许使用陪伴聊天',{exact:true}).check();
     await page.getByLabel('允许使用每日问询',{exact:true}).check();
     await page.getByLabel('允许使用行动效果反馈',{exact:true}).check();
@@ -149,17 +151,17 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     assert.equal(await page.getByRole('button',{name:/^(有帮助|一般|没帮助)$/}).count(),0);
     assert.equal(feedback,0);
     await go('/personal/me/chat');
-    const composer=page.getByPlaceholder('聊聊您的状态、兴趣或烦恼…（Enter 发送，Shift+Enter 换行）');
-    const temporary=page.getByRole('checkbox',{name:'临时对话：不保存本次消息，不形成长期记忆'});
-    await temporary.check();await composer.fill('不应保存的临时内容');await page.getByRole('button',{name:'发送',exact:true}).click();
+    const composer=page.getByLabel('输入消息');
+    const temporary=page.getByRole('button',{name:'临时对话',exact:true}).first();
+    await temporary.click();await composer.fill('不应保存的临时内容');await page.getByRole('button',{name:'发送',exact:true}).click();
     await page.getByText('临时回应，不形成记忆。',{exact:true}).waitFor();
     assert.equal(chatRequests,0);assert.equal(legacyExtract,0);
-    assert.equal(await page.evaluate(()=>localStorage.getItem('psych_chat:v1:__steward_ui')?.includes('不应保存的临时内容')),false);
-    await temporary.uncheck();await composer.fill('正常保存的近况');await page.getByRole('button',{name:'发送',exact:true}).click();
+    assert.equal(await page.evaluate(()=>(localStorage.getItem('psych_chat:v1:__steward_ui')||'').includes('不应保存的临时内容')),false);
+    await page.getByRole('button',{name:'新建对话',exact:true}).click();await composer.fill('正常保存的近况');await page.getByRole('button',{name:'发送',exact:true}).click();
     await page.getByText('后台生成到一半',{exact:true}).waitFor();
     await go('/personal/settings');finished=true;
     const preferences=page.getByRole('heading',{name:'AI 与分析偏好',exact:true}).locator('..');
-    await preferences.getByRole('heading',{name:'检索与分析偏好',exact:true}).waitFor();
+    await preferences.getByText('检索与分析偏好',{exact:true}).waitFor();
     await preferences.getByRole('heading',{name:'心理管家与记忆设置',exact:true}).waitFor();
     assert.equal(await preferences.evaluate(el=>el.classList.contains('ui-card') && el.nextElementSibling===null),true,'combined preferences must be the final settings card');
     assert.equal(await page.getByRole('heading',{name:'我的专属心理管家',exact:true}).count(),0);

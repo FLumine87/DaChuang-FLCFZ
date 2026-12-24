@@ -12,7 +12,7 @@ import { stewardApi } from '../../services/steward';
  *   · 卡片面积固定，内容多少都在卡片内部滚动，不会因为内容变少而缩水、变多而撑高；
  *   · 宽屏 3 : 2：左边建议与跟进，右边当前行动计划；窄屏单栏，行动计划排在前面。
  *
- * 四个入口（心理档案 / 建议与行动 / 记忆设置 / 记录依据）：
+ * 档案与记忆入口：
  *   · 做成与「更新分析」同样的描边按钮；
  *   · 点击后左侧内容保持不变，把对应内容放到右边、覆盖原来的行动计划；
  *   · 右侧面板右上角有叉键，点一下退回行动计划。
@@ -21,7 +21,6 @@ type Detail = 'profile' | 'summary' | 'settings' | 'records';
 
 const ENTRIES: { key: Detail; label: string }[] = [
   { key: 'profile', label: '查看心理档案' },
-  { key: 'summary', label: '建议与行动' },
   { key: 'settings', label: '记忆设置' },
   { key: 'records', label: '查看记录依据' },
 ];
@@ -64,7 +63,7 @@ export default function ActionsPage() {
         <header className="flex flex-wrap items-start justify-between gap-3 px-5 pb-1 pt-5">
           <div className="min-w-0">
             <h2 className="font-semibold text-slate-900">为您准备的建议与跟进</h2>
-            <p className="mt-1 text-xs text-slate-500">近期状态看近 30 天；长期特点由您确认。所有理解都可以纠正。</p>
+            <p className="mt-1 text-xs text-slate-500">每次只做一件小事，按自己的节奏来。</p>
           </div>
           <button type="button" className={BTN} onClick={() => void refresh()} disabled={busy}>
             {busy ? '更新中…' : '更新分析'}
@@ -76,7 +75,9 @@ export default function ActionsPage() {
           <StewardPanel mode="actions" bare />
         </div>
 
-        <div className="flex flex-wrap gap-2 border-t border-slate-100 px-4 py-3">
+        <details className="border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
+          <summary className="cursor-pointer">档案与记忆</summary>
+          <div className="mt-2 flex flex-wrap gap-2">
           {ENTRIES.map((entry) => (
             <button
               key={entry.key}
@@ -88,7 +89,7 @@ export default function ActionsPage() {
               {entry.label}
             </button>
           ))}
-        </div>
+        </div></details>
       </section>
 
       {/* ---------- 右：今日行动计划；打开入口时被详情面板覆盖 ---------- */}

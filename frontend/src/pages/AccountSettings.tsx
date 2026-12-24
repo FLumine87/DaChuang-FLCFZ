@@ -1,3 +1,4 @@
+import { CareSettings } from '../components/Care';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import StewardPanel from '../components/StewardPanel';
@@ -817,7 +818,8 @@ export default function AccountSettings() {
           <SlidersHorizontal className="h-4 w-4 text-primary-600" />
           AI 与分析偏好
         </h2>
-        <h3 className="mt-5 text-sm font-medium text-slate-800">检索与分析偏好</h3>
+        <details className="mt-4">
+        <summary className="cursor-pointer"><h3 className="inline text-sm font-medium text-slate-800">检索与分析偏好</h3></summary>
         <p className="mt-1 text-[12.5px] text-slate-400">
           只影响个人端「心理筛查 · 检索与分析」页面的行为，设置保存在当前浏览器。
         </p>
@@ -854,8 +856,10 @@ export default function AccountSettings() {
             </span>
           </label>
         </div>
-        <div className="mt-6 border-t border-slate-100 pt-5">
+        </details>
+        <div className="mt-4 border-t border-slate-100 pt-4">
           <StewardPanel mode="settings" />
+          <CareSettings/>
         </div>
       </section>
 

@@ -403,6 +403,7 @@ export default function Cases() {
           <div>
             <h3 className="flex items-center gap-2 text-[12.5px] font-semibold uppercase tracking-wider text-slate-600">
               <Sparkles className="h-3.5 w-3.5 text-primary-500" />档案摘要
+              <Link to="/personal/me/kg" className="ml-2 text-primary-600">生活回顾 →</Link>
             </h3>
             <p className="mt-1 pl-5 text-[11px] text-slate-400">综合近30天量表与多模态记录、预警及近30天综合风险</p>
           </div>
