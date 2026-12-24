@@ -139,6 +139,35 @@ class CareTests(unittest.TestCase):
             care.dispatch("1")
             self.assertFalse(self.inbox()["messages"])
 
+    def test_suggestion_batch_respects_consent_quiet_and_dedup(self):
+        now = datetime(2027, 5, 13, 14, tzinfo=ZoneInfo("Asia/Shanghai"))
+        with db.transaction() as c:
+            eid = service.put_evidence(c, '1', 'chat', 'recent', now.replace(hour=11).isoformat(),
+                                       '我准备周末去学摄影', {})
+            db.execute(c, "UPDATE care_preferences SET since=:t", dict(t=now.timestamp()))
+            db.execute(c, "UPDATE steward_accounts SET snapshot=:s", dict(s=db.dump({"source":"ai"})))
+            for i in range(3):
+                db.execute(c, """INSERT INTO steward_suggestions
+                    (id,user_id,title,detail,reason,evidence_ids,created_at)
+                    VALUES (:id,'1',:title,'步骤','理由',:e,:at)""",
+                    dict(id=str(i), title=f"练习{i}", e=db.dump([eid]), at=db.now()))
+        with patch.object(time, "time", return_value=now.timestamp()):
+            care.dispatch("1")
+            self.assertFalse(self.inbox()["messages"])
+            with db.transaction() as c:
+                db.execute(c, "UPDATE care_preferences SET since=:t", dict(t=now.timestamp()-86400))
+            self.patch(quiet_start=13, quiet_end=15)
+            care.dispatch("1")
+            self.assertFalse(self.inbox()["messages"])
+            self.patch(quiet_start=0, quiet_end=0)
+            care.dispatch("1")
+            care.dispatch("1")
+            messages = self.inbox()["messages"]
+            self.assertEqual([m["topic"] for m in messages], ["行动建议"])
+            self.assertEqual(messages[0]["refs"], [eid])
+            self.patch(active=False)
+            self.assertFalse(self.inbox()["messages"])
+
     def test_user_specific_prompt_and_draft_limits(self):
         now = datetime(2027, 5, 13, 19, tzinfo=ZoneInfo('Asia/Shanghai'))
         with db.transaction() as c:

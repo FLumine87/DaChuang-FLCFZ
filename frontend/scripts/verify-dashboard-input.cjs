@@ -56,8 +56,6 @@ const risk={level:'unknown',coverage:{records:2},safety:{flags:[]},dimensions:[]
     assert.equal(await card.getByText('不得出现的旧输入',{exact:false}).count(),0);
     assert.equal(await card.getByText('不得出现的旧分析',{exact:false}).count(),0);
     await card.getByText('RAG 给出的解释与建议',{exact:false}).waitFor();
-    assert.equal(reports,0,'opening the home page does not call the report model');
-    await card.getByRole('button',{name:'生成个人分析与建议'}).click();
     await card.getByText('本次个人分析摘要',{exact:true}).waitFor();
     assert.ok((await card.getByRole('link',{name:'查看本次报告',exact:true}).getAttribute('href')).includes('SCR-LATEST'));
     assert.equal(searches,0,'a scale result must not trigger a search of older media');
@@ -74,12 +72,12 @@ const risk={level:'unknown',coverage:{records:2},safety:{flags:[]},dimensions:[]
       assert.ok((await card.getByRole('link',{name:'查看检索依据',exact:true}).getAttribute('href')).includes('assessmentSupplementId=99'),'media links reopen the selected record, rather than search its filename');
       assert.equal(await card.getByText('不得出现的旧输入',{exact:false}).count(),0);
       if(kind==='text'){
-        await card.getByText('最新文字的初筛说明',{exact:true}).waitFor();
+        assert.equal(searches,1);
       }else{
         assert.equal(searches,0,'media must use its own saved analysis');
-        await card.getByText(`本次${kind}记录分析`,{exact:true}).last().waitFor();
+        if(kind==='audio')await card.getByText(`本次${kind}记录分析`,{exact:true}).last().waitFor();
       }
-      await card.getByRole('button',{name:'生成个人分析与建议'}).click();
+      assert.equal(await card.getByRole('button',{name:'生成个人分析与建议'}).count(),0);
       if(kind==='audio'){
         await card.getByText(/AI 报告暂未生成/).waitFor();
         await card.getByRole('button',{name:'重试生成'}).waitFor();
@@ -90,6 +88,14 @@ const risk={level:'unknown',coverage:{records:2},safety:{flags:[]},dimensions:[]
     }
     assert.equal(searches,1);
     assert.equal(reports,4);
+    const beforeReturn=requests;
+    await page.goto(app+'/#/personal/records');
+    await home.waitFor({state:'hidden'});
+    await page.goto(app+'/#/personal/dashboard');
+    await card.getByText('本次个人分析摘要',{exact:true}).waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.ok(requests>beforeReturn);
+    assert.equal(reports,4,'returning to the same input reuses the existing report');
     if(process.env.TEST_DASHBOARD_SCREENSHOT)await card.screenshot({path:path.resolve(process.env.TEST_DASHBOARD_SCREENSHOT)});
     latest=null;
     await page.reload();

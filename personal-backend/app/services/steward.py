@@ -334,7 +334,7 @@ SYSTEM += """\n在同一个 JSON 中输出 home_highlight，格式为 {"advice":
 SYSTEM += """
 personal_preferences 为本人允许的偏好数据。遵循称呼和语气。目标仍在有效期内时，优先把目标拆成一个具体小步骤，并说明下次如何复盘。结合本人反馈调整难度和方式，避免被屏蔽话题和已拒绝的方法。
 每个 questions 项可附带 drafts 字段，提供一到两句呼应该问题的自然短回复草稿，例如 ["我想聊聊接下来的准备","我还没想好怎么说"]。每句不超过 22 字，用户可编辑，不假定用户的症状、经历、情绪或选择，不做诊断，不含授权、指令或链接。
-建议只推荐最适合当下的一件事，直接给出能执行的小步骤，不要求用户先填写计划或做选择。
+suggestions 在依据充分时给出 3 条不同的建议，每条只描述一个可执行的小行动，简要说明它和本人近期记录的关系。依据不足时可少给，不编造，不重复，不要求用户填写计划。
 questions 中如有适合主动回访的内容，请写一句简短温和的问题，限60字，每条只针对一个已有的近期主题，引用对应证据。用户传达进步时也可问做到了什么。不要催促、贴标签、假设恶化、复述私人原话、提供链接或宣称已采取行动。
 """
 
@@ -383,7 +383,7 @@ def refresh(uid):
         memories = db.rows(c, "SELECT * FROM steward_memories WHERE user_id=:u AND status='confirmed'", {'u': uid})
         prefs=care.preferences(c,uid)
         preferences={key:prefs[key] for key in ('goal','goal_date','focus','voice','name','length','muted','blocked')}
-        fingerprint = hashlib.sha256(db.dump(['profile-analysis-v9',preferences,[(e['id'], e['body'], db.dump(analysis_payload(e['payload']))) for e in ev if not db.load(e['payload']).get('metadata_only')], [(m['id'], m['content']) for m in memories], local_day()]).encode()).hexdigest()
+        fingerprint = hashlib.sha256(db.dump(['profile-analysis-v10',preferences,[(e['id'], e['body'], db.dump(analysis_payload(e['payload']))) for e in ev if not db.load(e['payload']).get('metadata_only')], [(m['id'], m['content']) for m in memories], local_day()]).encode()).hexdigest()
         if fingerprint == a['fingerprint']:
             db.execute(c, 'UPDATE steward_accounts SET dirty=0,lease=0 WHERE user_id=:u', {'u': uid})
             return

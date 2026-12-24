@@ -44,7 +44,11 @@ with ExitStack() as stack:
     )
     token = create_access_token(dict(sub=str(uid), username="care_test", role="user"))
     stack.callback(db._local_conn.close)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), ApiHandler)
+    # The browser proxy can open a burst of simultaneous loopback connections.
+    class TestServer(ThreadingHTTPServer):
+        request_queue_size = 64
+
+    server = TestServer(("127.0.0.1", 0), ApiHandler)
     ApiHandler.log_message = lambda *args: None
     stack.callback(server.server_close)
     threading.Thread(target=server.serve_forever, daemon=True).start()

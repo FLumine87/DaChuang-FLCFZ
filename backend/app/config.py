@@ -193,7 +193,7 @@ class Settings:
     ZHIPUAI_MODEL: str = "glm-4.7"
     ZHIPUAI_MAX_TOKENS: int = 65536
     ZHIPUAI_TEMPERATURE: float = 1.0
-    ZHIPUAI_ENABLE_THINKING: bool = True
+    ZHIPUAI_ENABLE_THINKING: bool = False
 
     # RAG 引擎提供方：deepseek(默认) | zhipu（ENABLE_MOCK_ENGINES=True 时强制 Mock）
     RAG_PROVIDER: str = "deepseek"

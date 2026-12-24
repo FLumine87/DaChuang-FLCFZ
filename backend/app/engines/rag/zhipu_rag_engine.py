@@ -129,8 +129,7 @@ class ZhipuRAGEngine(RAGEngineInterface):
                 max_tokens=settings.ZHIPUAI_MAX_TOKENS,
                 temperature=settings.ZHIPUAI_TEMPERATURE,
             )
-            if settings.ZHIPUAI_ENABLE_THINKING:
-                call_kwargs["thinking"] = {"type": "enabled"}
+            call_kwargs["thinking"] = {"type": "enabled" if settings.ZHIPUAI_ENABLE_THINKING else "disabled"}
             response = self._client.chat.completions.create(**call_kwargs)
 
             content = response.choices[0].message.content

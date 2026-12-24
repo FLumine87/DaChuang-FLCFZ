@@ -288,7 +288,11 @@ export function CareCard({
       <p className="break-words leading-6">{item.title}</p>
 
       <div className="flex flex-wrap items-center gap-3">
-        {item.kind === 'feedback' ? (
+        {item.kind === 'care' && item.topic === '行动建议' ? (
+          <Link className={primary} to="/personal/me/feed" onClick={() => void act(item, 'read').catch(() => reloadCare())}>
+            查看建议
+          </Link>
+        ) : item.kind === 'feedback' ? (
           <Link
             onClick={() => void act(item, 'read').catch(() => reloadCare())}
             to={'/personal/dashboard?plan=' + item.plan_id}

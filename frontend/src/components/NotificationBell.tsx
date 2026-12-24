@@ -2,7 +2,7 @@ import { act, chatLink, reloadCare, useCare } from '../services/care';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePageActive } from '../services/pageActivity';
-import { Bell } from 'lucide-react';
+import { Bell, X, Sparkles } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { loadNotices, readNotice, type Notice } from '../services/reviewRequestsApi';
 import { USE_MOCK } from '../services/http';
@@ -44,6 +44,7 @@ export default function NotificationBell() {
     };
   }, [location.pathname, reload, pageActive]);
   const personal: Notice[] = (care?.messages ?? []).map((item) => {
+    const advice = item.kind === 'care' && item.topic === '行动建议';
     const feedback = item.kind === 'feedback';
     const label = feedback
       ? '行动回访'
@@ -53,28 +54,47 @@ export default function NotificationBell() {
           ? '行动提醒'
           : item.kind === 'appointment'
             ? '我的约定'
-            : '管家关怀';
+            : advice
+              ? 'AI 行动建议'
+              : '管家关怀';
     return {
       id: 'care:' + item.id,
       request_id: null,
       message: label + ' · ' + item.title,
       created_at: new Date(item.sent! * 1000).toISOString(),
       read_at: item.opened ? String(item.opened) : null,
-      path: item.plan_id ? '/personal/dashboard?plan=' + item.plan_id : chatLink(item),
-      link_label: feedback ? '反馈感受' : item.plan_id ? '查看计划' : '聊一聊',
+      path: advice
+        ? '/personal/me/feed'
+        : item.plan_id
+          ? '/personal/dashboard?plan=' + item.plan_id
+          : chatLink(item),
+      link_label: advice ? '查看建议' : feedback ? '反馈感受' : item.plan_id ? '查看计划' : '聊一聊',
     };
   });
   const data =
     business || personal.length
       ? {
-          items: [...personal, ...(business?.items ?? [])].sort(
-            (a, b) =>
-              Number(!!a.read_at) - Number(!!b.read_at) ||
-              Date.parse(b.created_at) - Date.parse(a.created_at),
-          ),
-          unread: (business?.unread ?? 0) + personal.filter((m) => !m.read_at).length,
+          unread: (business?.unread ?? 0) + personal.filter((item) => !item.read_at).length,
         }
       : null;
+  const notices = [
+    ...new Map([...personal, ...(business?.items ?? [])].map((item) => [item.id, item])).values(),
+  ].sort(
+    (a, b) =>
+      Number(!!a.read_at) - Number(!!b.read_at) ||
+      Number(b.id.startsWith('care:')) - Number(a.id.startsWith('care:')) ||
+      Date.parse(b.created_at) - Date.parse(a.created_at),
+  );
+  const groups = new Map<string, Notice[]>();
+  for (const item of notices) {
+    const key =
+      item.link_label === '查看复核结果' || item.link_label === '查看筛查结果'
+        ? 'review:' + item.message
+        : item.id;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
   async function markRead(item: Notice) {
     try {
       const message = care?.messages.find((m) => 'care:' + m.id === item.id);
@@ -114,10 +134,15 @@ export default function NotificationBell() {
               if (event.key === 'Escape') setOpen(false);
             }}
           >
-            <div className="flex justify-between">
+            <div className="flex items-center justify-between">
               <h3 className="font-semibold text-slate-800">站内通知</h3>
-              <button className="text-sm text-slate-500" onClick={() => setOpen(false)}>
-                关闭通知
+              <button
+                type="button"
+                aria-label="关闭通知"
+                className="grid h-8 w-8 place-items-center rounded-full text-rose-600 hover:bg-rose-50"
+                onClick={() => setOpen(false)}
+              >
+                <X size={18} aria-hidden />
               </button>
             </div>
             {error && (
@@ -127,36 +152,81 @@ export default function NotificationBell() {
             )}
             {USE_MOCK && <p className="text-xs text-amber-700">演示模式未连接真实通知。</p>}
             {!data && !error && <p role="status">正在加载通知…</p>}
-            {data && !data.items.length && <p className="text-sm text-slate-500">暂无站内通知。</p>}
-            {data?.items.map((item) => (
-              <div key={item.id} className="space-y-2 border-t border-slate-100 pt-2 text-sm">
-                <p className="break-words text-slate-700">
-                  {!item.read_at && <span className="text-primary-600">未读 · </span>}
-                  <span>{item.message}</span>
-                </p>
-                <p className="text-xs text-slate-500">
-                  {new Date(item.created_at).toLocaleString('zh-CN', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  })}
-                </p>
-                <Link
-                  className="text-primary-600 hover:underline"
-                  to={item.path}
-                  onClick={() => {
-                    setOpen(false);
-                    if (!item.read_at) void markRead(item);
-                  }}
-                >
-                  {item.link_label || '查看相关任务'} →
-                </Link>
-                {!item.read_at && (
-                  <button className="ml-3 text-xs text-slate-500" onClick={() => void markRead(item)}>
-                    标为已读
-                  </button>
+            {!care && location.pathname.startsWith('/personal/') && !USE_MOCK && (
+              <Link
+                to="/personal/settings"
+                onClick={() => setOpen(false)}
+                className="block text-xs text-primary-700"
+              >
+                查看 AI 管家与主动关怀设置
+              </Link>
+            )}
+            {care && (
+              <div className="flex items-center gap-2 rounded-xl bg-primary-50 p-2.5 text-xs text-primary-700">
+                <Sparkles size={15} aria-hidden />
+                AI 管家
+                {care.preview ? (
+                  <span>预览模式，暂不发送主动提醒</span>
+                ) : care.preferences.pause > Date.now() / 1000 ? (
+                  <span>主动关怀已暂停</span>
+                ) : care.preferences.active ? (
+                  <span>{personal.length ? '关怀与提醒' : '主动关怀已开启，暂无新提醒'}</span>
+                ) : (
+                  <Link className="underline" onClick={() => setOpen(false)} to="/personal/settings">
+                    管理主动关怀
+                  </Link>
                 )}
               </div>
-            ))}
+            )}
+            {data && !notices.length && !care && <p className="text-sm text-slate-500">暂无站内通知。</p>}
+            {Array.from(groups, ([key, items]) => {
+              const grouped = items.length > 1;
+              const unread = items.filter((item) => !item.read_at).length;
+              const rows = items.map((item) => (
+                <div key={item.id} className="space-y-1.5 border-t border-slate-100 py-2 text-sm">
+                  {!grouped && (
+                    <p className="break-words text-slate-700">
+                      {!item.read_at && <span className="text-primary-600">未读 · </span>}
+                      <span>{item.message}</span>
+                    </p>
+                  )}
+                  <p className="text-xs text-slate-500">
+                    {grouped && !item.read_at && <span className="text-primary-600">未读 · </span>}
+                    {new Date(item.created_at).toLocaleString('zh-CN', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}
+                  </p>
+                  <Link
+                    className="text-primary-600 hover:underline"
+                    to={item.path}
+                    onClick={() => {
+                      setOpen(false);
+                      if (!item.read_at) void markRead(item);
+                    }}
+                  >
+                    {item.link_label || '查看相关任务'} →
+                  </Link>
+                  {!item.read_at && (
+                    <button className="ml-3 text-xs text-slate-500" onClick={() => void markRead(item)}>
+                      标为已读
+                    </button>
+                  )}
+                </div>
+              ));
+              return grouped ? (
+                <details key={key} className="rounded-xl border border-slate-100 p-3 text-sm text-slate-700">
+                  <summary className="cursor-pointer font-medium">
+                    筛查复核结果 · {items.length} 条
+                    {unread > 0 && <span className="ml-2 text-xs text-primary-600">{unread} 条未读</span>}
+                    <span className="my-1 block text-xs font-normal text-slate-500">{items[0].message}</span>
+                  </summary>
+                  <div className="max-h-56 overflow-y-auto">{rows}</div>
+                </details>
+              ) : (
+                rows[0]
+              );
+            })}
           </section>,
           document.body,
         )}

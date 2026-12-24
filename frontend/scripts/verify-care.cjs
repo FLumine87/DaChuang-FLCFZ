@@ -11,7 +11,9 @@ const assert = require('node:assert/strict');
   function proxy(route) {
     const u = new URL(route.request().url());
     const base = u.pathname.startsWith('/api/v1/') ? process.env.CARE_PERSONAL : process.env.CARE_MAIN;
-    const request = route.fetch({url:base+u.pathname+u.search}).then(response=>route.fulfill({response}));
+    const request = route.fetch({url:base+u.pathname+u.search})
+      .then(response=>route.fulfill({response}))
+      .catch(error=>{ throw new Error(u.pathname + ': ' + error.message.split('\n')[0]); });
     active.add(request);
     return request.finally(()=>active.delete(request));
   }
@@ -91,11 +93,20 @@ const assert = require('node:assert/strict');
       process.env.CARE_TEST_TOKEN,
     );
     await p.route('**/api/**', proxy);
+    const reviews = ['a','b'].map((id,i) => ({
+      id, message: '工作人员已完成一条筛查预警的复核。', created_at: new Date(Date.now()-i*86400000).toISOString(),
+      read_at: null, link_label: '查看复核结果', path: '/personal/alerts?alert=' + id,
+    }));
+    await p.route('**/api/notifications',r => r.fulfill({json:{unread:2,items:[...reviews,reviews[0]]}}));
     await p.goto(process.env.TEST_APP_URL + '/#/personal/dashboard');
     await p.getByText('周四模拟答辩', { exact: true }).first().waitFor();
     await p.getByRole('button', { name: /站内通知/ }).click();
     const bell = p.getByLabel('站内通知列表');
     await bell.getByText('我的约定 · 周四模拟答辩', { exact: true }).waitFor();
+    const group = bell.locator('details').filter({hasText:'筛查复核结果'});
+    await group.getByText(/筛查复核结果 · 2 条/).click();
+    assert.deepEqual(await group.locator('a').evaluateAll(links=>links.map(a=>a.hash)),reviews.map(item=>'#'+item.path));
+    assert.equal(await group.getByText(reviews[0].message,{exact:true}).count(),1);
     await bell.getByText('聊一聊 →', { exact: true }).first().click();
     await p.getByRole('button', { name: '现在方便，开始吧' }).click();
     assert.equal(await p.getByLabel('输入消息').inputValue(), '现在方便，开始吧');
@@ -108,14 +119,21 @@ const assert = require('node:assert/strict');
     await p.getByRole('button', { name: /站内通知/ }).click();
     await bell.waitFor();
     assert.equal(await bell.getByText('我的约定 · 周四模拟答辩').count(), 0);
-    await bell.getByText('关闭通知').click();
+    await bell.getByRole('button', {name:'关闭通知'}).click();
     await p.goto(process.env.TEST_APP_URL + '/#/personal/me/kg');
     await p.getByLabel('近期回顾').waitFor();
     assert.equal(await p.locator('[aria-label="MBTI人格倾向"] + [aria-label="近期回顾"]').count(), 1);
     assert.equal(await p.getByText(/每日简报|周回顾|成长月报/).count(), 0);
-    await p.goto(process.env.TEST_APP_URL + '/#/personal/me/feed');
+    const advice = {id:'synthetic-advice', kind:'care', topic:'行动建议', title:'新的建议',
+      sent:Date.now()/1000, expires:Date.now()/1000+600, refs:[], version:2};
+    await p.route('**/api/v1/steward/care',r=>r.fulfill({json:{...inbox,messages:[advice]}}));
+    await p.route('**/api/v1/steward/messages/synthetic-advice/actions',r=>r.fulfill({json:{saved:true}}));
+    await p.getByRole('button',{name:/站内通知/}).click();
+    await bell.getByText('AI 行动建议 · 新的建议',{exact:true}).waitFor();
+    await bell.getByText('查看建议 →',{exact:true}).click();
+    await p.waitForURL(url=>url.hash==='#/personal/me/feed');
     await p.getByRole('button', { name: '加入行动计划', exact: true }).first().waitFor();
-    assert.equal(await p.getByRole('button', { name: '加入行动计划', exact: true }).count(), 1);
+    assert.equal(await p.getByRole('button', { name: '加入行动计划', exact: true }).count(), 3);
     assert.equal(await p.getByLabel('近期目标').count(), 0);
     inbox = await fetch(url + '/care', { headers: header }).then((r) => r.json());
     assert.equal(inbox.messages.filter((m) => m.id === task.id).length, 0);
@@ -145,7 +163,7 @@ const assert = require('node:assert/strict');
     await p.getByRole('button',{name:/站内通知/}).click();
     await bell.waitFor();
     assert.equal(await bell.getByText('反馈感受 →',{exact:true}).count(),0);
-    console.log('PASS preferences, offline delivery, mobile bell, draft, chat reply, recap layout, single suggestion, plan feedback');
+    console.log('PASS preferences, offline delivery, mobile bell, draft, chat reply, recap layout, grouped reviews, AI notice, three suggestions, plan feedback');
   } finally {
     for (const context of browser.contexts()) {
       for (const page of context.pages()) {

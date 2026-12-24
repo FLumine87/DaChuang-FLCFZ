@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from app.config import settings
+from app.model_options import request_options
 from app.core.runtime import is_worker
 from app.db import database as db
 
@@ -70,13 +71,10 @@ async def chat_json(messages: list, *, max_tokens: int = 900,
                     temperature: float = 0.3, timeout: int | None = None) -> dict:
     """通用 JSON 输出调用；供管理端个案/群体研判复用。"""
     hostname = urlsplit(settings.DEEPSEEK_BASE_URL).hostname
-    options = {}
+    options = request_options(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL)
     if hostname in (TEAM_GATEWAY_HOST, "api.longcat.chat") or (hostname or "").endswith(".xf-yun.com"):
         # 这些网关的模型默认先输出推理过程，会把 max_tokens 吃光导致 JSON 截断。
-        options = {"thinking": {"type": "disabled"}}
         max_tokens = max(max_tokens, 2048)
-    elif hostname == "api.deepseek.com":
-        options = {"reasoning_effort": "none"}
     data = await _complete({
         "model": settings.DEEPSEEK_MODEL,
         "messages": messages,
@@ -161,13 +159,8 @@ async def case_draft(scope: str, case: dict) -> dict:
                    "same_scale_delta": case["delta"], "screenings_oldest_first": evidence}
     try:
         hostname = urlsplit(settings.DEEPSEEK_BASE_URL).hostname
-        model_options = {"max_tokens": 650}
-        if hostname == TEAM_GATEWAY_HOST:
-            # This gateway counts reasoning against max_tokens; its default thinking
-            # mode can cut the required JSON short even on a small synthetic case.
-            model_options = {"max_tokens": 2048, "thinking": {"type": "disabled"}}
-        elif hostname == "api.deepseek.com":
-            model_options["reasoning_effort"] = "none"
+        model_options = request_options(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL)
+        model_options["max_tokens"] = 2048 if hostname == TEAM_GATEWAY_HOST else 650
         data = await _complete({
             "model": settings.DEEPSEEK_MODEL,
             "messages": [

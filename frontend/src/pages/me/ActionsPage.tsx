@@ -63,7 +63,7 @@ export default function ActionsPage() {
         <header className="flex flex-wrap items-start justify-between gap-3 px-5 pb-1 pt-5">
           <div className="min-w-0">
             <h2 className="font-semibold text-slate-900">为您准备的建议与跟进</h2>
-            <p className="mt-1 text-xs text-slate-500">每次只做一件小事，按自己的节奏来。</p>
+            <p className="mt-1 text-xs text-slate-500">优先展示适合您近况的小行动，按自己的节奏来。</p>
           </div>
           <button type="button" className={BTN} onClick={() => void refresh()} disabled={busy}>
             {busy ? '更新中…' : '更新分析'}

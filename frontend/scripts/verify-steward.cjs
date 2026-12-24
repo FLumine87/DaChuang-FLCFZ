@@ -8,6 +8,7 @@ const state={settings,version:1,updated_at:new Date().toISOString(),status:'read
   snapshot:{summary:'最近提到考试前的睡眠困扰，也尝试通过散步放松。',window_start:'2026-10-18',window_end:'2026-11-17',source:'ai',context_count:2,observations:[{text:'最近多次提到入睡困扰。',evidence_ids:['e1','e2']}],changes:[],questions:[]},
   memories:[{id:'m1',content:'遇到压力时可能更习惯先自己消化。',status:'pending',evidence_ids:['e1','e2']}],
   suggestions:[{id:'s1',title:'安排一小段散步',detail:'选择您愿意尝试的轻松活动。',reason:'您提到散步可以放松。',state:'suggested',evidence_ids:['e2']}],series:{'PHQ-9':[{at:'2026-11-10',score:7,max:27,id:'e1',version:'v1'}]}};
+for(let i=2;i<=4;i++)state.memories.push({id:'m'+i,content:'合成记忆 '+i,status:'pending',evidence_ids:['e2']});
 state.indicators={risk:{level:'yellow',at:'2026-11-17'},mbti:null};
 state.snapshot.portrait=[{text:'您愿意认真理解自己的感受，也在寻找适合自己的放松方式。',evidence_ids:['e1','e2']}];
 const evidence=[{id:'e1',source:'screening',body:'考试前有点睡不着。',occurred_at:'2026-11-10',payload:{}},{id:'e2',source:'chat',body:'散步让我觉得放松。',occurred_at:'2026-11-17',payload:{}}];
@@ -83,7 +84,7 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     assert.ok(allRecordsBounds.y+allRecordsBounds.height<=listBounds.y,'查看全部记录应位于列表上方');
     assert.ok(nextPageBounds.y>=listBounds.y+listBounds.height,'分页按钮应位于列表下方');
     const firstPageCount=await recentCard.getByRole('article').count();
-    assert.ok(firstPageCount>0&&firstPageCount<9,'每页条数应由可用空间决定，并保留分页');
+    assert.equal(firstPageCount,3,'每页固定三条');
     const expectedPages=Math.ceil(9/firstPageCount);
     await recentCard.getByText(`第 1 / ${expectedPages} 页`,{exact:true}).waitFor();
     const firstPageIds=await recentCard.getByRole('article').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-record-id')));
@@ -107,7 +108,7 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
       const mobileCardBounds=await recentCard.boundingBox(),mobileGraphBounds=await page.locator('.kg-fullheight').boundingBox();
       assert.ok(mobileCardBounds&&mobileGraphBounds,'移动端星图与近期筛查卡片均应渲染');
       for(const bounds of [mobileCardBounds,mobileGraphBounds])assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390,`本次模块不应横向溢出：${JSON.stringify(bounds)}`);
-      console.log('PASS: 近期筛查按空间确定页容量、翻页切换记录、位于星图下方、桌面双栏底部对齐、本次模块移动端无横向溢出');
+      console.log('PASS: 近期筛查每页三条、翻页切换记录、位于星图下方、桌面双栏底部对齐、本次模块移动端无横向溢出');
       return;
     }
     const history=page.locator('details').filter({has:page.locator('summary').filter({hasText:'筛查历史与原始记录'})});
@@ -118,7 +119,8 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     await history.getByText('文件：test-voice.wav',{exact:true}).waitFor();
     await history.getByText('未保存分析结果',{exact:true}).waitFor();
     assert.equal(await history.getByText('文字筛查原文 5',{exact:true}).count(),0);
-    await history.getByRole('button',{name:'查看其余 1 条文字筛查记录',exact:true}).click();
+    assert.equal(await recentCard.getByRole('article').count(),3);
+    await history.getByLabel('文字筛查翻页').getByRole('button',{name:'下一页',exact:true}).click();
     await history.getByText('文字筛查原文 5',{exact:true}).waitFor();
     await history.getByRole('heading',{name:'PHQ-9 历次结果',exact:true}).waitFor();
     await history.locator('article').filter({hasText:'test-image.png'}).getByRole('button',{name:'查看原始依据',exact:true}).click();
@@ -128,9 +130,16 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     assert.equal(await page.getByRole('button',{name:'档案与记忆',exact:true}).count(),0);
     assert.equal(await page.getByText('我的特点与记忆',{exact:true}).isVisible(),false);
     await page.locator('summary').filter({hasText:'记忆与依据管理'}).click();
-    await page.getByRole('button',{name:'符合我',exact:true}).click();
+    const memory=page.getByLabel('我的特点与记忆',{exact:true});
+    const pager=page.getByLabel('我的特点与记忆翻页');
+    assert.equal(await memory.getByRole('article').count(),3);
+    await pager.getByText('下一页').click();
+    await memory.getByText('合成记忆 4').waitFor();
+    assert.equal(await memory.getByRole('article').count(),1);
+    await pager.getByText('上一页').click();
+    await memory.getByRole('button',{name:'符合我',exact:true}).first().click();
     await page.getByText('本人已确认',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'纠正',exact:true}).click();
+    await memory.getByRole('button',{name:'纠正',exact:true}).first().click();
     await page.getByLabel('纠正记忆').fill('我更愿意和朋友讨论压力。');
     await page.getByRole('button',{name:'保存纠正',exact:true}).click();
     await page.getByLabel('纠正记忆').waitFor({state:'hidden'});
@@ -146,7 +155,7 @@ const token=name=>'e30.'+Buffer.from(JSON.stringify({sub:name==='__steward_ui'?7
     await page.evaluate(()=>{window.scrollTo(0,0);document.querySelector('.app-content')?.scrollTo(0,0);});
     await page.screenshot({path:path.resolve(__dirname,'../../tmp/steward-profile.png'),fullPage:true});
     await go('/personal/me/feed');
-    await page.getByRole('button',{name:'加入行动计划',exact:true}).click();
+    await page.getByRole('button',{name:'加入行动计划',exact:true}).first().click();
     await page.getByText('已加入行动计划',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:/^(有帮助|一般|没帮助)$/}).count(),0);
     assert.equal(feedback,0);

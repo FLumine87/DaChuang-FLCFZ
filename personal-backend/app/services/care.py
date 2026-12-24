@@ -355,6 +355,20 @@ def update(c, account, p, now, automatic=True):
         candidates.append(
             (p["focus"], "关于你想关注的「" + p["focus"] + "」，今天有没有想聊的事？", str(day), [])
         )
+    # A single station notice covers the whole batch. Rephrasing the same advice
+    # in a later profile refresh must not trigger another contact.
+    if not candidates and snapshot.get("source") == "ai" and events:
+        eligible = {e["id"] for e in events if not set(e["topics"]).intersection(p["muted"])
+                    and not any(word in e["body"] for word in p["muted"])}
+        refs = set()
+        for suggestion in db.rows(c, """SELECT title,evidence_ids FROM steward_suggestions
+                WHERE user_id=:u AND state='suggested'""", dict(u=uid)):
+            cited = set(db.load(suggestion["evidence_ids"], []))
+            if cited and cited <= eligible and suggestion["title"] not in p["blocked"]:
+                refs.update(cited)
+        if refs:
+            candidates.append(("行动建议", "我根据你最近的记录整理了新的行动建议，想看看吗？",
+                               short_hash(sorted(refs)), sorted(refs)))
     for topic, title, occurrence, refs in candidates:
         key = "auto:" + topic + occurrence
         if db.one(c, "SELECT 1 FROM care_tasks WHERE user_id=:u AND request_id=:k", dict(u=uid, k=key)):
