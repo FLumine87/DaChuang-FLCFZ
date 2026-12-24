@@ -1505,6 +1505,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         self, query: str, modality: str = "text", top_k: int = 5,
         modality_filter: Optional[str] = None, exclude_ids: Optional[List[str]] = None,
         media_path: Optional[str] = None, viewer: Optional[Dict] = None,
+        theme_rerank: bool = True,
     ) -> Tuple[List[Dict], Dict]:
         """检索并返回 (结果列表, 检索过程信息)。
 
@@ -1512,12 +1513,15 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         `query` 仍是该次查询的文字描述（用于抽取主题、展示"为什么相似"）。
         viewer 为调用者身份 {"user_id": int, "role": "admin"|"user"}：
         传 None 表示内部调用 / 评测，不做可见性过滤。
+        theme_rerank=False 时关闭「文本查询按情绪关键词把同主题记录提前」的
+        查询侧重排，只返回哈希召回的原始顺序 —— 评测纯哈希检索精度时用。
+        默认 True，线上行为与以前一致。
         """
         await self._ensure_initialized()
         with self._train_lock:
-            return self._search_index(query, modality, top_k, modality_filter, exclude_ids, media_path, viewer)
+            return self._search_index(query, modality, top_k, modality_filter, exclude_ids, media_path, viewer, theme_rerank)
 
-    def _search_index(self, query, modality, top_k, modality_filter, exclude_ids, media_path, viewer):
+    def _search_index(self, query, modality, top_k, modality_filter, exclude_ids, media_path, viewer, theme_rerank=True):
         allowed = self._allowed_ids(viewer)
         feat = self._extract_query_features(query, modality, media_path)
         projected = self._to_primary_channel(feat)
@@ -1531,7 +1535,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         # 仅文字查询的情绪主题参与重排，排除媒体文件名。
         strong_groups, weak_groups = (
             F.emotion_target_groups(query)
-            if modality == "text" and not media_path and isinstance(query, str)
+            if theme_rerank and modality == "text" and not media_path and isinstance(query, str)
             else ([], [])
         )
         rerank = bool(strong_groups or weak_groups)
@@ -1631,6 +1635,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             "query_themes": q_themes,
             "query_modality": modality,
             "query_media": bool(media_path),
+            "theme_rerank": rerank,
             "modality_filter": modality_filter,
             "data_source": self._source,
             "dataset": self._corpus_meta.get("dataset_name") or "",
