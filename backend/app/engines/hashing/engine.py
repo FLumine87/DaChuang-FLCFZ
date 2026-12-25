@@ -122,6 +122,39 @@ def _loads(raw, default=None):
         return default if default is not None else []
 
 
+
+def _deterministic_pick(items, cap):
+    """确定性取样：按原顺序均匀间隔取 cap 个。
+
+    ★ 为什么不用 random.sample：
+      训练时随机抽子集会让「换一个随机种子」变成「换一个实验条件」，
+      同一份语料同一套代码能差 6 个点（σ≈0.016），任何配置对比都被噪声淹没。
+      实测已排除其他猜测：评测查询集是固定的；把每窗训练上限从 150 提到 500
+      后 σ 反而更大；engine 里除 random.sample 外没有 np.random 初始化。
+
+    ★ 为什么不用「取前 cap 个」：
+      语料按数据集聚在一起，取前 N 条会偏向排在前面的数据集。
+      均匀间隔取样跨整个列表分布，确定性且有代表性。
+    """
+    n = len(items)
+    if cap is None or cap >= n or cap <= 0:
+        return list(items)
+    step = n / float(cap)
+    return [items[int(i * step)] for i in range(cap)]
+
+
+def _train_pick(items, cap):
+    """按配置选择抽样方式：默认确定性；HASHING_TRAIN_SAMPLING=random 时用旧的随机抽样。"""
+    try:
+        from app.config import settings
+        mode = str(getattr(settings, "HASHING_TRAIN_SAMPLING", "deterministic")).lower()
+    except Exception:
+        mode = "deterministic"
+    if mode == "random":
+        return random.sample(items, min(cap, len(items)))
+    return _deterministic_pick(items, cap)
+
+
 class DynamicCrossModalHashingEngine(HashingEngineInterface):
     def __init__(self):
         self._initialized = False
@@ -512,7 +545,12 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             key = ("audio", media_path)
             if key in self._feat_cache:
                 return {"audio": self._feat_cache[key]}
-            f = RF.audio_feature(media_path)
+            # ★ 后端必须按**库端实际通道维度**决定，不能只看 config：
+            #   config 默认 mfcc(64 维)，而语料库里可能存的是 emotion2vec(768 维)
+            #   → 维度不匹配 → _resolve_channels 找不到通道 → 静默退回文本编码器
+            #   → 「音搜音」实际变成拿文件路径当文本查，精度掉到 0.0000
+            #   （同期文搜音 0.4144 正常，正是这个错配的特征）。
+            f = RF.audio_feature(media_path, self._audio_backend_for_query())
             if f:
                 self._remember_feature(key, f)
                 return {"audio": f}
@@ -745,7 +783,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         allowed = int(len(labeled) * (1 - ratio) / ratio)
         if len(unlabeled) <= allowed:
             return records
-        keep = random.sample(unlabeled, min(allowed, len(unlabeled)))
+        keep = _train_pick(unlabeled, allowed)
         return labeled + keep
 
     def _train(self, records: List[Dict]) -> bool:
@@ -1030,7 +1068,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
         # 全局兜底模型（窗口模型缺失时使用）
         sample_ids = (rec_ids if len(rec_ids) <= self._train_cap
-                      else random.sample(rec_ids, self._train_cap))
+                      else _train_pick(rec_ids, self._train_cap))
         train_records = [r for r in (_train_record(rid) for rid in sample_ids) if r]
         if not self._train(train_records):
             return False
@@ -1042,7 +1080,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             per_window.setdefault(int(w or 0), []).append(rid)
         cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
         for w, ids in sorted(per_window.items()):
-            pick = ids if len(ids) <= cap else random.sample(ids, cap)
+            pick = ids if len(ids) <= cap else _train_pick(ids, cap)
             recs = [r for r in (_train_record(rid) for rid in pick) if r]
             if len(recs) >= 8:
                 self._train_window(w, recs)
@@ -1077,7 +1115,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
     def _seed_from_rows(self, rows: List[Dict]) -> bool:
         public = [r for r in rows if r.get("scope", "public") == "public"]
-        sample = random.sample(public, min(len(public), self._train_cap))
+        sample = _train_pick(public, self._train_cap)
         training = []
         for row in sample:
             modality = row.get("modality") or "text"
@@ -1236,6 +1274,40 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         return rows
 
     # ------------------------- 接口实现 -------------------------
+
+    def _audio_backend_for_query(self) -> str:
+        """查询侧音频后端：按**库端实际存在的 audio 通道维度**决定。
+
+        ★ 必须这样选，不能只看 config：
+          语料库可能是用 emotion2vec(768 维) 刷的，而 config 默认仍是
+          mfcc(64 维) → 查询抽 64 维、库端 768 维 → 维度不匹配 →
+          _resolve_channels 找不到通道 → **静默退回文本编码器**，
+          「音搜音」实际变成拿文件路径当文本查，精度直接掉到 0
+          （实测九格里 音搜音=0.0000 而 文搜音=0.4144，就是这个错配）。
+        """
+        want = set()
+        for k in (self.model.W or {}):
+            if k.startswith("audio@"):
+                try:
+                    want.add(int(k.split("@")[1]))
+                except ValueError:
+                    pass
+        cfg = str(getattr(settings, "HASHING_AUDIO_FEATURE", "mfcc")).lower()
+        if not want:
+            return cfg
+        # 维度 → 后端
+        by_dim = {64: "mfcc", 768: "emotion2vec"}
+        pick = None
+        for dim, backend in by_dim.items():
+            if dim in want:
+                if pick is None:
+                    pick = backend
+        if pick and pick != cfg:
+            logger.warning(
+                "查询侧音频后端(%s)与库端通道维度 %s 不一致，改用 %s（%d 维）"
+                "——否则查询码与库码不同源，检索结果无意义。",
+                cfg, sorted(want), pick, [d for d, b in by_dim.items() if b == pick][0])
+        return pick or cfg
 
     def _extract_query_features(self, data: Any, modality: str,
                                 media_path: Optional[str] = None) -> Dict[str, List[float]]:
@@ -2012,7 +2084,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             donors = self._donor_records(window, shortage) if shortage > 0 else []
             base += donors
             queued = queued[:cap]
-            pick = queued + random.sample(base, min(len(base), cap - len(queued)))
+            pick = queued + _train_pick(base, cap - len(queued))
             if len(pick) < self.code_length:
                 result["skipped"].append({"window": window, "reason": f"样本不足（{len(pick)} 条）"})
                 continue
@@ -2312,7 +2384,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         records = self._training_records()
         if not records:
             return False
-        pick = random.sample(records, min(len(records), self._train_cap))
+        pick = _train_pick(records, self._train_cap)
         if not self._train(pick):
             return False
 
@@ -2326,7 +2398,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
         for window, rows in sorted(by_window.items()):
             if min(len(rows), cap) >= self.code_length:
-                self._train_window(window, random.sample(rows, min(len(rows), cap)))
+                self._train_window(window, _train_pick(rows, cap))
 
         self._store.meta_set("reencode_pending", "1")
         self._reencode_units()

@@ -37,6 +37,28 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         return {"Authorization": "Bearer " + create_access_token(
             {"username": "test-admin", "role": role})}
 
+    async def test_live_saved_run_remains_an_immutable_snapshot(self):
+        await service.ensure_schema()
+        snapshot = {
+            "id": "saved-live", "scope": "live", "created_at": "2026-10-01T00:00:00+00:00",
+            "days": 30, "department": "all", "total": 1, "records": 4,
+            "distribution": {"orange": 1}, "priority_count": 1, "unlinked_count": 0,
+            "summary": "保存时的报告", "subjects": [],
+            "ai_summary": {"status": "generated", "summary": {"screening_profile": "保存时的画像"}},
+        }
+        db.execute(
+            "INSERT INTO agent_workspace_runs VALUES(?,?,?,?,?)",
+            (snapshot["id"], "live", "tester", snapshot["created_at"], json.dumps(snapshot)))
+        first = (await service.overview("live"))["latest_run"]
+        questionnaire = db.execute("INSERT INTO questionnaires(code,name,max_score) VALUES('new-live','新量表',27)")
+        db.execute(
+            "INSERT INTO screenings(screening_id,name,questionnaire_id,status) VALUES('SCR-NEW-LIVE','新记录',?,'completed')",
+            (questionnaire,))
+        second = (await service.overview("live"))["latest_run"]
+        self.assertEqual(second, first)
+        self.assertEqual(second["records"], 4)
+        self.assertEqual(second["summary"], "保存时的报告")
+
     async def test_authentication_and_role(self):
         for method, path in [
             ("GET", "/api/agent-workspace"), ("POST", "/api/agent-workspace/runs"),

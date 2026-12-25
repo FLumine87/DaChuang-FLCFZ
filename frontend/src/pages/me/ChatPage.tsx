@@ -1,3 +1,5 @@
+import { CareCard, proposal, Schedule } from '../../components/Care';
+import { act, reloadCare, useCare } from '../../services/care';
 import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { stewardApi, streamSteward, useSteward, type ChatRun, type ChatThread } from '../../services/steward';
@@ -146,6 +148,7 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
   }
 
   function choose(thread: { id: string; draft: boolean }) {
+    if (mid) navigate('/personal/me/chat', { replace: true });
     setSelected(thread);
     setTemporaryId(null);
     if (compactHistory && showHistory) closeHistory();
@@ -184,11 +187,29 @@ function ChatWorkspace({ userId, remote }: { userId: string; remote: boolean }) 
 
   const activeId = temporaryId ?? selected?.id;
   const title = temporaryId ? '临时对话' : threads.find(thread => thread.id === activeId)?.title || '新对话';
+  const care=useCare();
+  const location=useLocation();
+  const navigate = useNavigate();
+  const mid=new URLSearchParams(location.search).get('message');
+  const incoming=care?.messages.find(m=>m.id===mid);
+  const routed=useRef('');
+  useEffect(()=>{
+    if (!mid) routed.current='';
+    if (!incoming || !loaded || routed.current===mid || !pageActive) return;
+    routed.current=incoming.id;
+    setTemporaryId(null);
+    const thread=threads.find(t=>t.id===incoming.thread_id);
+    setSelected(thread?{id:thread.id,draft:false}:newDraft());
+    void act(incoming,'read').catch(()=>{});
+  },[incoming,loaded,mid,pageActive,threads]);
   const historyOpen = pageActive && showHistory;
   const tools = (
     <div className="chat-tools" role="group" aria-label="对话工具">
       <button type="button" className="chat-tool chat-tool-temporary"
-        aria-current={temporaryId ? 'true' : undefined} onClick={() => setTemporaryId(current => current ?? randomId())}>
+        aria-current={temporaryId ? 'true' : undefined} onClick={() => {
+          if (mid) navigate('/personal/me/chat', { replace: true });
+          setTemporaryId(current => current ?? randomId());
+        }}>
         <Clock size={17} aria-hidden="true" />临时对话
       </button>
       <button ref={historyToggleRef} type="button" className="chat-tool chat-tool-history"
@@ -270,6 +291,14 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
     const stored = !temporary && (!remote || threadId === 'legacy') ? readChatHistory(userId, threadId) : [];
     return stored.length ? stored : [welcomeMessage()];
   });
+  const care = useCare();
+  const messageId=new URLSearchParams(location.search).get('message') || undefined;
+  const replyTo=care?.messages.find(m=>m.id===messageId);
+  const draftReply = (text:string) => {
+    setInput(text);
+    composerRef.current?.querySelector('textarea')?.focus();
+  };
+  const [suggested,setSuggested]=useState<ReturnType<typeof proposal>>();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -473,6 +502,13 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
       setMessages(previous => previous.map(message => message.id === replyId ? { ...message, ...patch } : message));
     const saved = () => {
       if (!temporary) onSent(updatedThread(threadId, text, at));
+      if (durable && care) {
+        setSuggested(proposal(text));
+        if (replyTo) {
+          void reloadCare();
+          navigate('/personal/me/chat',{replace:true});
+        }
+      }
       if (target) {
         markCheckinReplied(userId);
         setAnswering(null);
@@ -487,7 +523,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
       if (signal.aborted) return;
       if (!durable) saved();
       const stream = durable
-        ? streamSteward(threadId, requestId, text, threadId === 'legacy' ? history : [], checkinId, signal)
+        ? streamSteward(threadId, requestId, text, threadId === 'legacy' ? history : [], checkinId, signal, undefined, replyTo?.id)
         : api.streamChatCompanion(userId, text, history, signal, temporary, threadId);
       for await (const chunk of stream) {
         if (signal.aborted) return;
@@ -564,7 +600,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
           </p>
         </div>
         {!temporary && <div className="flex flex-wrap items-center gap-2">
-          {remote && <DailyCheckinButton userId={userId} onMessage={setFlowCheckin} />}
+          {remote && !care?.preferences.version && <DailyCheckinButton userId={userId} onMessage={setFlowCheckin} />}
           {getCurrentSession()?.role === 'user' ?
             <button type="button" className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-700 hover:bg-primary-100"
               onClick={() => navigate('/personal/me/kg')}>我的心理档案</button> : <RunInferenceButton userId={userId} />}
@@ -684,6 +720,11 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
           </div>
         ))}
 
+        {remote && !temporary && care && <>
+          <CareCard chat id={messageId} onDraft={!input && !busy ? draftReply : undefined}/>
+          {suggested && <Schedule key={suggested.title} thread={stewardState?.settings.chat ? threadId : undefined} title={suggested.title} when={suggested.when}
+            label="确认这次提醒的时间"/>}
+        </>}
         {/* 今日关怀问询：作为对话流里的一条 assistant 卡片，不再用居中弹窗。
             三个动作与原来的弹窗一致：回复（原地进入回答态）/ 稍后回复 / 不想回复。 */}
         {flowCheckin && (
@@ -703,23 +744,18 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
                 </p>
               )}
               <p className="mt-3 text-xs text-slate-400">
-                {flowCheckin.item.suggestions_source === 'ai' ? 'AI 推荐回复 · 选择符合您实际情况的一项' : '备用快捷回复（AI 推荐暂不可用）'}
+                点一下填入，发送前可以修改
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {(flowCheckin.item.suggested_replies ?? []).map((reply) => (
-                  <button key={reply} disabled={busy} onClick={() => void send(reply, flowCheckin.item)}
+                {(!input ? flowCheckin.item.suggested_replies ?? [] : []).slice(0,2).map((reply) => (
+                  <button key={reply} disabled={busy} onClick={() => { replyFlowCheckin(); draftReply(reply); }}
                     className="cursor-pointer rounded-xl border border-primary-200 bg-primary-50 px-3 py-2 text-left text-sm text-primary-700 hover:bg-primary-100 disabled:opacity-50">
                     {reply}
                   </button>
                 ))}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  onClick={replyFlowCheckin}
-                  className="cursor-pointer rounded-lg bg-primary-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-600"
-                >
-                  自己写一句
-                </button>
+                <button onClick={replyFlowCheckin} className="px-2 py-1.5 text-xs font-medium text-primary-600">自己回复</button>
                 <button
                   onClick={laterFlowCheckin}
                   className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 transition-colors hover:bg-slate-50"
@@ -753,7 +789,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
           }}
           aria-label="输入消息"
           maxLength={4000}
-          placeholder="聊聊您此刻的感受…"
+          placeholder={replyTo?'回复这条关怀…':'聊聊您此刻的感受…'}
           rows={2}
           className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-300"
         />
@@ -782,7 +818,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
       />}
 
       {/* 每日最多三轮提醒；卡片可见或正在手动回复时暂停领取下一轮。 */}
-      {remote && !temporary && <DailyCheckinDialog
+      {remote && !temporary && !care?.preferences.version && <DailyCheckinDialog
         active={recovering || Boolean(flowCheckin) || Boolean(answering)}
         onEnsure={(item) => {
           if (item.status !== 'pending') return;

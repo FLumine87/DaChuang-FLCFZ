@@ -1,3 +1,4 @@
+import { PlanFeedback } from './Care';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { usePageActive } from '../services/pageActivity';
 import { useSearchParams } from 'react-router-dom';
@@ -495,6 +496,7 @@ export default function ActionPlanCard() {
                         </div>
                       </div>
 
+                      <PlanFeedback id={plan.id} selected={String(plan.id)===selectedPlanId}/>
                       {/* 归档的两个出口：
                           回归 —— 标错了/想再做一轮，退回待进行（状态改回 pending）；
                           永久删除 —— 真不要了。点第一次出现页面内确认条，

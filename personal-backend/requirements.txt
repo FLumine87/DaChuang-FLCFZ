@@ -5,3 +5,5 @@ httpx>=0.27
 pydantic>=2.10
 pydantic-settings>=2.6
 sqlalchemy>=2.0
+tzdata>=2025.1
+pywebpush>=2.2,<3

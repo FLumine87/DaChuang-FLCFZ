@@ -39,6 +39,8 @@ function summary(other=false){
         if(offline)return route.fulfill({status:503,json:{message:'综合评估暂不可用'}});
         data=summary(other);
       }else if(p==='/api/personal/dashboard')data={userProfile:{name:'合成用户'},screeningRecords:[{id:'SCR-UI',questionnaire:'PHQ-9',score:0,maxScore:27,level:'green',status:'completed',date:'2026-11-17'}],supplements:[],warningEvents:[],personalTimeline:[],actionPlan:[],questionnaireCatalog:[],moodTrend:[],warningDistribution:[]};
+      else if(p.endsWith('/steward/graph'))data={nodes:[],links:[],neo4j_connected:false};
+      else if(p==='/api/personal/records')data=[];
       else if(p==='/api/v1/steward')data={settings:{enabled:false,screening:true,chat:false,checkin:false,feedback:false,history:true,risk_ai:false},snapshot:{},version:0,evidence_count:0,memories:[],suggestions:[],series:{}};
       else if(p==='/api/admin/cases'||p==='/api/admin/cases/CASE-UI'){
         const c={id:'CASE-UI',userId:90001,name:'合成布局用户',age:20,gender:'',department:'测试',tags:[],screeningCount:2,lastScreening:at,alertLevel:summary().level,status:'active',notes:'',screenings:[],alerts:[],timeline:[],supplements:[],tasks:[]};
@@ -65,7 +67,7 @@ function summary(other=false){
     await personal.goto(app+'/#/personal/me/kg');
     const card=personal.getByRole('region',{name:'近期综合风险',exact:true});
     await card.getByRole('heading',{name:'建议人工复核',exact:true}).waitFor();
-    await card.getByText('近期综合风险',{exact:true}).waitFor();
+    await card.getByText(/^近期综合风险\s*ⓘ?$/).waitFor();
     assert.equal(await card.getByText('近期综合风险（筛查参考）',{exact:true}).count(),0);
     assert.equal(await card.locator('summary').count(),0);
     assert.equal(await card.getByRole('button',{name:'复核后解除本条提示',exact:true}).count(),0,'personal users cannot clear safety through the staff review control');
@@ -82,10 +84,10 @@ function summary(other=false){
     await reviewCard.getByRole('alert').getByText('依据已变化，请刷新后复核',{exact:true}).waitFor();
     await reviewCard.getByRole('heading',{name:'建议人工复核',exact:true}).waitFor();
     rejectReview=false;await save.click();
-    await reviewCard.getByRole('heading',{name:'现有记录未提示明显关注信号',exact:true}).waitFor();
-    await personal.reload();await card.getByRole('heading',{name:'现有记录未提示明显关注信号',exact:true}).waitFor();
+    await reviewCard.getByRole('heading',{name:'正常',exact:true}).waitFor();
+    await personal.reload();await card.getByRole('heading',{name:'正常',exact:true}).waitFor();
     ready=true;await admin.reload();await admin.getByRole('button',{name:'查看详情',exact:true}).click();
-    await reviewCard.getByRole('heading',{name:'现有记录未提示明显关注信号',exact:true}).waitFor();
+    await reviewCard.getByRole('heading',{name:'正常',exact:true}).waitFor();
     await reviewCard.locator('summary').filter({hasText:'为什么是这个等级'}).click();
     await reviewCard.getByText('生活影响 · AI提示，待核实',{exact:true}).waitFor();
     await reviewCard.getByRole('button',{name:'确认此条线索',exact:true}).click();
@@ -100,7 +102,7 @@ function summary(other=false){
     await other.getByRole('heading',{name:'待评估',exact:true}).waitFor();
     assert.equal(await other.getByText(finding.quote,{exact:true}).count(),0);
     offline=true;await other.reload();await other.getByText('综合评估暂不可用',{exact:true}).waitFor();
-    assert.equal(await other.getByRole('heading',{name:'现有记录未提示明显关注信号',exact:true}).count(),0);
+    assert.equal(await other.getByRole('heading',{name:'正常',exact:true}).count(),0);
     assert.equal(reviews,3);assert.deepEqual(errors,[]);
     console.log('PASS: shared personal/admin grades, full history coverage, AI progress/pending review, failed review preserves state, audited review, personal permission boundary, mobile, account isolation, outage has no invented grade');
   }finally{await browser.close();}

@@ -13,7 +13,7 @@ function assessment(kind = 'positive', token = 'snapshot-all', supplementId?: nu
     missingFields: [], questions: [], recommendedScales: [], nextAction: { type: 'finish', label: '保留本次初筛结果' },
     references: [{ id: 'unit-1', recordId: 'reference-1', modality: 'text', similarity: .85, usage: 'screening', matchedDimensions: [], reason: '用于形成初筛结论', questionIds: [] }],
     trace: [{ step: '筛选与去重', detail: '根据本次返回结果汇总', referenceIds: ['unit-1'] }],
-    repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 14 }, safetyStatus: 'not_identified', ruleVersion: 'retrieval-v1', updatedAt: '2026-11-07' };
+    repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 30 }, safetyStatus: 'not_identified', ruleVersion: 'retrieval-v1', updatedAt: '2026-11-07' };
 }
 
 type RagResponse = { report: RetrievalAnalysisReport | null; mock: boolean };

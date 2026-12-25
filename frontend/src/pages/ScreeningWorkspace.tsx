@@ -1,3 +1,4 @@
+import { Schedule } from '../components/Care';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePageActive } from '../services/pageActivity';
@@ -227,7 +228,10 @@ export default function ScreeningWorkspace() {
     );
   }
 
-  if (selectedRecord) return <ScreeningDetail record={selectedRecord} onBack={() => patchParams({ record: null }, true)} />;
+  if (selectedRecord) return <>
+    <ScreeningDetail record={selectedRecord} onBack={() => patchParams({ record: null }, true)} />
+    <Schedule key={selectedRecord.id} source={'record:'+selectedRecord.id} title="回顾一下这次量表后自己的感受" label="帮我跟进这次筛查"/>
+  </>;
   if (selectedId) return <div className="ui-card p-6"><p className="text-sm text-slate-500">{loading ? '正在加载筛查详情…' : '未找到该筛查记录，请返回列表重试。'}</p><button className="ui-button mt-4" onClick={() => patchParams({ record: null })}>返回筛查记录</button></div>;
 
   return (

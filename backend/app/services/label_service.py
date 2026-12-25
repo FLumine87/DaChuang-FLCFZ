@@ -15,6 +15,7 @@ import urllib.request
 from typing import Dict, List, Optional
 
 from app.config import settings
+from app.model_options import request_options
 from app.engines.hashing import features as F
 
 LABEL_SPACE: List[str] = list(F.THEME_KEYWORDS.keys())
@@ -63,6 +64,7 @@ def _call_llm(text: str, modality: str) -> str:
     url = f"{settings.DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions"
     payload = {
         "model": settings.DEEPSEEK_MODEL,
+        **request_options(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL),
         "messages": [
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": _prompt(text, modality)},

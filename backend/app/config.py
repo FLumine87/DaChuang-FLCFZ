@@ -56,6 +56,9 @@ class Settings:
     # 用户端 RAG 报告是否允许外部模型；管理端「预警研判与处置」不看这个开关，
     # 以账号设置页里存库的模型开关（agent_model_settings）为准。
     AGENT_ALLOW_EXTERNAL_LLM: bool = False
+    # 个人档案 AI 摘要单独开关；不向其他 RAG 外发功能扩散。
+    PERSONAL_ARCHIVE_SUMMARY_ENABLED: bool = False
+    PERSONAL_ARCHIVE_SUMMARY_TIMEOUT: int = 90
     # 管理端 AI 研判开关的首次运行默认值，之后以账号设置页里的开关（存库）为准。
     AGENT_DEMO_DEEPSEEK_ENABLED: bool = True
     AGENT_PSEUDONYM_KEY: str = ""
@@ -71,7 +74,39 @@ class Settings:
     HASHING_USE_MOCK: bool = False
     HASHING_DATA_DIR: str = "./data/hashing"
     HASHING_CODE_LENGTH: int = 64          # 哈希码位长
-    HASHING_LAMBDA_S: float = 0.6          # 语义监督项权重
+    # 语义监督项权重（标签相似度 S 在 G = ΣGram + λ_s·S 里的权重）。
+    # 0.6 → 1.2：分离度诊断发现码空间里几乎没有类别信息（同主题只比异类近
+    # 0.4~1.9 位），说明标签项被 Gram 淹没 → 提高权重后语音通道受益最大
+    # （文-音四格 +1.1 点、图像五格 +3.6 点、九格 0.4001 → 0.4250）。
+    # ★ 该值在**确定性训练**下测得（σ=0），两次复跑逐位相同。
+    # ★ 响应面不平滑（区间 [0.3881, 0.4270]），调它之后必须重建索引。
+    HASHING_LAMBDA_S: float = 2.0
+
+    # 量化方式：none（sign(U) 硬量化，原实现）| rownorm（先按行归一化）
+    # | eig（按 1/√λ 白化，ITQ 原文的前提）| itq（归一化后 ITQ 旋转）
+    # | itq_eig（白化+归一化+ITQ）
+    # 背景：实测本引擎的连续码行范数只有 0.09 量级 → sign() 近乎在掷骰子，
+    # 量化误差 0.987 几乎达理论上限 1.0。默认 none，便于 A/B 对比。
+    HASHING_QUANT_MODE: str = "none"
+
+    # 是否对各通道特征做**中心化**（减去通道均值向量）再去算 Gram。
+    # 动机：实测 G 的第 1 个特征值占总能量 13.4%、前 8 个占 74.5% → 码空间被
+    # 全局常数方向主导，剩下 63 个方向才有区分度；同主题/异主题的差别被淹没
+    # （gap_theme 仅 0.4~1.9 位）。中心化 = 去掉共享的全局分量、保留特有分量
+    # —— OSCMFH 那篇「共享表示 + 模态特有表示」的思想，用在矩阵层。
+    HASHING_CENTER_X: bool = False
+
+    # 各模态在 G 里的权重（如 "image=0.7;audio=2.0"）。
+    # 动机：实测各通道对 G 的贡献是 image 71.4% / audio 26.7% / 标签项 7.0%
+    # → 图像独霸，语音与标签没有话语权。默认空 = 全部等权（保持原行为）。
+    HASHING_CHANNEL_WEIGHTS: str = ""
+    HASHING_ITQ: bool = False          # 旧名，等价于 QUANT_MODE != none
+    HASHING_ITQ_ITERS: int = 50
+
+    # 训练抽样方式：deterministic（默认，均匀间隔取样，同输入必得同结果）
+    # / random（旧行为，随机抽子集 —— 会让换一个随机种子等于换一个实验条件，
+    #   实测同语料同代码能差 6 个点，配置对比被噪声淹没）
+    HASHING_TRAIN_SAMPLING: str = "deterministic"
     HASHING_BAND_BITS: int = 8             # 位带宽度（K=64 → 8 张位带表）
     HASHING_PROBE_BITS: int = 2            # 位带内可翻转比特数：保证半径 = 8×2 = 16 位内不漏召回
     # 时间窗表"语义一致性"下限，低于则不再参与探测。
@@ -120,6 +155,12 @@ class Settings:
     # 主引擎的图像特征来源：cnn 为 MobileNetV2-FER 1280 维，hand 为 HOG 192 维。
     # 切换后端时应更新语料中的预存图像特征，并重新训练投影、编码索引。
     HASHING_IMAGE_FEATURE: str = "cnn"
+
+    # 语音特征后端：mfcc = 64 维手工统计量（默认，零依赖）；
+    # emotion2vec = 768 维深度情绪表征（需先跑 scripts/download_speech_model.py）。
+    # 换后端必须重建索引（码的来源变了），语料里的特征也要用
+    # scripts/refresh_audio_features.py 刷新。
+    HASHING_AUDIO_FEATURE: str = "mfcc"
     # 无标签窗口的表权重下限：覆盖率 0 时打这个折扣，避免无监督模型与有监督同权
     HASHING_LABEL_COVERAGE_FLOOR: float = 0.55
     # 混合视图（未指定结果模态）是否按模态轮转交错排序：
@@ -152,7 +193,7 @@ class Settings:
     ZHIPUAI_MODEL: str = "glm-4.7"
     ZHIPUAI_MAX_TOKENS: int = 65536
     ZHIPUAI_TEMPERATURE: float = 1.0
-    ZHIPUAI_ENABLE_THINKING: bool = True
+    ZHIPUAI_ENABLE_THINKING: bool = False
 
     # RAG 引擎提供方：deepseek(默认) | zhipu（ENABLE_MOCK_ENGINES=True 时强制 Mock）
     RAG_PROVIDER: str = "deepseek"
@@ -170,6 +211,8 @@ class Settings:
                     "HASHING_TEXT_BACKEND", "HASHING_IMAGE_FEATURE", "HASHING_LAMBDA_S",
                     "HASHING_CODE_LENGTH", "HASHING_BAND_BITS",
                     "HASHING_PROBE_BITS", "HASHING_WINDOW_TRAIN_MAX",
+                    "HASHING_ITQ", "HASHING_ITQ_ITERS", "HASHING_QUANT_MODE",
+                    "HASHING_CENTER_X", "HASHING_CHANNEL_WEIGHTS",
                     "HASHING_TRAIN_MAX"):
             raw = os.environ.get(key)
             if raw and hasattr(self, key):
@@ -208,9 +251,10 @@ class Settings:
         D1/R2 等非字符串绑定不经此处理（见 app.core.runtime）。
         """
         bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING", "RISK_ROUTINE_ALERTS_ENABLED",
-                     "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED"}
+                     "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED", "PERSONAL_ARCHIVE_SUMMARY_ENABLED"}
         for key in (
             "SECRET_KEY", "DEBUG", "ENABLE_MOCK_ENGINES", "AGENT_ALLOW_EXTERNAL_LLM",
+            "PERSONAL_ARCHIVE_SUMMARY_ENABLED", "PERSONAL_ARCHIVE_SUMMARY_TIMEOUT",
             "RISK_ROUTINE_ALERTS_ENABLED",
             "AGENT_DEMO_DEEPSEEK_ENABLED",
             "AGENT_PSEUDONYM_KEY", "AGENT_RULESET_VERSION",

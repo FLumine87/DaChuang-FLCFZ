@@ -6,7 +6,7 @@ import unicodedata
 from app.services.screening_assessment import _asserted, extract_signals
 
 
-WINDOW_DAYS = 14
+WINDOW_DAYS = 30
 MIN_ASSESSMENT_RECORDS = 3
 CORE = {
     'PHQ-9': ('抑郁相关症状', (5, 10, 15), ('low_mood', 'interest')),
@@ -185,7 +185,7 @@ def evaluate(scales, records, *, has_scale, multimodal_count, has_safety):
         if scale:
             reasons.append(f'{code} {scale["score"]}/{scale["max_score"]} 分，{scale["severity"]}')
         if qualifying:
-            reasons.append(f'近14天有 {len(qualifying)} 天的本人记录支持{label}复核')
+            reasons.append(f'近{WINDOW_DAYS}天有 {len(qualifying)} 天的本人记录支持{label}复核')
         elif days:
             reasons.append(f'本人描述了{label}方面的困扰')
         if impact:

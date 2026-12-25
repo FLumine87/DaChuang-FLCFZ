@@ -12,7 +12,8 @@
  *
  * 检测结果首栏展示统一的近期综合风险，单次量表分数在对应报告中查看。
  */
-import { useEffect, useMemo, useState } from "react";
+import { CareCard } from '../components/Care';
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   fetchRagReport,
@@ -191,21 +192,27 @@ export default function Dashboard() {
        planItems —— 那套"按预警等级补一条 + 静态三条"的口径已被取代，
        留着只会让页面出现两套互相矛盾的待办。 */
 
-    /* 「最近预警」按**当前自然月**统计；当前月没有、但库里只有旧样例时，
-       不把旧数据说成「本月」，而是明确标注「样例月份 3 月」。 */
+    /* 最近预警同时报告本月新增和全部未结束事件；历史未处理不能因跨月而消失。 */
     const warnings = data.warningEvents ?? [];
     const monthWarnings = warnings.filter(
       (w) => String(w.createdAt ?? "").slice(0, 7) === currentMonth,
     );
+    const activeWarnings = warnings.filter((w) => w.status !== "resolved");
     const sampleWarnings = sampleMonth
       ? warnings.filter((w) => String(w.createdAt ?? "").slice(0, 7) === sampleMonth)
       : [];
-    const displayWarnings = monthWarnings.length ? monthWarnings : sampleWarnings;
-    const warningPeriodLabel = monthWarnings.length
-      ? "本月"
-      : sampleMonth
-        ? `样例月份 ${Number(sampleMonth.slice(5))} 月`
-        : "本月";
+    const displayWarnings = activeWarnings.length
+      ? activeWarnings
+      : monthWarnings.length
+        ? monthWarnings
+        : sampleWarnings;
+    const warningPeriodLabel = activeWarnings.length
+      ? "未结束"
+      : monthWarnings.length
+        ? "本月"
+        : sampleMonth
+          ? `样例月份 ${Number(sampleMonth.slice(5))} 月`
+          : "本月";
     const monthCounts = displayWarnings.reduce<Record<string, number>>((acc, w) => {
       const label = LEVEL_LABEL[w.level] ?? "—";
       acc[label] = (acc[label] ?? 0) + 1;
@@ -265,6 +272,7 @@ export default function Dashboard() {
       counts,
       maxCount,
       monthWarnings,
+      activeWarnings,
       displayWarnings,
       warningPeriodLabel,
       sampleMonth,
@@ -276,7 +284,7 @@ export default function Dashboard() {
     };
   }, [data]);
 
-  /* 文字检索先返回依据，个人分析由用户在首页按需生成。媒体沿用记录中的检索依据。 */
+  /* 文字检索返回依据后自动生成个人分析。媒体沿用记录中的检索依据。 */
   const inputText = view?.input?.kind === "text" ? view.input.text.trim() : "";
   const inputKey = view?.input ? `${view.input.id}:${view.input.at}` : "";
   const [liveResult, setLive] = useState<{
@@ -326,15 +334,18 @@ export default function Dashboard() {
     status: "pending" | "ready" | "fallback";
     report?: RetrievalAnalysisReport;
   } | null>(null);
-  const analysis = homeReport?.key === inputKey ? homeReport : null;
+  const includeOriginalInput = readIncludeOriginalInput();
+  const reportKey = `${inputKey}:${includeOriginalInput}`;
+  const analysis = homeReport?.key === reportKey ? homeReport : null;
   const scaleId = view?.input?.kind === "scale" ? view.input.recordId || view.input.scale?.id : undefined;
   const supplementId = view?.input?.supplement?.id;
   const retrievalToken = live?.assessment?.retrievalToken;
-  const canRequestReport = !USE_MOCK && Boolean(scaleId || supplementId || retrievalToken);
+  const canRequestReport = pageActive && !USE_MOCK && Boolean(inputKey && (scaleId || supplementId || retrievalToken))
+    && (!inputText || !!live);
 
-  async function generateHomeReport() {
-    if (!canRequestReport || analysis?.status === "pending") return;
-    setHomeReport({ key: inputKey, status: "pending" });
+  const generateHomeReport = useCallback(async () => {
+    if (!canRequestReport) return;
+    setHomeReport({ key: reportKey, status: "pending" });
     try {
       const response = await fetchRagReport<RetrievalAnalysisReport>({
         audience: "personal_home",
@@ -344,17 +355,23 @@ export default function Dashboard() {
         supplementId: scaleId ? undefined : supplementId,
         analysisMode: scaleId ? undefined : "retrieval",
         retrievalToken: scaleId ? undefined : retrievalToken,
-        includeOriginalInput: readIncludeOriginalInput(),
+        includeOriginalInput,
       });
       const result = response.report;
       const ready = result && !response.mock && !result.mock;
-      setHomeReport(current => current?.key === inputKey ? {
-        key: inputKey, status: ready ? "ready" : "fallback", report: result ?? undefined,
+      setHomeReport(current => current?.key === reportKey ? {
+        key: reportKey, status: ready ? "ready" : "fallback", report: result ?? undefined,
       } : current);
     } catch {
-      setHomeReport(current => current?.key === inputKey ? { key: inputKey, status: "fallback" } : current);
+      setHomeReport(current => current?.key === reportKey ? { key: reportKey, status: "fallback" } : current);
     }
-  }
+  }, [canRequestReport, reportKey, scaleId, supplementId, retrievalToken, includeOriginalInput]);
+
+  useEffect(() => {
+    if (!canRequestReport || analysis) return;
+    const timer = window.setTimeout(() => void generateHomeReport(), 0);
+    return () => window.clearTimeout(timer);
+  }, [analysis, canRequestReport, generateHomeReport]);
 
   /* 数据没拿到时的两种状态要分开，不能混：
        · 还在加载（error 为空）→ 骨架屏，会自己结束；
@@ -490,6 +507,7 @@ export default function Dashboard() {
             <span className="shrink-0 font-medium">继续作答 →</span>
           </Link>
         )}
+        <CareCard/>
       </div>
 
       {/* ============ ③ 今日行动计划（右栏） ============
@@ -637,7 +655,7 @@ export default function Dashboard() {
                   <>
                     <p className="mt-2 text-[14px] leading-[1.7] text-slate-600">
                       {analysis?.report?.summary || live?.report?.summary || view.input?.scale?.retrieval?.summary ||
-                        view.inputAnalysis?.conclusion || "可根据最近一条筛查记录生成个人分析与建议。"}
+                        view.inputAnalysis?.conclusion || (inputText && !live ? "正在检索本次文字的参考依据…" : "暂时没有可用的分析依据。")}
                     </p>
                     {Boolean((live?.report?.recommendations ?? view.input.scale?.retrieval?.advice)?.length) && <ul className="mt-2 list-disc space-y-1 pl-5 text-[13.5px] leading-[1.7] text-slate-600">
                       {(live?.report?.recommendations ?? view.input.scale?.retrieval?.advice)?.slice(0,3).map(advice => <li key={advice}>{advice}</li>)}
@@ -647,10 +665,10 @@ export default function Dashboard() {
                     </p>}
                   </>
                 )}
-                {canRequestReport && analysis?.status !== "ready" && <button type="button"
-                  className="ui-button ui-button-secondary mt-3" disabled={analysis?.status === "pending"}
-                  onClick={() => void generateHomeReport()}>
-                  {analysis?.status === "pending" ? "正在生成个人分析…" : analysis?.status === "fallback" ? "重试生成" : "生成个人分析与建议"}
+                {canRequestReport && analysis?.status === "pending" && <p className="mt-3 text-xs text-primary-600" role="status">正在生成个人分析…</p>}
+                {canRequestReport && analysis?.status === "fallback" && <button type="button"
+                  className="ui-button ui-button-secondary mt-3" onClick={() => void generateHomeReport()}>
+                  重试生成
                 </button>}
               </div>
             </div>
@@ -754,9 +772,11 @@ export default function Dashboard() {
             <div className="min-w-0">
               <h2 className="text-[20px] font-semibold text-slate-900">最近预警</h2>
               <p className="mt-1 text-[13px] text-slate-500">
-                {view.displayWarnings.length
-                  ? `${view.warningPeriodLabel} ${view.displayWarnings.length} 条 · ${view.monthBreakdown}`
-                  : "本月暂无新提醒"}
+                {view.activeWarnings.length
+                  ? `本月新增 ${view.monthWarnings.length} 条 · 未结束 ${view.activeWarnings.length} 条 · ${view.monthBreakdown}`
+                  : view.displayWarnings.length
+                    ? `${view.warningPeriodLabel} ${view.displayWarnings.length} 条 · ${view.monthBreakdown}`
+                    : "本月暂无新提醒，也没有未结束预警"}
               </p>
             </div>
             <Link
@@ -799,9 +819,9 @@ export default function Dashboard() {
               </li>
             ))}
             {!view.displayWarnings.length && (
-              <li className="py-6 text-center text-[13px] text-slate-400">本月暂无新提醒。</li>
+              <li className="py-6 text-center text-[13px] text-slate-400">本月暂无新提醒，也没有未结束预警。</li>
             )}
-            {view.sampleMonth && !view.monthWarnings.length && view.displayWarnings.length > 0 && (
+            {view.sampleMonth && !view.activeWarnings.length && !view.monthWarnings.length && view.displayWarnings.length > 0 && (
               <li className="text-center text-[11.5px] text-slate-400">
                 以上为 {Number(view.sampleMonth.slice(5))} 月演示样例；当前自然月暂无新提醒。
               </li>

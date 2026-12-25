@@ -290,7 +290,8 @@ export default function AdminCases() {
     (screeningPage - 1) * SCREENING_PAGE_SIZE,
     screeningPage * SCREENING_PAGE_SIZE,
   );
-  const followCount = (detail?.alerts.length ?? 0) + (detail?.timeline.length ?? 0);
+  const followTimeline = (detail?.timeline ?? []).filter((event) => event.type !== 'alert');
+  const followCount = (detail?.alerts.length ?? 0) + followTimeline.length;
 
   return <div className="space-y-5">
     {/* 整宽列表卡 */}
@@ -734,11 +735,11 @@ export default function AdminCases() {
 
                       <section className="border-t border-slate-100 pt-4">
                         <h4 className="text-sm font-medium text-slate-900">案例时间线</h4>
-                        {detail.timeline.length === 0 ? (
-                          <p className="mt-2 text-sm text-slate-500">暂无筛查、预警或跟进记录。</p>
+                        {followTimeline.length === 0 ? (
+                          <p className="mt-2 text-sm text-slate-500">暂无其他时间线记录。</p>
                         ) : (
                           <ol className="mt-3 space-y-3">
-                            {detail.timeline.map((event) => (
+                            {followTimeline.map((event) => (
                               <li key={event.id} className="border-l-2 border-primary-200 pl-3 text-xs text-slate-600">
                                 <p className="font-medium text-slate-900">{event.title}</p>
                                 <p>{event.date}</p>

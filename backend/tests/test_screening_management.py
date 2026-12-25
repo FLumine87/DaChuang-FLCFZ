@@ -18,7 +18,7 @@ from app.engines.hashing.engine import DynamicCrossModalHashingEngine
 from app.engines.hashing.image_bridge import ImageTextBridge
 from app.handlers import admin, personal, upload
 from app.router import dispatch
-from app.services import screening_assessment, screening_service
+from app.services import case_service, screening_assessment, screening_service
 from tests.test_review_flow import _new_engine
 
 
@@ -31,7 +31,7 @@ class ScreeningManagementTests(unittest.IsolatedAsyncioTestCase):
         self.resources.enter_context(patch.object(db, "_local_conn", conn))
         db.init_db_sync()
         self.owner = db.execute(
-            "INSERT INTO users(username, password_hash, name) VALUES ('pr-fixture-owner', 'unused', '测试用户')"
+            "INSERT INTO users(username, password_hash, name, role) VALUES ('pr-fixture-owner', 'unused', '测试用户', 'user')"
         )
         self.visitor = self.owner + 1
 
@@ -88,6 +88,9 @@ class ScreeningManagementTests(unittest.IsolatedAsyncioTestCase):
             "INSERT INTO screenings(screening_id, user_id, name, questionnaire_id) VALUES ('SCR-TEST-DELETE', ?, '测试用户', ?)",
             (self.owner, qid),
         )
+        await case_service.sync_personal_case(
+            self.owner, db.query_one("SELECT * FROM screenings WHERE id=?", (scale,)))
+        self.assertEqual(db.query_one("SELECT screening_count FROM cases WHERE user_id=?", (self.owner,))["screening_count"], 1)
         sup_key, scale_key = f"sup-{sid}", f"scr-{scale}"
         query = "测试专用文本"
         with patch.object(engine, "_sync_unit_to_bridges"):
@@ -113,6 +116,9 @@ class ScreeningManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(db.query_one("SELECT id FROM supplement_notes WHERE supplement_id = ?", (sid,)))
         self.assertIsNone(db.query_one("SELECT id FROM screening_supplements WHERE id = ?", (sid,)))
         self.assertIsNone(db.query_one("SELECT id FROM screenings WHERE id = ?", (scale,)))
+        case = db.query_one("SELECT screening_count,last_screening_date FROM cases WHERE user_id=?", (self.owner,))
+        self.assertEqual(case["screening_count"], 0)
+        self.assertIsNone(case["last_screening_date"])
         self.assertEqual(engine._store.pending_count(), 0)
         hits, _ = await engine.search_with_info(query, top_k=10, viewer=viewer)
         self.assertFalse({sup_key, scale_key} & {h["id"] for h in hits})

@@ -157,7 +157,7 @@ export default function RiskSummaryCard({
   return (
     <section
       aria-label="近期综合风险"
-      className={column ? 'flex h-full min-w-0 flex-col text-slate-700' : `relative overflow-hidden rounded-2xl border p-4 pl-5 ${styles[data.level] || styles.unknown}`}
+      className={column ? 'flex h-full min-w-0 flex-col text-slate-700' : 'relative min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 pl-5 text-slate-700 shadow-sm'}
     >
       {/* 左侧实色条：一眼看到强度，又不让整块背景变重 */}
       {!column && <span aria-hidden="true" className={`absolute left-0 top-0 h-full w-1 ${accents[data.level] || accents.unknown}`} />}
@@ -181,7 +181,7 @@ export default function RiskSummaryCard({
                 {riskLabels[data.level]}
               </h3>
             </div>
-            <p className="mt-2 text-[12.5px] text-slate-400">近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录</p>
+            <p className="mt-2 text-[12.5px] text-slate-400">近{data.window_days ?? 30}天 · 已收录 {data.coverage.records} 条记录</p>
             <p className="mt-4 text-[13px] leading-6 text-slate-500">{riskOverview(data)}</p>
           </div>
         </>
@@ -198,67 +198,76 @@ export default function RiskSummaryCard({
                   ⓘ
                 </span>
               </p>
-              <h3 className={`mt-2 flex items-center gap-2 font-semibold ${compact ? 'text-base' : 'text-xl'}`}>
+              <h3 className={`mt-2 inline-flex items-center gap-2 rounded-xl border px-3 py-1 font-semibold ${styles[data.level] || styles.unknown} ${compact ? 'text-base' : 'text-xl'}`}>
                 <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dots[data.level] || dots.unknown}`} />
                 {riskLabels[data.level]}
               </h3>
             </div>
-            <span className="shrink-0 rounded-full bg-white/60 px-2 py-0.5 text-[11px] opacity-70">
-              近{data.window_days ?? 14}天 · 已收录 {data.coverage.records} 条记录
+            <span className="shrink-0 rounded-full bg-slate-50 px-3 py-1 text-xs text-slate-500">
+              近{data.window_days ?? 30}天 · 已收录 {data.coverage.records} 条记录
             </span>
           </div>
-          <p className="mt-2 text-xs leading-6 opacity-90">{riskOverview(data)}</p>
+          <p className="mt-2 text-sm leading-6 text-slate-600">{riskOverview(data)}</p>
         </>
       )}
 
       {!summaryOnly && (
-        <details className="group mt-3 text-xs">
-          <summary className="flex cursor-pointer list-none items-center gap-1 font-medium opacity-90 hover:opacity-100">
+        <details className="group mt-3 border-t border-slate-100 pt-3 text-xs">
+          <summary className="flex cursor-pointer list-none items-center gap-1 font-medium text-primary-700 hover:underline">
             <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-0 -rotate-90" aria-hidden="true" />
             为什么是这个等级 · 查看维度与依据
           </summary>
-          <div className="mt-3 space-y-3">
-            <p className="leading-5 opacity-70">
-              {data.window_start} 至 {data.window_end} · 量表{data.coverage.scales}条 / 多模态{data.coverage.multimodal}条。
-              {/* 维度总数由后端 dimensions 实际长度决定，不再写死 4 ——
-                  新增量表（UCLA-3 / SAS）后这里会自动跟上 */}
-              覆盖{data.coverage.dimension_count}/{data.dimensions.length}个量表维度；缺少的维度不等同于正常。
+          <div className="mt-3 space-y-3 leading-5">
+            <p className="flex flex-wrap gap-x-3 text-slate-500">
+              <span>{data.window_start} 至 {data.window_end}</span>
+              <span>量表 {data.coverage.scales} 条 · 多模态 {data.coverage.multimodal} 条</span>
             </p>
-
-            {data.decisions && <ul aria-label="综合判定依据" className="grid gap-2 sm:grid-cols-2">
+            {data.decisions && <ul aria-label="综合判定依据" className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
               {data.decisions.map((decision) => {
                 const reference = data.evidence.find((item) => item.id === decision.scale?.source_id)?.reference;
-                return <li key={decision.code} className="rounded-lg border border-current/10 bg-white/70 p-2.5">
+                return <li key={decision.code} className="min-w-0 break-words rounded-xl bg-slate-50 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <strong>{decision.label}</strong><RiskBadge level={decision.level} />
                   </div>
                   {decision.scale && <p className="mt-1">{decision.code} · {decision.scale.score}/{decision.scale.max_score} 分 · {decision.scale.severity}</p>}
                   {decision.level !== 'unknown' && decision.level !== 'green' && <p className="mt-1">符合联合复核条件的记录 {decision.qualifying_days} 天</p>}
-                  {decision.qualifying_days > 0 && <p className="mt-1 opacity-70">{decision.record_days.filter((item) => item.weight >= 2).map((item) => item.date).join('、')}</p>}
-                  {!!decision.missing.length && <p className="mt-1 opacity-70">{decision.missing.join('。')}。</p>}
-                  {caseId && decision.scale && <p className="mt-1 opacity-70">量表版本 {decision.scale.version}</p>}
+                  {(decision.qualifying_days > 0 || !!decision.missing.length || (caseId && decision.scale)) && (
+                    <details className="mt-1 text-slate-500">
+                      <summary className="cursor-pointer">{decision.missing.length ? '查看依据与缺少的信息' : '查看依据'}</summary>
+                      {decision.qualifying_days > 0 && <p>{decision.record_days.filter(item => item.weight >= 2).map(item => item.date).join('、')}</p>}
+                      {decision.missing.map(text => <p key={text}>{text}</p>)}
+                      {caseId && decision.scale && <p>量表版本 {decision.scale.version}</p>}
+                    </details>
+                  )}
                   {!caseId && decision.scale?.weight === 3 && reference && <Link className="mt-2 inline-block underline" to={`/personal/records?record=${encodeURIComponent(reference)}`}>查看量表和专业支持建议</Link>}
                 </li>;
               })}
             </ul>}
-            <div className="grid gap-2 sm:grid-cols-2">
-              {data.dimensions.map((d) => (
-                <div key={d.code} className="rounded-lg bg-white/70 p-2.5">
-                  <p className="font-medium">
-                    {d.label} · {d.code}
-                  </p>
-                  <p className="mt-1">
-                    {d.score === undefined ? '资料不足' : `${d.score}/${d.max_score} · ${d.severity}`}
-                    {d.trend ? ` · ${d.trend.label} ${Math.abs(d.trend.delta)} 分` : ''}
-                  </p>
-                  {d.score !== undefined && ['PSS-10', 'PSQI', 'UCLA-3', 'SAS'].includes(d.code) && (
-                    <p className="mt-1 opacity-65">用于了解该方面的分数与变化，综合升档权重为 0。</p>
-                  )}
-                </div>
-              ))}
-            </div>
+            {data.dimensions.length > 0 && <details className="rounded-lg border border-slate-100 px-3 py-2">
+              <summary className="cursor-pointer font-medium">
+                量表得分与变化 · 已覆盖 {data.coverage.dimension_count}/{data.dimensions.length} 个维度
+              </summary>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {data.dimensions.filter(d => d.score !== undefined).map(d => (
+                  <li key={d.code} className="flex flex-wrap justify-between gap-x-3 py-1.5">
+                    <span>{d.label} · {d.code}</span>
+                    <span className="tabular-nums text-slate-600">
+                      {d.score}/{d.max_score} · {d.severity}
+                      {d.trend && ` · ${d.trend.label} ${Math.abs(d.trend.delta)} 分`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {data.dimensions.some(d => d.score === undefined) && <p className="mt-2 text-slate-500">
+                暂无完整结果的量表包括 {data.dimensions.filter(d => d.score === undefined).map(d => d.code).join('、')}，缺少资料不代表正常。
+              </p>}
+              {data.dimensions.some(d => d.score !== undefined && ['PSS-10', 'PSQI', 'UCLA-3', 'SAS'].includes(d.code)) &&
+                <p className="mt-1 text-slate-500">PSS-10、PSQI、UCLA-3 和 SAS 仅补充背景，综合升档权重为 0。</p>}
+            </details>}
 
-            <ul className="space-y-2">
+            {!!data.reasons.length && <details className="rounded-lg border border-slate-100 px-3 py-2">
+              <summary className="cursor-pointer font-medium">判定理由与来源 · {data.reasons.length} 项</summary>
+              <ul className="mt-2 max-h-48 space-y-2 overflow-auto">
               {data.reasons.map((r, i) => (
                 <li key={i} className="break-words leading-5">
                   {r.text}
@@ -267,7 +276,8 @@ export default function RiskSummaryCard({
                   </span>
                 </li>
               ))}
-            </ul>
+              </ul>
+            </details>}
 
             {data.coverage.incompatible > 0 && (
               <p>有{data.coverage.incompatible}条量表缺少完整答案或兼容版本，已保留历史，未猜测计分。</p>
@@ -294,7 +304,7 @@ export default function RiskSummaryCard({
               </details>
             )}
 
-            <div className="space-y-2 border-t border-current/10 pt-3">
+            <div className="space-y-1 rounded-xl bg-primary-50/50 p-3">
               <p className="font-medium">AI线索提取</p>
               <p>
                 {
@@ -313,6 +323,7 @@ export default function RiskSummaryCard({
                   在设置页底部开启AI筛查线索提取
                 </Link>
               )}
+              {!!data.ai.findings.length && <div className="max-h-64 space-y-2 overflow-auto">
               {data.ai.findings.map((f) => (
                 <div key={f.id} className="rounded-lg bg-white/75 p-2">
                   <p>
@@ -325,6 +336,7 @@ export default function RiskSummaryCard({
                   {f.status !== 'confirm_finding' && reviewButtons(f, false)}
                 </div>
               ))}
+              </div>}
             </div>
 
             {/* 本轮纳入的记录：原来是一串「日期 · 来源 · 原始 id」挤成一段，

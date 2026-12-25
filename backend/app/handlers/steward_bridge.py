@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS steward_plan_feedback (
  plan_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, value TEXT NOT NULL,
  note TEXT NOT NULL DEFAULT '', updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TRIGGER IF NOT EXISTS steward_clear_feedback AFTER UPDATE OF status ON action_plans
+WHEN NEW.status IN ('pending','deleted') AND OLD.status<>NEW.status
+BEGIN DELETE FROM steward_plan_feedback WHERE plan_id=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS steward_drop_feedback AFTER DELETE ON action_plans
+BEGIN DELETE FROM steward_plan_feedback WHERE plan_id=OLD.id; END;
 """
 for table, kind in (("screenings", "scale"), ("screening_supplements", "multimodal"), ("action_plans", "plan")):
     for operation in ("INSERT", "UPDATE", "DELETE"):
@@ -52,17 +57,18 @@ def authorize(ctx):
 async def context(ctx):
     authorize(ctx)
     uid = str(ctx.query.get("user_id", ""))
-    user = await db.query_one_a("SELECT id, username FROM users WHERE id=? AND role='user'", (uid,))
+    user = await db.query_one_a("SELECT id, username FROM users WHERE id=? AND role='user' AND is_active=1", (uid,))
     if not user:
         raise HttpError(404, "个人账号不存在")
     version = await db.query_one_a("SELECT COALESCE(MAX(id),0) AS version FROM steward_events WHERE user_id=?", (uid,))
     result = {"user_id": str(user["id"]), "username": user["username"], "version": version["version"]}
     if str(ctx.query.get("after", "")) == str(result["version"]):
         return result
+    sources=ctx.query.get('sources','screening,feedback').split(',')
     result["scales"] = await db.query_a(
-        "SELECT s.*,q.code AS scale,q.name AS scale_name FROM screenings s LEFT JOIN questionnaires q ON q.id=s.questionnaire_id WHERE s.user_id=? AND s.status='completed' ORDER BY s.id", (uid,))
-    result["multimodal"] = await db.query_a("SELECT id,kind,text,description,filename,analysis,created_at FROM screening_supplements WHERE user_id=? ORDER BY id", (uid,))
-    result["plans"] = await db.query_a("SELECT p.*, f.value AS feedback,f.note AS feedback_note,f.updated_at AS feedback_at FROM action_plans p LEFT JOIN steward_plan_feedback f ON f.plan_id=p.id AND f.user_id=p.user_id WHERE p.user_id=? ORDER BY p.id", (uid,))
+        "SELECT s.id,s.screening_id,s.screening_date,s.created_at,s.score,s.max_score,s.answers,s.alert_level,q.code AS scale,q.name AS scale_name FROM screenings s LEFT JOIN questionnaires q ON q.id=s.questionnaire_id WHERE s.user_id=? AND s.status='completed' ORDER BY s.id", (uid,)) if 'screening' in sources else []
+    result["multimodal"] = await db.query_a("SELECT id,kind,text,description,filename,analysis,created_at FROM screening_supplements WHERE user_id=? ORDER BY id", (uid,)) if 'screening' in sources else []
+    result["plans"] = await db.query_a("SELECT p.id,p.title,p.status,p.completed_at,p.created_at, f.value AS feedback,f.note AS feedback_note,f.updated_at AS feedback_at FROM action_plans p LEFT JOIN steward_plan_feedback f ON f.plan_id=p.id AND f.user_id=p.user_id WHERE p.user_id=? AND p.status<>'deleted' ORDER BY p.id", (uid,)) if 'feedback' in sources else []
     return result
 
 
@@ -81,7 +87,7 @@ async def plan(ctx):
 async def feedback(ctx):
     uid = str(ctx.user["sub"])
     pid, value = ctx.body.get("plan_id"), ctx.body.get("value")
-    if value not in ("helpful", "neutral", "unhelpful"):
+    if value not in ("helpful", "neutral", "unhelpful", "difficult"):
         raise HttpError(400, "请选择实际感受")
     if not await db.query_one_a("SELECT id FROM action_plans WHERE id=? AND user_id=?", (pid, uid)):
         raise HttpError(404, "计划不存在")

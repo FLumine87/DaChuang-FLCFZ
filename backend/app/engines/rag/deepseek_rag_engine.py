@@ -16,6 +16,7 @@ from typing import Dict, List
 
 from app.engines.rag.interface import RAGEngineInterface
 from app.config import settings
+from app.model_options import request_options
 from app.core import runtime
 
 # 复用项目已有的文本特征分词器，保持特征口径一致（纯标准库、零依赖）
@@ -228,6 +229,7 @@ class DeepSeekRAGEngine(RAGEngineInterface):
         url = f"{settings.DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions"
         payload = {
             "model": settings.DEEPSEEK_MODEL,
+            **request_options(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL),
             "messages": [
                 {
                     "role": "system",
@@ -266,6 +268,7 @@ class DeepSeekRAGEngine(RAGEngineInterface):
         url = f"{settings.DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions"
         payload = {
             "model": settings.DEEPSEEK_MODEL,
+            **request_options(settings.DEEPSEEK_BASE_URL, settings.DEEPSEEK_MODEL),
             "messages": [
                 {
                     "role": "system",

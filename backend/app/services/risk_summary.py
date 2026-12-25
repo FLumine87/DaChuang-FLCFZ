@@ -417,7 +417,7 @@ async def review(uid,data,actor):
                 ("UPDATE alerts SET status='resolved',resolved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP "
                  "WHERE id=? AND status IN ('pending','processing')", (linked['id'],)),
             ])
-    if action != 'followup_safety' and not linked:
+    if action != 'followup_safety':
         notice_id = 'risk-review:' + digest([uid, item_id, item['source_hash'], action])
         statements.append(('INSERT OR IGNORE INTO risk_review_notices(id,recipient_id,source_id) VALUES (?,?,?)',
                            (notice_id, uid, item['source_id'])))

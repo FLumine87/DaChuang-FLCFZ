@@ -44,7 +44,8 @@ def process_user(uid):
         try:
             # Small source segments cover all records over successive jobs; no top-N ledger truncation.
             raw=llm_client.chat(SYSTEM,db.dump({'at':unit['at'],'text':unit['text']}),temperature=0,
-                                strict=True,request_timeout=settings.steward_llm_timeout,max_tokens=4096)
+                                strict=True,request_timeout=settings.steward_llm_timeout,max_tokens=4096,
+                                extra_body=llm_client.structured_output_extra_body())
             raw=raw.strip()
             if raw.startswith('```'):raw=raw.split('\n',1)[1].rsplit('```',1)[0]
             parsed=json.loads(raw)

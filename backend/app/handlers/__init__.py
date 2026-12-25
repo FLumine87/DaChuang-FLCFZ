@@ -59,6 +59,7 @@ ROUTES = [
     # 面向处置流转，个人端用不了。
     ("PUT", "/api/personal/warnings/{alert_id}", personal.update_personal_warning, "user"),
     ("GET", "/api/personal/profile", personal.get_personal_profile, "user"),
+    ("POST", "/api/personal/archive-summary", personal.generate_personal_archive_summary, "user"),
     ("POST", "/api/personal/search", personal.personal_search, "user"),
     ("POST", "/api/personal/retrieval-assessment", personal.personal_retrieval_assessment, "user"),
     # RAG 深度报告（大模型，20~30s）：与检索接口分离，前端先渲染检索结果、

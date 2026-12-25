@@ -207,6 +207,7 @@ async def save_screening_supplement(ctx: RequestContext, screening_id):
         (user_id, str(screening_id), kind, data.get("text"), data.get("filename"),
          data.get("url"), data.get("description")),
     )
+    await case_service.ensure_personal_case(user_id, row)
     report = await _analyze_collection(ctx, sup_id, kind, data, user_id, row)
     # 分析先于入索引：否则检索会命中自己（相似度 1.0），每次都判高风险
     await _index_supplement(sup_id, kind, data, user_id)
@@ -238,6 +239,7 @@ async def save_personal_supplement(ctx: RequestContext):
         (user_id, kind, data.get("text"), data.get("filename"),
          data.get("url"), data.get("description")),
     )
+    await case_service.ensure_personal_case(user_id)
     if retrieval_source:
         observations = await db.query_a("SELECT kind,text,created_at FROM screening_supplements WHERE user_id=? ORDER BY id DESC LIMIT 500", (user_id,))
         assessment = retrieval_service.build_retrieval_screening(retrieval_source["query"], retrieval_source["hits"],
@@ -766,7 +768,7 @@ async def get_personal_dashboard(ctx: RequestContext):
 
     alerts = await db.query_a(
         "SELECT a.* FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC, a.id DESC LIMIT 5",
+        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC, a.id DESC",
         (user_id, user_id))
     warning_events = [_warning_dict(a) for a in alerts]
 
@@ -863,6 +865,14 @@ async def update_personal_warning(ctx: RequestContext, alert_id: str):
     if not updated:
         raise HttpError(404, "预警记录不存在")
     return success_response(data=_warning_dict(updated))
+
+
+async def generate_personal_archive_summary(ctx: RequestContext):
+    from app.services import personal_archive_summary
+    data = getattr(ctx, "json", {}) or {}
+    result = await personal_archive_summary.generate(
+        int(ctx.user["sub"]), bool(data.get("refresh")))
+    return success_response(data=result)
 
 
 async def get_personal_profile(ctx: RequestContext):

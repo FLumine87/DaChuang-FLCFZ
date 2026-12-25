@@ -79,3 +79,13 @@ worker/seed/d1_seed.sql
 # 备份文件
 *.bak
 backup_*.db
+
+# emotion2vec+ 语音情绪模型（355 MB）：体积过大，不随仓库分发。
+# 用 backend/scripts/download_speech_model.py 下载（走 hf-mirror 国内镜像），
+# 或用 backend/scripts/quantize_speech_model.py 生成 INT8 量化版（约 90 MB）。
+models/emotion2vec_plus_base.onnx
+models/emotion2vec_plus_base_int8.onnx
+
+# emotion2vec 的分类头与语料级中心向量：都随模型/语料一起分发，不入库
+models/emotion2vec_head.json
+models/audio_feature_center.npy

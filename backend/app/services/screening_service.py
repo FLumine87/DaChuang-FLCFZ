@@ -159,6 +159,8 @@ async def delete_screening(screening_id: int) -> bool:
         ("UPDATE alerts SET user_id=COALESCE(user_id,?),screening_id=NULL WHERE screening_id=?", (row.get('user_id'), screening_id)),
         ("DELETE FROM screenings WHERE id = ?", (screening_id,)),
     ])
+    from app.services import case_service
+    await case_service.refresh_personal_case_stats(row.get('user_id'))
     from app.services.risk_queue import refresh
     await refresh(row.get('user_id'))
     return True
