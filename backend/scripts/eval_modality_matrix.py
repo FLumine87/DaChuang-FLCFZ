@@ -328,6 +328,9 @@ def main():
                     help="raw=主题 Jaccard>=0.5（默认，历史口径）；"
                          "unified=统一标签有交集（跨数据集可相关，见 theme_taxonomy）；"
                          "both=两种都算")
+    ap.add_argument("--holdout-only", action="store_true",
+                    help="只用留出记录（见 app/engines/hashing/holdout.py）当查询，"
+                         "需与 HASHING_HOLDOUT_RATIO>0 的重建配套使用，得到的是样本外指标")
     args = ap.parse_args()
 
     # ★ PYTHONHASHSEED 必须在**进程启动前**由环境变量给定，进程内再设无效
@@ -383,6 +386,29 @@ def main():
         raw = unreachable(aps_cells, record_tags, record_mods, relevance)
         return {CELL_OF[k]: v for k, v in raw.items()}
 
+    if args.holdout_only:
+        # 先在全量里筛出留出记录，再按模态各抽 sample 条 —— 否则「先抽 300 再筛」
+        # 每个模态只剩几十条查询，指标噪声很大。
+        from app.engines.hashing.holdout import holdout_ratio, is_holdout
+        import random as _random
+        pool = load_corpus_queries(sample=0, seed=args.seed) if args.query_source == "corpus" \
+            else load_queries()
+        pool = [q for q in pool if is_holdout(q.get("record_id"), holdout_ratio())]
+        if not pool:
+            print("  没有留出记录可作查询：请先用 HASHING_HOLDOUT_RATIO>0 重建索引")
+            return
+        if args.sample:
+            rng = _random.Random(args.seed)
+            by_mod = {}
+            for q in pool:
+                by_mod.setdefault(q["modality"], []).append(q)
+            pool = [q for m in sorted(by_mod)
+                    for q in (rng.sample(by_mod[m], args.sample)
+                              if len(by_mod[m]) > args.sample else by_mod[m])]
+        queries = pool
+        print(f"  ★ 只用留出记录当查询：{len(queries)} 条"
+              f"（每模态上限 {args.sample or '全量'}）")
+
     rerank_modes = ["on", "off"] if args.rerank == "both" else [args.rerank]
     rel_modes = ["raw", "unified"] if args.relevance == "both" else [args.relevance]
 
@@ -410,7 +436,8 @@ def main():
                   "hash_unified": "纯哈希指标（关键词重排关）· 统一标签"}
         result = {"meta": {"query_source": args.query_source, "sample": args.sample,
                            "seed": args.seed, "rerank": rerank_modes,
-                           "relevance": rel_modes, "jaccard_min": JACCARD_MIN}}
+                           "relevance": rel_modes, "jaccard_min": JACCARD_MIN,
+                           "holdout_only": bool(args.holdout_only)}}
         for name, tb in tables.items():
             print_table(titles[name], tb["result"], tb["unreachable"])
             result[name] = {"result": tb["result"], "unreachable": tb["unreachable"]}

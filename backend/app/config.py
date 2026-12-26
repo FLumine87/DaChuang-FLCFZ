@@ -117,6 +117,11 @@ class Settings:
     HASHING_EPOCH: str = "2025-01-01"      # 时间窗起算日（与语料一致）
     HASHING_TRAIN_MAX: int = 300           # 训练抽样上限（配对记录数）
     HASHING_WINDOW_TRAIN_MAX: int = 150    # 每个时间窗独立训练时的抽样上限
+    HASHING_HOLDOUT_RATIO: float = 0.0     # 留出不参与训练的记录比例（评测样本外精度用，默认关）
+    HASHING_TOPIC_ROUTE: bool = False      # 语音/图像查询按码空间近邻的标签估计主题并重排（默认关）
+    HASHING_TOPIC_ROUTE_NEIGHBORS: int = 10   # 参与投票的近邻条数
+    HASHING_TOPIC_ROUTE_MIN_SHARE: float = 0.4  # 最高票主题占比达到该值才路由
+    HASHING_TOPIC_ROUTE_SOURCE: str = "neighbors"  # 主题来源：neighbors=码空间近邻的标签投票 | emotion2vec=模型的情绪分类
     HASHING_DECAY_TAU_DAYS: int = 365      # 表权重的时效衰减常数（天，约一学年）
     HASHING_MAX_TABLES: int = 0            # 活跃时间窗表上限；0 表示不淘汰（淘汰需先迁移该窗数据）
     # 审核通过的数据攒到这个数量就自动后台重训；0 表示只手动触发
@@ -210,6 +215,9 @@ class Settings:
                     "HASHING_PROBE_BITS", "HASHING_WINDOW_TRAIN_MAX",
                     "HASHING_ITQ", "HASHING_ITQ_ITERS", "HASHING_QUANT_MODE",
                     "HASHING_CENTER_X", "HASHING_CHANNEL_WEIGHTS",
+                    "HASHING_HOLDOUT_RATIO", "HASHING_TOPIC_ROUTE",
+                    "HASHING_TOPIC_ROUTE_NEIGHBORS", "HASHING_TOPIC_ROUTE_MIN_SHARE",
+                    "HASHING_TOPIC_ROUTE_SOURCE",
                     "HASHING_TRAIN_MAX"):
             raw = os.environ.get(key)
             if raw and hasattr(self, key):

@@ -68,6 +68,22 @@ THEME_MAP: Dict[str, Sequence[str]] = {
 # 这两个是「量表名 + 抑郁阴/阳性」的组合写法里的量表名，语义已被筛查结果轴覆盖。
 
 
+# emotion2vec 的 9 类情绪输出 → 语料里的原始情绪主题。
+# 用于语音查询的主题路由：模型判断出情绪后，直接拿它当查询的主题。
+# 「other / unknown」没有对应主题，不路由。
+EMOTION2VEC_TO_THEMES: Dict[str, Sequence[str]] = {
+    "angry": ("情绪-愤怒",),
+    "fearful": ("情绪-恐惧",),
+    "happy": ("情绪-高兴", "情绪-积极", "情绪-调皮"),
+    "neutral": ("情绪-中性",),
+    "sad": ("情绪-悲伤", "情绪-消极"),
+    "surprised": ("情绪-惊讶",),
+    "disgusted": ("情绪-消极",),
+    "other": (),
+    "unknown": (),
+}
+
+
 def unify_themes(themes: Iterable[str] | None) -> List[str]:
     """把一条记录的原始主题列表映射成统一标签列表（去重，保持首次出现顺序）。
 
