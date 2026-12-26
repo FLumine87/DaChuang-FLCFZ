@@ -40,7 +40,7 @@ export default function UnsavedChangesDialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+        className="ui-modal-card relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
       >
         <div className="flex items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600">

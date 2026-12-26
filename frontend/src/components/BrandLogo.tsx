@@ -1,4 +1,9 @@
-import { Activity } from "lucide-react";
+function PulseMark() {
+  return <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+    <path d="M3 16h3c4 0 3-10 7-10s2 20 6 20 4-10 7-10h3" />
+    <path opacity=".54" d="M3 16h3c4 0 4 7 7 7s3-14 6-14 4 7 7 7h3" />
+  </svg>
+}
 
 /* tone="light"：用于品牌色底（如登录页顶栏），文字与标志块反白；
    默认 "dark" 保持侧边栏等浅色场景的原样。 */
@@ -15,13 +20,13 @@ export default function BrandLogo({
 }) {
   const light = tone === "light";
   return (
-    <div className="flex items-center gap-3">
+    <div className="brand-lockup flex items-center gap-3">
       <span
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-sm ${
+        className={`brand-mark flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-sm ${
           light ? "bg-white text-primary-600" : "bg-primary-500 text-white"
         }`}
       >
-        <Activity className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
+        <PulseMark />
       </span>
       {!compact && (
         <div className="sidebar-label">

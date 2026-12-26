@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import LuminaOrb from './LuminaOrb';
 import { configure, useCare, useOperation, useReviews } from '../services/care';
 import { stewardApi, type Suggestion } from '../services/steward';
 import { createPersonalPlan } from '../services/mockApi';
@@ -12,10 +12,11 @@ export function CareReview() {
   return (
     <article
       aria-label="近期回顾"
-      className="space-y-2 rounded-2xl border border-primary-100 bg-primary-50/50 p-4"
+      className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+      style={{ backgroundImage: 'var(--ai-bloom)' }}
     >
-      <h3 className="flex items-center gap-1.5 text-xs font-medium text-primary-700">
-        <Sparkles size={14} aria-hidden />
+      <h3 className="flex items-center gap-2 text-xs font-semibold text-primary-700">
+        <LuminaOrb size={16} />
         近期回顾
       </h3>
       <p className="break-words text-sm leading-6 text-slate-700">
@@ -62,10 +63,10 @@ export function SuggestedAction({ suggestions }: { suggestions: Suggestion[] }) 
         return (
           <article
             key={choice.title}
-            className="space-y-2 rounded-2xl border border-primary-100 bg-primary-50/50 p-4"
+            className="ai-surface space-y-2.5 rounded-2xl border p-4"
           >
-            <div className="flex items-center gap-2 text-xs font-medium text-primary-600">
-              <Sparkles size={15} aria-hidden />
+            <div className="flex items-center gap-2 text-xs font-semibold text-primary-600">
+              <LuminaOrb size={16} />
               {ai ? 'AI 管家建议' : '推荐练习'}
             </div>
             <h3 className="text-lg font-semibold text-slate-900">{choice.title}</h3>

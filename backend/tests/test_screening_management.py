@@ -22,6 +22,13 @@ from app.services import case_service, screening_assessment, screening_service
 from tests.test_review_flow import _new_engine
 
 
+class _NoopEngine:
+    """只验证删除调用链，不构建真实哈希引擎。"""
+
+    def delete_record_sync(self, record_id):
+        pass
+
+
 class ScreeningManagementTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.resources = ExitStack()
@@ -132,6 +139,50 @@ class ScreeningManagementTests(unittest.IsolatedAsyncioTestCase):
         await reopened.initialize()
         hits, _ = await reopened.search_with_info(query, top_k=10, viewer=viewer)
         self.assertFalse({sup_key, scale_key} & {h["id"] for h in hits})
+
+    async def test_personal_delete_removes_only_own_scale_record_and_keeps_alert(self):
+        qid = db.query_one("SELECT id FROM questionnaires WHERE code = 'PHQ-9'")["id"]
+        screening = db.execute(
+            "INSERT INTO screenings(screening_id,user_id,name,questionnaire_id,status) "
+            "VALUES ('SCR-PERSONAL-DELETE',?,'测试用户',?,'completed')",
+            (self.owner, qid),
+        )
+        db.execute(
+            "INSERT INTO alerts(alert_id,user_id,name,level,screening_id) "
+            "VALUES ('ALT-KEEP-AFTER-DELETE',?,'测试','yellow',?)",
+            (self.owner, screening),
+        )
+        self.resources.enter_context(patch.object(engines, "get_hashing_engine", lambda: _NoopEngine()))
+
+        def headers(user_id):
+            token = create_access_token({"sub": str(user_id), "role": "user"})
+            return {"Authorization": f"Bearer {token}"}
+
+        path = "/api/personal/screenings/SCR-PERSONAL-DELETE"
+        self.assertEqual((await dispatch("DELETE", path, headers=headers(self.visitor)))[0], 404)
+        self.assertIsNotNone(db.query_one("SELECT id FROM screenings WHERE id = ?", (screening,)))
+
+        await personal.delete_personal_screening(self.context(), "SCR-PERSONAL-DELETE")
+        self.assertIsNone(db.query_one("SELECT id FROM screenings WHERE id = ?", (screening,)))
+        kept = db.query_one("SELECT screening_id FROM alerts WHERE alert_id = 'ALT-KEEP-AFTER-DELETE'")
+        self.assertIsNotNone(kept)
+        self.assertIsNone(kept["screening_id"])
+
+    async def test_personal_screening_delete_route_removes_own_record(self):
+        qid = db.query_one("SELECT id FROM questionnaires WHERE code = 'PHQ-9'")["id"]
+        screening = db.execute(
+            "INSERT INTO screenings(screening_id,user_id,name,questionnaire_id,status) "
+            "VALUES ('SCR-ROUTE-DELETE',?,'测试用户',?,'completed')",
+            (self.owner, qid),
+        )
+        self.resources.enter_context(patch.object(engines, "get_hashing_engine", lambda: _NoopEngine()))
+        token = create_access_token({"sub": str(self.owner), "role": "user"})
+        status, response = await dispatch(
+            "DELETE", "/api/personal/screenings/SCR-ROUTE-DELETE",
+            headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(status, 200)
+        self.assertEqual(response["data"]["deleted"], "SCR-ROUTE-DELETE")
+        self.assertIsNone(db.query_one("SELECT id FROM screenings WHERE id = ?", (screening,)))
 
     async def test_admin_search_sample_media_requires_admin_and_matches_uploader(self):
         folder = self.resources.enter_context(tempfile.TemporaryDirectory())

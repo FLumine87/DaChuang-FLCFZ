@@ -93,6 +93,8 @@ ROUTES = [
     # 心理日记：每条记录的便签（写 / 改 / 清空）与删除记录本身
     ("PUT", "/api/personal/supplements/{supplement_id}/note", personal.save_supplement_note, "user"),
     ("DELETE", "/api/personal/supplements/{supplement_id}", personal.delete_personal_supplement, "user"),
+    # 量表记录与多模态记录一样，允许本人删除
+    ("DELETE", "/api/personal/screenings/{screening_id}", personal.delete_personal_screening, "user"),
 
     # ---- 管理端 ----
     ("GET", "/api/admin/test", admin.test_admin, "admin"),

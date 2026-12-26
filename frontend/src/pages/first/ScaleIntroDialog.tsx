@@ -134,7 +134,7 @@ export default function ScaleIntroDialog({
             type="button"
             onClick={requestClose}
             aria-label="关闭量表介绍，返回当前题"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+            className="ui-icon-button grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
           >
             <X className="h-5 w-5" />
           </button>

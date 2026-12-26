@@ -4,7 +4,8 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExterna
 import { createPortal } from 'react-dom';
 import { stewardApi, streamSteward, useSteward, type ChatRun, type ChatThread } from '../../services/steward';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Send, Sparkles, RefreshCw, AlertTriangle, MessageCircleHeart, BellRing, Plus, PanelRight, Clock } from 'lucide-react';
+import { Send, RefreshCw, AlertTriangle, MessageCircleHeart, BellRing, Plus, PanelRight, Clock, X } from 'lucide-react';
+import LuminaOrb from '../../components/LuminaOrb';
 import { api, type ChatTurn, type InferenceRunResult, type DailyCheckinItem } from '../../services/api';
 import { getCurrentSession } from '../../auth/session';
 import { briefErrorMessage, USE_MOCK } from '../../services/http';
@@ -316,6 +317,47 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
     return () => window.clearTimeout(timer);
   }, [flowCheckin, busy]);
 
+  /** 手动点击「今日问询」：弹出居中弹窗，并在无可用问询/失败时给出明确说明 */
+  const [checkinModal, setCheckinModal] = useState<{
+    loading: boolean;
+    item?: DailyCheckinItem;
+    message?: string;
+    note?: string;
+    err?: string;
+    empty?: boolean;
+  } | null>(null);
+
+  const openCheckinModal = async () => {
+    setCheckinModal({ loading: true });
+    try {
+      const r = await api.presentDailyCheckin(userId);
+      if (!r.checkin) {
+        setCheckinModal({ loading: false, empty: true });
+        return;
+      }
+      setCheckinModal({
+        loading: false,
+        item: r.checkin,
+        message: r.checkin.message,
+        note: '每天最多提醒三次，回复后今天不再出现；仅在您允许时用于个人记忆',
+      });
+    } catch (e) {
+      setCheckinModal({
+        loading: false,
+        err: briefErrorMessage(e, '暂时无法获取今日问询，请检查网络后重试'),
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!checkinModal) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCheckinModal(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [checkinModal]);
+
   const bottomRef = useRef<HTMLDivElement>(null);
 
   /* ── 机器人（2026-11-08 第三轮：改为全屏游走） ──────────────────────────
@@ -591,8 +633,9 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
     <div ref={panelRef} className="relative mx-auto flex min-h-0 min-w-0 w-full max-w-4xl flex-1 flex-col">
       <header className="ui-card flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3.5">
         <div className="min-w-0">
-          <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-slate-800">
-            <Sparkles className="h-4 w-4 shrink-0 text-primary-600" /><span className="truncate">{title}</span>
+          <h2 className="flex min-w-0 items-center gap-2.5 text-base font-semibold text-slate-800">
+            <LuminaOrb size={24} state={busy ? 'thinking' : inputFocused ? 'listening' : 'idle'} className="shrink-0" />
+            <span className="truncate">{title}</span>
           </h2>
           <p className="mt-1 text-xs leading-5 text-slate-500">
             {temporary ? '消息只保留在本页，离开后自动清除。' : !remote ? '对话保存在此浏览器。' :
@@ -600,7 +643,9 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
           </p>
         </div>
         {!temporary && <div className="flex flex-wrap items-center gap-2">
-          {remote && !care?.preferences.version && <DailyCheckinButton userId={userId} onMessage={setFlowCheckin} />}
+          {remote && !care?.preferences.version && (
+            <DailyCheckinButton loading={Boolean(checkinModal?.loading)} onClick={() => void openCheckinModal()} />
+          )}
           {getCurrentSession()?.role === 'user' ?
             <button type="button" className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-700 hover:bg-primary-100"
               onClick={() => navigate('/personal/me/kg')}>我的心理档案</button> : <RunInferenceButton userId={userId} />}
@@ -631,7 +676,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
         </div>
       )}
 
-      <div className="chat-transcript flex-1 min-h-0 overflow-y-auto mt-4 space-y-4 pr-1 app-scrollbar">
+      <div className="chat-transcript -ml-3 mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto pl-3 pr-1 app-scrollbar">
         {rows.map(({ message: m, divider, title }) => (
           <div key={m.id}>
             {/* 时间节点：跨天 / 间隔较久 / 首条时插一条居中分隔线。
@@ -639,21 +684,28 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
             {divider && (
               <div className="flex items-center gap-3 py-1">
                 <span className="h-px flex-1 bg-slate-200" />
-                <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] text-slate-500">
+                <span className="chat-time-pill shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] text-slate-500">
                   {divider}
                 </span>
                 <span className="h-px flex-1 bg-slate-200" />
               </div>
             )}
-            <div className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className={`flex items-end gap-2.5 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              {m.role === 'assistant' && (
+                <LuminaOrb
+                  size={26}
+                  state={!m.text ? 'thinking' : 'idle'}
+                  className="mb-auto mt-2.5 shrink-0"
+                />
+              )}
               <div
                 /* title：鼠标悬停看这条消息的完整时间（精确到分）。分隔线只给
                    "大致在什么时候"，具体时刻放这里，不占版面。 */
                 title={title ?? undefined}
-                className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`min-w-0 max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   m.role === 'user'
-                    ? 'bg-primary-500 text-white rounded-br-sm'
-                    : 'ui-card text-slate-700 rounded-bl-sm'
+                    ? 'chat-bubble-user border bg-primary-500 text-white rounded-br-sm'
+                    : 'chat-bubble-ai border text-slate-700 rounded-bl-sm'
                 }`}
               >
                 {/* 流式占位：回复气泡还没拿到第一个字时，就地显示思考动画；
@@ -661,12 +713,12 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
                 {m.text ? (
                   <p className="whitespace-pre-wrap break-words">{m.text}</p>
                 ) : (
-                  <span className="inline-flex items-center gap-2 text-slate-500">
+                  <span className="inline-flex items-center gap-2.5 text-[13px] text-slate-500">
                     正在思考中
-                    <span className="inline-flex gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce [animation-delay:150ms]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce [animation-delay:300ms]" />
+                    <span className="lumina-thinking" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
                     </span>
                   </span>
                 )}
@@ -728,8 +780,9 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
         {/* 今日关怀问询：作为对话流里的一条 assistant 卡片，不再用居中弹窗。
             三个动作与原来的弹窗一致：回复（原地进入回答态）/ 稍后回复 / 不想回复。 */}
         {flowCheckin && (
-          <div className="flex justify-start">
-            <div className="w-full max-w-[80%] rounded-2xl rounded-bl-sm border border-primary-100 bg-white px-4 py-3 text-sm leading-relaxed text-slate-700 shadow-sm">
+          <div className="flex items-end justify-start gap-2.5">
+            <LuminaOrb size={26} state="idle" className="mb-auto mt-2.5 shrink-0" />
+            <div className="ai-surface min-w-0 w-full max-w-[80%] rounded-2xl rounded-bl-sm border px-4 py-3 text-sm leading-relaxed text-slate-700">
               <p className="flex items-center gap-1.5 text-xs font-medium text-primary-600">
                 <MessageCircleHeart className="h-3.5 w-3.5" /> 今日关怀问询
                 <span className="font-normal text-slate-400">· {flowCheckin.item.checkin_date}</span>
@@ -791,7 +844,7 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
           maxLength={4000}
           placeholder={replyTo?'回复这条关怀…':'聊聊您此刻的感受…'}
           rows={2}
-          className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-300"
+          className="chat-composer-input min-w-0 flex-1 resize-none rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
         />
         <button
           type="button"
@@ -830,45 +883,147 @@ function ChatConversation({ threadId, title, userId, remote, draft, temporary, o
         }}
       />}
 
+      {/* 手动点击「今日问询」弹出的居中对话框 */}
+      {checkinModal && createPortal(
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4"
+          onClick={() => setCheckinModal(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="今日问询弹窗"
+            className="ui-card max-h-[85vh] w-full max-w-lg overflow-y-auto p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-slate-800">
+                <MessageCircleHeart className="h-5 w-5 text-primary-600" />
+                今日问询
+              </h3>
+              <button
+                type="button"
+                aria-label="关闭今日问询"
+                onClick={() => setCheckinModal(null)}
+                className="grid h-8 w-8 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {checkinModal.loading && (
+              <p className="py-8 text-center text-sm text-slate-500" role="status">正在获取今日问询…</p>
+            )}
+
+            {!checkinModal.loading && checkinModal.err && (
+              <div className="mt-4 space-y-4">
+                <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{checkinModal.err}</p>
+                <div className="flex justify-end gap-3">
+                  <button type="button" onClick={() => setCheckinModal(null)} className="cursor-pointer rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50">关闭</button>
+                  <button type="button" onClick={() => void openCheckinModal()} className="cursor-pointer rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-600">重试</button>
+                </div>
+              </div>
+            )}
+
+            {!checkinModal.loading && checkinModal.empty && !checkinModal.err && (
+              <div className="mt-4 space-y-4">
+                <p className="text-[15px] font-medium text-slate-700">今天暂时没有新的问询啦</p>
+                <p className="text-sm leading-6 text-slate-500">
+                  可能今天已经回复过问询、达到了每天最多三次的提醒上限，或当前还没到提醒时间。你可以直接在下方对话框和我聊聊此刻的感受。
+                </p>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCheckinModal(null);
+                      composerRef.current?.querySelector('textarea')?.focus();
+                    }}
+                    className="ui-button ui-button-primary cursor-pointer"
+                  >
+                    去聊聊
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!checkinModal.loading && checkinModal.item && (
+              <div className="mt-4">
+                <p className="flex items-center gap-1.5 text-xs font-medium text-primary-600">
+                  今日关怀问询
+                  <span className="font-normal text-slate-400">· {checkinModal.item.checkin_date}</span>
+                </p>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700">{checkinModal.message}</p>
+                {checkinModal.note && <p className="mt-2 text-xs leading-5 text-slate-400">{checkinModal.note}</p>}
+
+                {(!input ? checkinModal.item.suggested_replies ?? [] : []).length > 0 && (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {(!input ? checkinModal.item.suggested_replies ?? [] : []).slice(0, 2).map((reply) => (
+                      <button
+                        key={reply}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          const target = checkinModal.item;
+                          setCheckinModal(null);
+                          if (target) startAnswer(target);
+                          draftReply(reply);
+                        }}
+                        className="cursor-pointer rounded-xl border border-primary-200 bg-primary-50 px-3 py-2 text-left text-sm text-primary-700 hover:bg-primary-100 disabled:opacity-50"
+                      >
+                        {reply}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = checkinModal.item;
+                      setCheckinModal(null);
+                      if (target) declineCheckin(target);
+                      markCheckinDeclined(userId);
+                    }}
+                    className="cursor-pointer rounded-lg px-2.5 py-2 text-xs text-slate-400 hover:bg-slate-50 hover:text-slate-600"
+                  >
+                    不想回复
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckinModal(null)}
+                    className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600 hover:bg-slate-50"
+                  >
+                    稍后回复
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = checkinModal.item;
+                      setCheckinModal(null);
+                      if (target) startAnswer(target);
+                    }}
+                    className="ui-button ui-button-primary cursor-pointer"
+                  >
+                    自己回复
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>,
+        document.body,
+      )}
 
     </div>
   );
 }
 
-function DailyCheckinButton({
-  userId,
-  onMessage,
-}: {
-  userId: string;
-  /** 把问询交给聊天页，渲染成对话流卡片（不再在按钮里弹窗） */
-  onMessage: (payload: {
-    item: DailyCheckinItem;
-    message: string;
-    note?: string;
-    err?: string;
-  }) => void;
-}) {
-  const [loading, setLoading] = useState(false);
-
-  const fetchCheckin = async () => {
-    setLoading(true);
-    try {
-      const r = await api.presentDailyCheckin(userId);
-      if (!r.checkin) return;
-      onMessage({
-        item: r.checkin, message: r.checkin.message,
-        note: '每天最多提醒三次，回复后今天不再出现',
-      });
-    } catch {
-      // 无法核对服务端预算时不生成额外的本机问询。
-    } finally {
-      setLoading(false);
-    }
-  };
-
+function DailyCheckinButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
   return (
     <button
-      onClick={fetchCheckin}
+      type="button"
+      onClick={onClick}
       disabled={loading}
       className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-50 text-primary-600 text-sm font-medium hover:bg-primary-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
     >

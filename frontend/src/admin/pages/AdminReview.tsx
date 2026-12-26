@@ -41,7 +41,7 @@ function StatCard({ icon: Icon, label, value, hint, tone }: {
   icon: typeof Clock; label: string; value: number | string; hint?: string; tone: string;
 }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="ui-card rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex items-center gap-2 text-sm text-slate-500">
         <span className={`inline-flex h-8 w-8 items-center justify-center rounded-xl ${tone}`}>
           <Icon className="h-4 w-4" />
@@ -254,7 +254,7 @@ export default function AdminReview() {
           tone="bg-emerald-50 text-emerald-600" />
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="ui-card rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3">
           <div className="text-sm text-slate-600">
             待审 {total} 条
@@ -411,7 +411,7 @@ export default function AdminReview() {
 
       {labeling && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
+          <div className="ui-modal-card w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-medium text-slate-900">标注主题</h3>
               <button onClick={() => setLabeling(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">

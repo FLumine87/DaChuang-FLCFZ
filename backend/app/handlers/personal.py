@@ -602,6 +602,24 @@ async def delete_personal_supplement(ctx: RequestContext, supplement_id: str):
     return success_response(data={"deleted": sid})
 
 
+async def delete_personal_screening(ctx: RequestContext, screening_id: str):
+    """删除本人的一条量表记录（按公开 screening_id 寻址）。
+
+    与多模态记录一致：只删这条量表本身及其哈希检索副本，
+    由它派生的预警属于独立留痕，保留原有处理历史。
+    """
+    user_id = int(ctx.user["sub"])
+    code = str(screening_id).strip()
+    if not code:
+        raise HttpError(400, "筛查编号不能为空")
+
+    row = await db.query_one_a(
+        "SELECT id FROM screenings WHERE screening_id = ? AND user_id = ?", (code, user_id))
+    if not row or not await screening_service.delete_screening(row["id"]):
+        raise HttpError(404, "记录不存在")
+    return success_response(data={"deleted": code})
+
+
 async def submit_personal_screening(ctx: RequestContext):
     data = ctx.body
     user_id = int(ctx.user["sub"])

@@ -36,7 +36,7 @@ export function MetricCard({
   return (
     <div className="ui-card flex h-full flex-col p-5 xl:p-6">
       <div className="mb-5 flex items-start justify-between gap-2">
-        <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${iconClassName ?? "bg-slate-100 text-slate-700"}`}>
+        <div className={`metric-icon flex h-12 w-12 items-center justify-center rounded-xl ${iconClassName ?? "text-primary-600"}`}>
           <Icon className="h-6 w-6" strokeWidth={1.7} />
         </div>
         {action}

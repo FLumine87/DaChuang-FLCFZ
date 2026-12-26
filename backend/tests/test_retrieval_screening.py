@@ -42,6 +42,22 @@ class RetrievalEvidenceTests(unittest.TestCase):
             self.assertIn('参考依据', prompt)
             self.assertIn('心理建议', prompt)
 
+    def test_report_prompt_uses_the_actual_collection_modality(self):
+        hits = [hit('audio-reference', 'sad', modality='audio'), hit('image-reference', 'sad', modality='image')]
+        for enabled in (False, True):
+            assessment = rs.build_retrieval_screening('我好烦', hits, modality='text')
+            prompt = sa.assessment_prompt(assessment, '', {'enabled': enabled, 'text': '我好烦'})
+            self.assertIn('本次采集为文字', prompt)
+            self.assertIn('audio-reference', prompt)
+            self.assertIn('image-reference', prompt)
+            self.assertNotRegex(prompt, '图像|语音|图片|多模态一致性')
+        for modality, label, other in (('audio', '语音', '图片'), ('image', '图片', '语音')):
+            assessment = rs.build_retrieval_screening('', hits, modality=modality)
+            prompt = sa.assessment_prompt(assessment, '')
+            self.assertIn(f'本次采集为{label}', prompt)
+            self.assertIn(f'{label}原件未提供', prompt)
+            self.assertNotIn(f'{other}原件', prompt)
+
     def test_fallback_and_malformed_report_use_same_brief_three_part_format(self):
         assessment = rs.build_retrieval_screening('', [hit('a', 'sad')])
         report = sa.assessment_report(assessment)

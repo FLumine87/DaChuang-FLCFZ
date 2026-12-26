@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import RetainedWorkspace from './RetainedWorkspace';
@@ -13,14 +14,13 @@ import {
   ChevronRight,
   ClipboardList,
   Database,
-  FolderOpen,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageCircle,
   Moon,
   Network,
-  Rss,
+  ListChecks,
   Search,
   Settings,
   FileLock2,
@@ -28,7 +28,7 @@ import {
   Sun,
   TriangleAlert,
   UserRound,
-  type LucideIcon,
+
 } from "lucide-react";
 import { getCurrentSession, logout } from "../auth/session";
 import { getMyAccount } from "../services/mockApi";
@@ -37,11 +37,30 @@ import BrandLogo from "./BrandLogo";
 import BackToTop from './BackToTop';
 import NotificationBell from './NotificationBell';
 
+/* 前后盖分离的文件夹图标：背板静止，前盖 .folder-flap 可独立做开合动画 */
+function FolderToggleIcon({ className, strokeWidth = 1.7 }: { className?: string; strokeWidth?: number }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`nav-folder-icon ${className ?? ""}`}
+      aria-hidden="true"
+    >
+      <path className="folder-state-closed" d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+      <path className="folder-state-open" d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+    </svg>
+  );
+}
+
 interface NavigationItem {
   path: string;
   label: string;
   description: string;
-  icon: LucideIcon;
+  icon: ComponentType<{ className?: string; strokeWidth?: number }>;
   group: string;
 }
 
@@ -195,7 +214,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             path: `${root}/cases`,
             label: "案例管理",
             description: "汇集案例资料，持续跟踪干预与恢复进展。",
-            icon: FolderOpen,
+            icon: FolderToggleIcon,
             group: "工作空间",
           },
         ]
@@ -227,7 +246,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             path: `${root}/me/feed`,
             label: "建议与行动",
             description: "把适合您的建议化为小计划，记录效果并持续调整。",
-            icon: Rss,
+            icon: ListChecks,
             group: "智能心理助手",
           },
         ]),
@@ -273,16 +292,16 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
       icon: TriangleAlert,
       group: "健康管理",
     }] : []),
-    /* 用户端保留「我的档案」——
+    /* 用户端保留「个人资料」（原「我的档案」）——
        那是筛查记录的入口，首次引导落库后要靠它回看。 */
     ...(isAdmin
       ? []
       : [
           {
             path: `${root}/cases`,
-            label: "我的档案",
+            label: "个人资料",
             description: "把筛查、采集和行动记录，整理成您的健康档案。",
-            icon: FolderOpen,
+            icon: FolderToggleIcon,
             group: "健康管理",
           },
         ]),
@@ -295,7 +314,6 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
     ) || items[0];
   const isDashboard =
     location.pathname === `${root}/dashboard` ||
-    location.pathname === `${root}/dashboard-v2` ||
     /* 首页的另一版（对照用），同样自带 hero */
     location.pathname === `${root}/dashboard-alt`;
   /* 个人端首页自带整块 hero（眉标 + 场景标题 + 一句话），
@@ -470,7 +488,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                       />
                       <span className="sidebar-label flex-1">{item.label}</span>
                       {active.path === item.path && (
-                        <ChevronRight className="sidebar-label h-4 w-4" />
+                        <ChevronRight className="sidebar-label h-4 w-4 shrink-0" />
                       )}
                     </Link>
                   ))}
@@ -532,8 +550,12 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
             </span>
           </div>
           <NotificationBell />
-          <div className="flex min-w-0 flex-1 justify-center px-1">
-            <div className="relative w-full max-w-xs" ref={searchContainerRef}>
+          {/* 页面搜索：手机上整块隐藏。
+              窄屏里它被夹在「铃铛 / 头像 / 主题」之间，宽度只剩一百来像素，
+              输入框和右侧控件在灵动岛两侧互相挤压；桌面上仍然完整可用。
+              移动端找页面改走抽屉里的导航（分组 + 页面名已经足够）。 */}
+          <div className="absolute left-1/2 hidden w-80 -translate-x-1/2 lg:block">
+            <div className="relative w-full" ref={searchContainerRef}>
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
               <input
                 ref={searchRef}
@@ -553,9 +575,9 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                 aria-expanded={searchOpen}
                 aria-controls="page-search-results"
                 placeholder="搜索页面…"
-                className="h-10 w-full rounded-xl border border-slate-200/80 bg-white/70 pl-10 pr-3 text-sm backdrop-blur transition-colors hover:border-slate-300 sm:pr-16"
+                className="ui-search-input h-10 w-full rounded-xl border border-slate-200/80 bg-white/70 pl-10 pr-3 text-sm backdrop-blur transition-colors hover:border-slate-300 sm:pr-16"
               />
-              <kbd className="pointer-events-none absolute right-2.5 top-2.5 hidden rounded border border-slate-200/80 bg-white/60 px-1.5 py-0.5 text-[12px] text-slate-400 sm:block">
+              <kbd className="kbd-cap pointer-events-none absolute right-2.5 top-2.5 hidden rounded border border-slate-200/80 bg-white/60 px-1.5 py-0.5 text-[12px] text-slate-400 sm:block">
                 ⌘ K
               </kbd>
               {/* 搜索结果下拉：portal 到 body 定位。
@@ -566,7 +588,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                   <div
                     id="page-search-results"
                     ref={searchResultsRef}
-                    className="fixed z-[100] overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_24px_70px_-36px_rgba(16,24,40,0.35)]"
+                    className="ui-popover fixed z-[100] overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_24px_70px_-36px_rgba(16,24,40,0.35)]"
                     style={{
                       top: searchRect.bottom + 8,
                       left: searchRect.left,
@@ -597,15 +619,15 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                 )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <div className="relative" ref={profileRef}>
               <button
                 onClick={() => setProfileOpen(!profileOpen)}
                 aria-label="用户菜单"
                 aria-expanded={profileOpen}
-                className="flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-1.5 transition-colors duration-200 hover:bg-white/70 sm:pr-2.5"
+                className="user-menu-btn flex items-center gap-2.5 rounded-full py-1 pl-1 pr-1.5 transition-colors duration-200 hover:bg-white/70 sm:pr-2.5"
               >
-                <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-primary-50 text-sm font-semibold text-primary-600">
+                <span className="user-avatar-ring flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-primary-50 text-sm font-semibold text-primary-600">
                   {avatar ? (
                     <img src={avatar} alt="头像" className="h-full w-full object-cover" />
                   ) : (
@@ -628,7 +650,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                 createPortal(
                   <div
                     ref={menuRef}
-                    className="fixed z-[100] w-56 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_24px_70px_-36px_rgba(16,24,40,0.35)]"
+                    className="ui-popover fixed z-[100] w-56 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_24px_70px_-36px_rgba(16,24,40,0.35)]"
                     style={{
                       top: menuRect.bottom + 12,
                       left: Math.max(8, menuRect.right - 224),
@@ -651,7 +673,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                         className="mt-2 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition-colors hover:bg-slate-50"
                       >
                         <UserRound className="h-4 w-4" />
-                        我的档案
+                        个人资料
                       </Link>
                     )}
                     {/* 账号设置：跳转到整页 /personal/settings 或 /admin/settings。
@@ -693,7 +715,7 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
               aria-pressed={isDark}
               aria-label={isDark ? "切换为浅色模式" : "切换为深色模式"}
               title={isDark ? "切换为浅色模式" : "切换为深色模式"}
-              className="group grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 transition-all duration-200 hover:bg-white/80 hover:text-primary-700 active:scale-90 active:bg-white"
+              className="ui-icon-button group grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 transition-all duration-200 hover:bg-white/80 hover:text-primary-700 active:scale-90 active:bg-white"
             >
               <span className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:rotate-[120deg] group-active:rotate-180">
                 {isDark ? (

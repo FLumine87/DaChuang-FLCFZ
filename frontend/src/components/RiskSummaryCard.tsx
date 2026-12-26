@@ -4,8 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { getToken } from '../services/http';
 import { reviewRisk, riskLabels, riskOverview, useRiskSummary, type RiskItem, type RiskLevel } from '../services/riskSummary';
 
-/* 等级配色：底色压淡一档，靠左侧一条实色 + 圆点承载强度，
-   避免整块深色背景在页面里过于刺眼（原先是实色 bg-*-50，黄/红大块显得脏）。 */
+/* 等级配色：卡片外框统一浅灰细边，预警强度靠圆点、等级胶囊与内部提示框承载 */
 const styles: Record<RiskLevel, string> = {
   unknown: 'border-slate-200 bg-slate-50 text-slate-700',
   green: 'border-emerald-100 bg-emerald-50 text-emerald-800',
@@ -13,13 +12,7 @@ const styles: Record<RiskLevel, string> = {
   orange: 'border-orange-100 bg-orange-50 text-orange-800',
   red: 'border-rose-100 bg-rose-50 text-rose-800',
 };
-const accents: Record<RiskLevel, string> = {
-  unknown: 'bg-slate-300',
-  green: 'bg-emerald-400',
-  yellow: 'bg-amber-400',
-  orange: 'bg-orange-400',
-  red: 'bg-rose-400',
-};
+
 const dots: Record<RiskLevel, string> = {
   unknown: 'bg-slate-400',
   green: 'bg-success-500',
@@ -157,12 +150,11 @@ export default function RiskSummaryCard({
   return (
     <section
       aria-label="近期综合风险"
-      className={column ? 'flex h-full min-w-0 flex-col text-slate-700' : 'relative min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 pl-5 text-slate-700 shadow-sm'}
+      className={column ? 'flex h-full min-w-0 flex-col text-slate-700' : 'relative min-w-0 rounded-2xl border border-slate-200 bg-white p-4 text-slate-700 shadow-sm'}
     >
-      {/* 左侧实色条：一眼看到强度，又不让整块背景变重 */}
-      {!column && <span aria-hidden="true" className={`absolute left-0 top-0 h-full w-1 ${accents[data.level] || accents.unknown}`} />}
 
-      {recentFlags.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      {/* 首页三栏 column 模式不展示该黄色提示框；预警中心等卡片模式保留安全提醒 */}
+      {!column && recentFlags.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
         <p className="font-semibold">{recentFlags.some((flag) => flag.urgent) ? '安全线索待及时核实' : '安全线索待核实'}</p>
         <p className="mt-1">{caseId ? '请在安全线索队列查看并安排核实。' : recentFlags.some((flag) => flag.urgent)
           ? '请现在联系可信任的人或专业人员获得支持。' : '建议尽快与专业人员沟通，核实当前情况。'}</p>

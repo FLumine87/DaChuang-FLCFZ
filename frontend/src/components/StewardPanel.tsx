@@ -12,7 +12,7 @@ import { usePageActive } from '../services/pageActivity';
 
 const sourceNames: Record<string, string> = { screening: '量表与多模态筛查', chat: '陪伴聊天', checkin: '每日问询', feedback: '行动效果反馈', manual: '本人补充' };
 const defaults: StewardSettings = { enabled: true, screening: true, chat: false, checkin: false, feedback: false, history: true };
-const button = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-primary-50 disabled:opacity-50';
+const button = 'btn-glaze rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-primary-50 disabled:opacity-50';
 const dateLabel = (value?: string) => !value ? '日期未知' : value.length === 10 ? value : new Date(value).toLocaleDateString('zh-CN', { timeZone:'Asia/Shanghai' });
 
 export default function StewardPanel({ mode = 'summary', bare = false, openAll = false }: {
@@ -117,7 +117,7 @@ function PersonalSteward({ mode, bare, openAll }: { mode: string; bare: boolean;
       {mode === 'summary' && points('近期观察', data.snapshot.observations)}
       {mode==='actions' && <SuggestedAction suggestions={data.suggestions}/>}
       {(detail || mode === 'summary') && <div className="space-y-3">
-        {data.suggestions.filter(s=>s.state==='suggested').slice(0,1).map(s=><article key={s.id} className="space-y-2 rounded-2xl bg-primary-50/50 p-4">
+        {data.suggestions.filter(s=>s.state==='suggested').slice(0,1).map(s=><article key={s.id} className="ai-surface space-y-2 rounded-2xl border p-4">
           <h4 className="font-medium">{s.title}</h4><p className="text-sm text-slate-600">{s.detail}</p>
           <div className="flex flex-wrap items-center gap-3">
             <button className={button} disabled={busy} onClick={()=>void run(()=>stewardApi.suggestion(s.id,'accept'),'已加入行动计划')}>加入行动计划</button>

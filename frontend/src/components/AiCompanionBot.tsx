@@ -28,7 +28,6 @@ const BODY_Y0 = 10;
 const BODY_Y1 = 470;
 
 export const BOT_BODY_W = BODY_X1 - BODY_X0;
-export const BOT_BODY_H = BODY_Y1 - BODY_Y0;
 export const BOT_CANVAS_RATIO = VB_W / BOT_BODY_W;
 export const BOT_PAD_LEFT_RATIO = (BODY_X0 - VB_X) / VB_W;
 export const BOT_PAD_TOP_RATIO = (BODY_Y0 - VB_Y) / VB_H;
@@ -89,7 +88,7 @@ export default function AiCompanionBot({
       height={Math.round(size * BOT_ASPECT)}
       viewBox={`${VB_X} ${VB_Y} ${VB_W} ${VB_H}`}
       xmlns="http://www.w3.org/2000/svg"
-      className={className}
+      className={`bigfish-svg ${className}`}
       style={{ transform: facing === -1 ? 'scaleX(-1)' : undefined }}
       role="img"
       aria-label={peeking ? 'AI 陪伴助手正在看您的输入' : 'AI 陪伴助手'}

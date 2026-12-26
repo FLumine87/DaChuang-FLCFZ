@@ -810,6 +810,11 @@ html.theme-switching *::after {
    必须写在 @layer 之外 —— 元素上有 Tailwind 的 flex 工具类，
    层级低于 utilities 的规则压不过它。
    ========================================================================== */
+/* 安全区取值：默认取设备真实内边距；截图/调试时可覆盖 --safe-top 模拟刘海 */
+.app-shell {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
 .app-shell[data-collapsed="true"] .sidebar-group-title {
   display: none;
 }
@@ -870,7 +875,7 @@ h1.text-3xl {
 @media (min-width: 1180px) {
   .dashboard-hero {
     grid-template-columns: minmax(0, 1fr) clamp(20rem, 26vw, 26.875rem);
-    height: max(36rem, calc(100svh - var(--topbar-height, 4rem) - 8rem));
+    height: max(35.5rem, calc(100svh - var(--topbar-height, 4rem) - 8.5rem));
   }
   .dashboard-hero > .action-plan-card {
     align-self: stretch;
@@ -981,13 +986,16 @@ h3.text-2xl {
     font-size: 1.75rem;
     line-height: 1.25;
   }
-  .auth-snap .auth-screen p {
-    line-height: 1.8;
-  }
   /* 登录屏靠 flex 居中，不需要这层额外留白，否则矮屏会被顶高一屏 */
   .auth-snap #login > div {
     padding-top: 0;
     padding-bottom: 0;
+  }
+}
+
+@media (max-width: 1023px) and (max-height: 760px) {
+  .auth-snap .auth-screen p {
+    line-height: 1.8;
   }
 }
 
@@ -1001,8 +1009,23 @@ h3.text-2xl {
   padding-bottom: 0;
 }
 
-
-
+/* 矮窗口把更多横向空间留给正文和按钮，让首屏仍然一次翻到核心技术。 */
+@media (min-width: 1024px) and (max-height: 650px) {
+  #top .hero-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 1.5rem;
+  }
+  #top .hero-art img {
+    width: 40vw;
+  }
+  #top .hero-body,
+  #top .hero-badges {
+    margin-top: 0.625rem;
+  }
+  .auth-snap #top {
+    padding-block: 0.75rem;
+  }
+}
 
 /* --------------------------------------------------------------------------
    首屏"玻璃"形状层
@@ -1903,9 +1926,6 @@ html:not(.app-booted) .page-enter {
   letter-spacing: 0.25px;
 }
 @media (min-width: 640px) {
-  .auth-snap .auth-hero-title {
-    font-size: 3.125rem; /* 50px */
-  }
   .auth-snap .auth-section-title {
     /* 腾讯实测是 46px，用户反馈"可以调大点，但不要太过"，取 52px：
        仍在腾讯那一档的量级（占容器约 8.5%，介于腾讯 5.2% 与原 9.8% 之间），
@@ -2006,6 +2026,31 @@ html:not(.app-booted) .page-enter {
     font-size: clamp(1rem, 1.2vw, 1.125rem);
     line-height: 1.8;
   }
+  .intro-visual {
+    container: chapter / inline-size;
+  }
+  /* 给量表补充说明留出一行，沿用原三列卡片的宽高。 */
+  .intro-scales {
+    margin-top: 0.875rem;
+    padding-top: 0.875rem;
+  }
+  .intro-scales > p:last-child {
+    margin-top: 0.5rem;
+  }
+  /* 侧栏图示随所在列收紧留白，保持三列里的数字、中文标签可读。 */
+  @container chapter (max-width: 41rem) {
+    .intro-panel {
+      padding: clamp(1rem, 4cqi, 1.625rem);
+    }
+    .intro-channel {
+      padding: clamp(0.625rem, 2.75cqi, 1.125rem);
+    }
+    .intro-metric {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.75rem;
+    }
+  }
   .auth-login-grid {
     max-width: 78rem;
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
@@ -2026,15 +2071,7 @@ html:not(.app-booted) .page-enter {
    —— 与登录页卡片完全同一套结构：眉标（13px / 字距 .16em / 主色）+
       标题 + 说明文字。只是工作台一屏要放数据，标题取 30px，
       而不是主页那档 38~68px 的展示型大标题。
-   和 .auth-snap 一样必须写在 @layer 之外：上面的 h1 { 26px } 未分层，
-   否则这里的字号会被它压掉。
-   ========================================================================== */
-.app-page-eyebrow {
-  font-size: 0.8125rem; /* 13px，同登录页卡片眉标 */
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  color: var(--color-primary-500);
-}
+   和 .auth-snap 一样必须写在 @layer 之外：上面的 h1 { 26px }
 
 .app-page-title {
   font-size: clamp(1.875rem, 2vw, 2rem);
@@ -2141,22 +2178,6 @@ html:not(.app-booted) .page-enter {
   to {
     opacity: 1;
   }
-}
-
-/* 轨道上的那枚点：最后出现，作为视觉落点。
-   它刻意不带 .welcome-orbit —— 那套规则会改写 left/top/margin（类选择器权重更高），
-   把这个点甩到圆心上去。 */
-.welcome-dot {
-  position: absolute;
-  left: 62%;
-  top: 48%;
-  width: 10px;
-  height: 10px;
-  margin: -285px 0 0 5px;
-  border-radius: 999px;
-  background: var(--color-primary-500);
-  box-shadow: 0 0 0 6px #465fff1f;
-  pointer-events: none;
 }
 .welcome-in .welcome-dot {
   opacity: 0;
@@ -2316,33 +2337,6 @@ html:not(.app-booted) .page-enter {
 /* 折线图的网格线与辅助线：用变量而非硬编码，深色下自动变暗 */
 .chart-grid {
   stroke: var(--color-slate-100);
-}
-.chart-guide {
-  stroke: var(--color-slate-200);
-}
-
-.auth-art {
-  position: relative;
-  overflow: hidden;
-}
-.auth-art::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(#465fff0a 1px, transparent 1px),
-    linear-gradient(90deg, #465fff0a 1px, transparent 1px);
-  background-size: 48px 48px;
-  -webkit-mask-image: radial-gradient(ellipse at center, black 25%, transparent 75%);
-  mask-image: radial-gradient(ellipse at center, black 25%, transparent 75%);
-}
-.auth-orbit {
-  position: absolute;
-  width: 560px;
-  height: 560px;
-  border: 1px solid #465fff12;
-  border-radius: 50%;
-  pointer-events: none;
 }
 
 
@@ -2765,4 +2759,67 @@ html:not(.app-booted) .page-enter {
   .plan-task-completing, .plan-task-completing .plan-task-title { animation: none; }
   .plan-task-completing .plan-task-title { background-size: 100% 1.5px; }
   .plan-confetti { display: none; }
+}
+
+/* ==========================================================================
+   手机安全区：状态栏 / 灵动岛 / 挖孔摄像头 / 底部手势条
+   —— 必须写在 @layer 之外：顶栏的高度由 Tailwind 的 h-16（utilities 层）给出，
+      层内规则即使特异性更高也赢不了层外的层序，实测顶栏纹丝不动。
+   —— 工作台整页滚动，顶栏是 sticky、抽屉是 fixed，两者都要各自让开顶部安全区，
+      否则按钮和标题会被压在状态栏与摄像头下面（真机截图实测：抽屉首行品牌、
+      顶栏菜单/头像全部落在状态栏高度内）。底部同理，给手势条留出位置。
+   ========================================================================== */
+@media (max-width: 1023px) {
+  .app-shell .app-sidebar {
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  /* 顶栏仍然吸在屏幕最上方，内容只让开安全区、不再整条往下压：
+     原来写成 4rem + 安全区，控件在 111px 里垂直居中，看着离刘海太远。
+     现在内容区高度固定 2.75rem（44px，够 38px 的圆角按钮），
+     控件贴着安全区下沿、落在刘海两侧，不再留一条空白带。 */
+  .app-shell .app-frame > header.nav-blur {
+    height: calc(2.75rem + var(--safe-top));
+    padding-top: var(--safe-top);
+  }
+
+  .app-shell .app-content {
+    padding-bottom: calc(20px + var(--safe-bottom));
+  }
+}
+
+/* ==========================================================================
+   个人首页：手机上把「英雄区」压紧，让「今日行动计划」在第一屏就露出来
+   —— 桌面是「左英雄区 + 右计划栏」同屏；手机照同样的逻辑（状态概览 + 今天要做的事
+      一块儿看），所以这里只压缩留白与字号，顺序不动（英雄区 → 计划 → 检测结果）。
+   ========================================================================== */
+@media (max-width: 639px) {
+  .dashboard-hero .dash-hero-title {
+    font-size: 1.75rem; /* 32 → 28px */
+    line-height: 1.22;
+  }
+
+  /* 标题下面那段"近期的检测结果…"：行高 32 → 24，省出约 16px */
+  .dashboard-hero header p:last-child {
+    line-height: 1.6;
+    font-size: 15px;
+  }
+
+  /* 两个动作卡与计划卡之间的上边距收一档 */
+  .dashboard-hero > div > .flex.rounded-2xl,
+  .dashboard-hero .action-stack {
+    margin-top: 0.75rem;
+  }
+
+  /* 计划卡内边距略收，首屏能多露出待办内容 */
+  .dashboard-hero .action-plan-card {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+}
+
+/* 预留纵向滚动条槽位：切换长短页面时视口宽度不变，顶栏居中元素不左右跳 */
+html {
+  scrollbar-gutter: stable;
 }

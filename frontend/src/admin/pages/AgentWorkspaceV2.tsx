@@ -9,6 +9,7 @@ import { analyseCase, loadCase, loadWorkspace, saveTask, startRun, type CaseDeta
 import { USE_MOCK } from '../../services/http';
 import { riskLabels } from '../../services/riskSummary';
 import RiskSummaryCard from '../../components/RiskSummaryCard';
+import LuminaOrb from '../../components/LuminaOrb';
 import OfflineBackendNotice from '../components/OfflineBackendNotice';
 import AdminAlerts from './AdminAlerts';
 import './agent-workspace.css';
@@ -200,7 +201,7 @@ export default function AgentWorkspaceV2() {
 
   return <div className="aw">
     {showWorkflow && <>
-    <div className="aw-heading"><span className="aw-mode"><span />{workspace?.model_available ? 'AI 辅助研判' : '规则研判'}</span></div>
+    <div className="aw-heading"><span className="aw-mode">{workspace?.model_available ? <><LuminaOrb size={15} />AI 辅助研判</> : <><span />规则研判</>}</span></div>
     <div className="aw-toolbar">
       <label>观察窗口<select disabled={busy} value={days} onChange={e => setDays(Number(e.target.value))}><option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option></select></label>
       <label>院系范围<select disabled={busy} value={department} onChange={e => setDepartment(e.target.value)}><option value="all">全部院系</option>{(workspace?.departments || []).map(d => <option key={d}>{d}</option>)}</select></label>

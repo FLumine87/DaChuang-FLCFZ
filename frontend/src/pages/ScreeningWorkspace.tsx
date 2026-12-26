@@ -302,7 +302,7 @@ export default function ScreeningWorkspace() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="questionnaire-info-title"
-            className="app-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="ui-modal-card app-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
             <div className="flex items-start gap-4 border-b border-slate-100 px-5 py-5 sm:px-6">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600">

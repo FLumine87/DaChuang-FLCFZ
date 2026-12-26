@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePageActive } from '../../services/pageActivity';
 import { ChevronRight, Loader2, Search, Sparkles, X } from 'lucide-react';
+import LuminaOrb from '../../components/LuminaOrb';
 /* 走 adminApi 的分页接口：后端 /api/admin/cases 返回的是 { items, total, page, pageSize }
    信封，不是裸数组。以前这里用 mockApi.getAdminCases()，它把这个对象直接当数组返回，
    页面再 .filter() 就抛 "caseRecords.filter is not a function"，整页白屏。 */
@@ -295,7 +296,7 @@ export default function AdminCases() {
 
   return <div className="space-y-5">
     {/* 整宽列表卡 */}
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="ui-card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-4">
         <h2 className="text-lg font-semibold text-slate-900">案例列表</h2>
         <span className="text-xs text-slate-400">共 {total} 个案例</span>
@@ -424,7 +425,7 @@ export default function AdminCases() {
           role="dialog"
           aria-modal="true"
           aria-label="案例详情"
-          className={`absolute inset-y-0 right-0 flex w-full max-w-[660px] flex-col overflow-hidden rounded-l-[20px] bg-page shadow-[-24px_0_48px_-32px_rgba(15,23,42,0.35)] ${
+          className={`case-drawer-panel absolute inset-y-0 right-0 flex w-full max-w-[660px] flex-col overflow-hidden rounded-l-[20px] bg-page shadow-[-24px_0_48px_-32px_rgba(15,23,42,0.35)] ${
             drawerClosing ? 'case-drawer-out' : 'case-drawer-in'
           }`}
         >
@@ -446,7 +447,7 @@ export default function AdminCases() {
 
           <div className="app-scrollbar flex-1 overflow-y-auto px-4 pb-3">
             {detailLoading && (
-              <div className="mt-4 space-y-4 rounded-2xl border border-slate-200/70 bg-white p-5" role="status" aria-label="正在加载详情">
+              <div className="ui-card mt-4 space-y-4 rounded-2xl border border-slate-200/70 bg-white p-5" role="status" aria-label="正在加载详情">
                 <div className="h-7 w-40 animate-pulse rounded bg-slate-100" />
                 <div className="h-3 w-24 animate-pulse rounded bg-slate-100" />
                 <div className="grid grid-cols-2 gap-4">
@@ -464,7 +465,7 @@ export default function AdminCases() {
             {detail && !detailLoading && <>
               <div className="mt-4"><RiskSummaryCard caseId={detail.id} /></div>
               {/* 资料卡 */}
-              <section className="mt-4 rounded-2xl border border-slate-200/70 bg-white p-4 shadow-sm">
+              <section className="ui-card mt-4 rounded-2xl border border-slate-200/70 bg-white p-4 shadow-sm">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h3 className="text-[26px] font-semibold leading-tight text-slate-900">{detail.name || '未填写姓名'}</h3>
                   <RiskBadge level={detail.alertLevel} />
@@ -499,11 +500,11 @@ export default function AdminCases() {
               </section>
 
               {/* AI 个案分析：与「预警研判与处置」共用同一套后端研判与模型开关 */}
-              <section className="mt-4 rounded-2xl border border-slate-200/70 bg-white p-4 shadow-sm">
+              <section className="ai-surface mt-4 rounded-2xl border p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                      <Sparkles className="h-4 w-4 text-primary-600" /> AI 个案分析
+                      <LuminaOrb size={18} state={aiBusy ? 'thinking' : 'idle'} /> AI 个案分析
                     </h3>
                     <p className="mt-1 text-xs leading-5 text-slate-400">
                       基于问卷历史与多模态材料摘要生成，仅供人工复核参考；运行后会保存研判，并可能生成待审核任务草案。

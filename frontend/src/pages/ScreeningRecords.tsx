@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  deletePersonalScreening,
   deletePersonalSupplement,
   getPersonalScreeningHistory,
   saveSupplementNote,
@@ -208,7 +209,9 @@ function RecordEntry({
       onChanged();
     } catch (e) {
       const msg = e instanceof Error ? e.message : '删除失败';
-      setDelMsg(msg.includes('不存在') ? '这条记录已经不存在了，列表已刷新' : msg);
+      // 只有「记录不存在」才提示已刷新；「接口不存在」是后端未更新，必须原样暴露。
+      const gone = msg.includes('记录不存在') || msg.includes('记录已经不存在');
+      setDelMsg(gone ? '这条记录已经不存在了，列表已刷新' : msg);
       onChanged();
     } finally {
       setDeleting(false);
@@ -224,7 +227,7 @@ function RecordEntry({
         aria-hidden="true"
       />
 
-      <article className="group flex min-h-[176px] flex-col rounded-2xl border border-slate-200 bg-white px-4 py-3.5 transition-colors hover:border-slate-300">
+      <article className="ui-card group flex min-h-[176px] flex-col rounded-2xl border border-slate-200 bg-white px-4 py-3.5 transition-colors hover:border-slate-300">
         {/* 顶行：时刻 + 模态 + 等级；右侧操作（悬停显形，保持正文干净） */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -516,18 +519,75 @@ function RecordEntry({
   );
 }
 
-function ScaleRecordEntry({item,at,href}:{item:PersonalScreeningRecord;at:string;href:string}) {
+function ScaleRecordEntry({item,at,href,onChanged}:{item:PersonalScreeningRecord;at:string;href:string;onChanged:()=>void}) {
   const definition = questionnaires.find(q=>q.id===item.questionnaire || q.name===item.questionnaire);
   const legacyPss = definition?.id==='PSS-10' && item.questionnaireVersion!==QUESTIONNAIRE_VERSION;
   const explanation = legacyPss ? '历史量表版本待核对，保留原始总分。' : definition?.scoring(item.score).label;
+  const [confirmDel,setConfirmDel] = useState(false);
+  const [deleting,setDeleting] = useState(false);
+  const [delMsg,setDelMsg] = useState<string|null>(null);
+
+  const doDelete = async () => {
+    setDeleting(true);
+    setDelMsg(null);
+    try {
+      await deletePersonalScreening(item.id);
+      onChanged();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '删除失败';
+      // 只有「记录不存在」才提示已刷新；「接口不存在」是后端未更新，必须原样暴露。
+      const gone = msg.includes('记录不存在') || msg.includes('记录已经不存在');
+      setDelMsg(gone ? '这条记录已经不存在了，列表已刷新' : msg);
+      onChanged();
+    } finally {
+      setDeleting(false);
+      setConfirmDel(false);
+    }
+  };
+
   return <li className="relative">
     <span className="absolute -left-[25px] top-4 h-2 w-2 rounded-full bg-primary-300 ring-4 ring-white" aria-hidden="true" />
-    <article className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5">
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-400">
-        <time>{timeOf(at)}</time>
-        <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-primary-600"><ClipboardList className="h-3 w-3" />量表</span>
-        <span>已完成 · 当次量表结果</span>
+    <article className="ui-card group rounded-2xl border border-slate-200 bg-white px-4 py-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-400">
+          <time>{timeOf(at)}</time>
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-primary-600"><ClipboardList className="h-3 w-3" />量表</span>
+          <span>已完成 · 当次量表结果</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => { setConfirmDel(true); setDelMsg(null); }}
+          title="删除这条记录"
+          aria-label="删除这条记录"
+          className="shrink-0 rounded-md p-1 text-slate-300 opacity-0 transition-opacity hover:bg-danger-50 hover:text-danger-600 focus:opacity-100 group-hover:opacity-100"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
       </div>
+      {confirmDel && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-danger-50 px-3 py-2">
+          <span className="text-[12px] font-medium text-danger-700">删除后这条量表记录会从列表消失，确定？</span>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void doDelete()}
+              disabled={deleting}
+              className="rounded bg-danger-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-danger-700 disabled:opacity-60"
+            >
+              {deleting ? '删除中…' : '确定删除'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDel(false)}
+              disabled={deleting}
+              className="rounded px-2 py-1 text-[11.5px] text-slate-500 hover:bg-white disabled:opacity-50"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+      {delMsg && <p className="mt-1.5 text-[11.5px] text-danger-600">{delMsg}</p>}
       <h4 className="mt-2 text-[15px] font-medium leading-7 text-slate-700">{definition?.name ?? item.questionnaire}</h4>
       <p className="mt-1 text-sm text-slate-600"><strong className="text-xl tabular-nums text-slate-800">{item.score}</strong> / {item.maxScore} 分{explanation && ` · ${explanation}`}</p>
       {item.retrieval?.summary && <p className="mt-2 line-clamp-2 text-[13px] leading-6 text-slate-500">{item.retrieval.summary}</p>}
@@ -712,7 +772,7 @@ export default function ScreeningRecords() {
                 {/* 条目 */}
                 <ul className="space-y-3 border-l border-slate-200 pl-5 sm:pl-6">
                   {group.items.map((item) => item.kind==='scale' && item.scale ? (
-                    <ScaleRecordEntry key={item.id} item={item.scale} at={item.at} href={`/personal/records?${new URLSearchParams({...Object.fromEntries(params),record:item.scale.id})}`} />
+                    <ScaleRecordEntry key={item.id} item={item.scale} at={item.at} onChanged={() => void reload()} href={`/personal/records?${new URLSearchParams({...Object.fromEntries(params),record:item.scale.id})}`} />
                   ) : item.supplement ? (
                     <RecordEntry
                       key={item.id}

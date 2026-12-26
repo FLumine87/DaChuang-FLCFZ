@@ -109,7 +109,7 @@ export function DetailPanel({
     <aside
       ref={ref}
       className={[
-        'flex scroll-mt-24 flex-col rounded-2xl border border-slate-200 bg-white shadow-sm',
+        'ui-card flex scroll-mt-24 flex-col rounded-2xl border border-slate-200 bg-white shadow-sm',
         expand
           ? /* 随内容增高：长文不关在小窗里滚，改由整页滚动 */
             'h-auto'

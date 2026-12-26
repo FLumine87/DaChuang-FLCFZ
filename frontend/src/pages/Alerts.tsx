@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ChevronDown, ChevronRight, Clock, Filter, RotateCcw, ShieldAlert,
@@ -14,13 +14,10 @@ import { MasterDetail, DetailPanel } from '../components/MasterDetail';
 /**
  * 个人端 · 预警中心
  *
- * 评审问题 5：「不点案例的话没人知道右边可以显示文字」。
- * 根因不是“缺空态”，而是空态被网格拉高、垂直居中到了首屏之外，右侧看着就是一整块空白。
- * 现在按邮箱/工单类界面的通行做法处理：
- *   · 首屏默认选中当前筛选下的第一条（筛选变化时同步修正选中项）；
- *   · 右侧详情栏粘顶、限高内滚，列表再长也不会“点完看不到”；
- *   · 未选中（比如用户主动关掉详情、或筛选后没有数据）时，空态贴顶显示，
- *     并明确写出「左侧每一条都能点开」。
+ * 选中规则：
+ *   · 默认不选中任何预警，卡片不带蓝框；用户点击某条后才高亮并展开右侧详情；
+ *   · 从通知跳转带 ?alert= 参数时按指定预警选中；
+ *   · 筛选后当前选中项不在结果里时收起详情，右侧空态提示「选择一条预警查看详情」。
  */
 export default function Alerts() {
   const [params] = useSearchParams();
@@ -31,14 +28,10 @@ export default function Alerts() {
   const [warningEvents, setWarningEvents] = useState<WarningEvent[]>([]);
   const [statusNotice, setStatusNotice] = useState<{ kind: 'busy' | 'ok' | 'error'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
-  /** 用户点了详情栏的 × 之后标记一下，别让“默认选中第一条”立刻又把它选回来 */
-  const userClosed = useRef(false);
-
   useEffect(() => {
     let active = true;
     setLoading(true);
     if (requestedAlert) {
-      userClosed.current = false;
       setFilterLevel('all');
       setFilterStatus('all');
       setSelectedAlert(requestedAlert);
@@ -69,20 +62,13 @@ export default function Alerts() {
   const activeList = useMemo(() => filtered.filter((a) => a.status !== 'resolved'), [filtered]);
   const resolvedList = useMemo(() => filtered.filter((a) => a.status === 'resolved'), [filtered]);
 
-  /* 默认选中第一条：右侧首屏就有内容，“点卡片 → 右侧变化”这层关系才看得见。
-     筛选后如果当前选中的已经不在列表里，就顺延到新列表的第一条。 */
+  /* 默认不自动选中；仅当已选中的预警因筛选不再出现在结果里时清空选择。 */
   useEffect(() => {
-    if (loading) return;
-    if (filtered.length === 0) {
-      if (selectedAlert) setSelectedAlert(null);
-      return;
-    }
-    /* 用户刚点 × 关掉详情：保持关闭，不要马上又默认选中第一条 */
-    if (userClosed.current) return;
+    if (loading || !selectedAlert) return;
     if (!filtered.some((a) => a.id === selectedAlert)) {
-      setSelectedAlert((activeList[0] ?? filtered[0]).id);
+      setSelectedAlert(null);
     }
-  }, [loading, filtered, activeList, selectedAlert]);
+  }, [loading, filtered, selectedAlert]);
 
   const selected = warningEvents.find((a) => a.id === selectedAlert);
 
@@ -125,14 +111,14 @@ export default function Alerts() {
     const isSelected = selectedAlert === alert.id;
     return (
           <button
+            key={alert.id}
             type="button"
             onClick={() => {
-              userClosed.current = false;
               setSelectedAlert(alert.id);
               setStatusNotice(null);
             }}
             aria-pressed={isSelected}
-            className={`group w-full cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-sm transition ${
+            className={`ui-card group w-full cursor-pointer rounded-2xl border bg-white p-4 text-left shadow-sm transition ${
               isSelected
                 ? 'border-primary-500 ring-1 ring-primary-200'
                 : 'border-slate-200 hover:border-primary-300 hover:shadow'
@@ -186,7 +172,6 @@ export default function Alerts() {
             aria-label="按等级筛选"
             value={filterLevel}
             onChange={(e) => {
-              userClosed.current = false;
               setFilterLevel(e.target.value as 'all' | 'red' | 'orange' | 'yellow' | 'green');
             }}
             className={`${filterSelect} pl-9`}
@@ -204,7 +189,6 @@ export default function Alerts() {
             aria-label="按状态筛选"
             value={filterStatus}
             onChange={(e) => {
-              userClosed.current = false;
               setFilterStatus(e.target.value as 'all' | 'new' | 'tracking' | 'resolved');
             }}
             className={`${filterSelect} pl-3.5`}
@@ -274,7 +258,6 @@ export default function Alerts() {
             subtitle={selected ? `${selected.id} · ${selected.createdAt}` : undefined}
             meta={selected ? <AlertBadge level={selected.level} label={reviewTaskLabel(selected)} /> : undefined}
             onClose={() => {
-              userClosed.current = true;
               setSelectedAlert(null);
               setStatusNotice(null);
             }}

@@ -21,9 +21,9 @@ export default function AlertBadge({ level, size = 'md', className = '', label }
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full font-medium ${config.bg} ${config.text} ${sizeClass} ${className}`}
+      className={`ui-badge inline-flex shrink-0 items-center gap-1.5 rounded-full font-medium ${config.bg} ${config.text} ${sizeClass} ${className}`}
     >
-      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
+      <span className={`h-1.5 w-1.5 rounded-full ${config.dot}`} style={{ boxShadow: '0 0 0 2.5px color-mix(in srgb, currentColor 14%, transparent)' }} />
       {label || config.label}
     </span>
   );

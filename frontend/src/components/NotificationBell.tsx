@@ -1,5 +1,5 @@
 import { act, chatLink, reloadCare, useCare } from '../services/care';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePageActive } from '../services/pageActivity';
 import { Bell, X, Sparkles } from 'lucide-react';
@@ -7,10 +7,65 @@ import { Link, useLocation } from 'react-router-dom';
 import { loadNotices, readNotice, type Notice } from '../services/reviewRequestsApi';
 import { USE_MOCK } from '../services/http';
 
+function useAnchorRect(open: boolean, anchorRef: React.RefObject<HTMLElement | null>) {
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const compute = () => {
+      const next = anchor.getBoundingClientRect();
+      setRect((prev) =>
+        prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.height === next.height
+          ? prev
+          : next,
+      );
+    };
+    compute();
+    const frame = anchor.closest('.app-frame');
+    const observer = new ResizeObserver(compute);
+    if (frame) observer.observe(frame);
+    observer.observe(anchor);
+    window.addEventListener('resize', compute);
+    window.addEventListener('scroll', compute, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('scroll', compute, true);
+    };
+  }, [open, anchorRef]);
+  return rect;
+}
+
 export default function NotificationBell() {
   const pageActive = usePageActive();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const rect = useAnchorRect(open && pageActive, trigger);
+  useEffect(() => {
+    if (!open || !pageActive) return;
+    const dismiss = (event: PointerEvent | FocusEvent) => {
+      const target = event.target;
+      if (panel.current && target instanceof Node && !trigger.current?.contains(target) && !panel.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open, pageActive]);
   const care = useCare();
   const [business, setData] = useState<{ unread: number; items: Notice[] } | null>(null);
   const [error, setError] = useState('');
@@ -111,8 +166,10 @@ export default function NotificationBell() {
       <button
         type="button"
         aria-label={data?.unread ? `站内通知，${data.unread} 条未读` : '站内通知'}
+        ref={trigger}
         aria-expanded={open}
-        className="ui-button relative"
+        aria-controls={open ? "notification-list" : undefined}
+        className="bell-button ui-icon-button relative"
         onClick={() => {
           if (!open && care) void reloadCare();
           setOpen(!open);
@@ -126,21 +183,26 @@ export default function NotificationBell() {
       </button>
       {open &&
         pageActive &&
+        rect &&
         createPortal(
           <section
+            id="notification-list"
+            ref={panel}
+            style={{ top: rect.bottom + 8, left: `clamp(1rem, ${rect.left}px, calc(100vw - 21rem))` }}
             aria-label="站内通知列表"
-            className="fixed right-4 top-16 z-[100] max-h-[70vh] w-80 max-w-[90vw] space-y-3 overflow-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setOpen(false);
-            }}
+            className="app-menu fixed z-[100] max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] space-y-3 overflow-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-slate-800">站内通知</h3>
               <button
                 type="button"
                 aria-label="关闭通知"
-                className="grid h-8 w-8 place-items-center rounded-full text-rose-600 hover:bg-rose-50"
-                onClick={() => setOpen(false)}
+                autoFocus
+                className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-600 hover:text-primary-600"
+                onClick={() => {
+                  setOpen(false);
+                  trigger.current?.focus();
+                }}
               >
                 <X size={18} aria-hidden />
               </button>

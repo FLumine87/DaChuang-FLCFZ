@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   FileText, Mic, ImageIcon, Upload, Sparkles, Camera,
   Square, Play, Pause, Trash2, CheckCircle2, AlertCircle, X,
-  ClipboardList, Search, ArrowRight,
+  ClipboardList, Search, ArrowRight, RefreshCw,
 } from 'lucide-react';
 import {
   uploadFile,
@@ -11,6 +11,8 @@ import {
   type CollectionAnalysis,
 } from '../services/mockApi';
 import { requestConsent } from '../services/consent';
+import { saveCollectionMedia } from '../services/collectionMedia';
+import CollectionReport from './CollectionReport';
 import ScreeningWorkspace from './ScreeningWorkspace';
 import Retrieval from './Retrieval';
 import CurrentSafetyNotice from '../components/CurrentSafetyNotice';
@@ -55,10 +57,7 @@ interface AudioEntry {
 
 interface ImageEntry {
   id: string;
-  name: string;
-  url: string;
-  size: string;
-  file?: File;
+  file: File;
 }
 
 function formatTime(seconds: number) {
@@ -67,10 +66,14 @@ function formatTime(seconds: number) {
   return `${m}:${s}`;
 }
 
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+function useObjectUrl(blob: Blob) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return url;
 }
 
 interface CollectionInputProps {
@@ -169,8 +172,9 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
       setElapsed(0);
       setRecordState('recording');
       timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
-    } catch {
-      setError('无法获取麦克风权限，请在浏览器设置中允许麦克风访问。');
+    } catch (err) {
+      const name = (err as DOMException)?.name || '未知错误';
+      setError(`无法获取麦克风权限（${name}），请在浏览器设置中允许麦克风访问后重试。`);
       setRecordState('idle');
     }
   };
@@ -328,10 +332,9 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
                 try {
                   const up = await uploadFile(entry.file);
                   if (sequence !== revision.current) return;
-                  const res = await persistCollection('audio', { filename: up.filename, url: up.url, description: up.analysis });
+                  const report = await saveCollectionMedia('audio', up);
                   if (sequence !== revision.current) return;
-                  if (!res.ok) throw new Error('本次采集保存失败，请重试');
-                  if (res.report) onReport(res.report);
+                  if (report) onReport(report);
                 } catch (e) {
                   console.error('上传音频失败', e);
                   failed.push(entry.name);
@@ -374,6 +377,21 @@ function AudioTab({ onReport, onInputChange }: CollectionInputProps) {
 }
 
 // ─── Image Tab ────────────────────────────────────────────────────────────────
+function ImagePreview({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const url = useObjectUrl(file);
+  return (
+    <div className="relative group rounded-lg overflow-hidden border border-slate-200">
+      <img src={url} alt={file.name} className="w-full h-28 object-cover" />
+      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center">
+        <button onClick={onRemove} aria-label="移除这张图片" className="bg-white rounded-md p-1 cursor-pointer">
+          <X className="w-4 h-4 text-danger-500" />
+        </button>
+      </div>
+      <p className="text-xs text-slate-500 truncate px-2 py-1 bg-white">{file.name}</p>
+    </div>
+  );
+}
+
 function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
   const { revision, invalidate } = useCollectionRevision(onInputChange);
   const [images, setImages] = useState<ImageEntry[]>([]);
@@ -383,6 +401,8 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
   const [dragging, setDragging] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  // 失败后允许原地重试：仅关闭再打开弹窗才能重发请求，容易让人以为按钮失灵。
+  const [cameraAttempt, setCameraAttempt] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -393,16 +413,8 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
     if (!list.length) return;
     invalidate();
     setSubmitted(false);
-    setImages((prev) => [
-      ...prev,
-      ...list.map((file) => ({
-        id: Date.now().toString() + Math.random(),
-        name: file.name,
-        url: URL.createObjectURL(file),
-        size: formatBytes(file.size),
-        file,
-      })),
-    ]);
+    const entries = list.map(file => ({ id: Date.now().toString() + Math.random(), file }));
+    setImages(prev => [...prev, ...entries]);
   }, [invalidate]);
 
   useEffect(() => {
@@ -425,15 +437,18 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
         videoRef.current.srcObject = stream;
         void videoRef.current.play();
       })
-      .catch(() => {
-        if (!cancelled) setCameraError('无法访问摄像头（授权被拒绝或没有可用设备），可改用选择文件。');
+      .catch((err: DOMException) => {
+        if (!cancelled) {
+          const name = err?.name || '未知错误';
+          setCameraError(`无法访问摄像头（${name}），可改用选择文件或点击重试。`);
+        }
       });
     return () => {
       cancelled = true;
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     };
-  }, [cameraOpen]);
+  }, [cameraOpen, cameraAttempt]);
 
   useEffect(() => {
     if (!cameraOpen) return;
@@ -537,19 +552,7 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
             ) : (
               <div className="grid grid-cols-2 gap-3 overflow-y-auto max-h-72">
                 {images.map((img) => (
-                  <div key={img.id} className="relative group rounded-lg overflow-hidden border border-slate-200">
-                    <img src={img.url} alt={img.name} className="w-full h-28 object-cover" />
-                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center">
-                      <button
-                        onClick={() => remove(img.id)}
-                        aria-label="移除这张图片"
-                        className="bg-white rounded-md p-1 cursor-pointer"
-                      >
-                        <X className="w-4 h-4 text-danger-500" />
-                      </button>
-                    </div>
-                    <p className="text-xs text-slate-500 truncate px-2 py-1 bg-white">{img.name}</p>
-                  </div>
+                  <ImagePreview key={img.id} file={img.file} onRemove={() => remove(img.id)} />
                 ))}
               </div>
             )}
@@ -563,17 +566,15 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
                   if (!agreed || sequence !== revision.current) return;
                   const failed: string[] = [];
                   for (const img of images) {
-                    if (!img.file) continue;
                     try {
                       const up = await uploadFile(img.file);
                       if (sequence !== revision.current) return;
-                      const res = await persistCollection('image', { filename: up.filename, url: up.url, description: up.analysis });
+                      const report = await saveCollectionMedia('image', up);
                       if (sequence !== revision.current) return;
-                      if (!res.ok) throw new Error('本次采集保存失败，请重试');
-                      if (res.report) onReport(res.report);
+                      if (report) onReport(report);
                     } catch (e) {
                       console.error('上传图像失败', e);
-                      failed.push(img.name);
+                      failed.push(img.file.name);
                     }
                   }
                   // 同上：只有真正全部成功才报成功，避免"哈希编码完成"的误报
@@ -614,7 +615,7 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
         aria-modal="true"
         aria-label="拍照采集"
       >
-        <div className="w-full max-w-lg rounded-2xl bg-white p-4 shadow-xl">
+        <div className="ui-modal-card w-full max-w-lg rounded-2xl bg-white p-4 shadow-xl">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="font-semibold text-slate-800">拍照</h3>
             <button
@@ -650,6 +651,15 @@ function ImageTab({ onReport, onInputChange }: CollectionInputProps) {
             >
               <Camera className="h-4 w-4" /> 拍摄
             </button>
+            {cameraError && (
+              <button
+                type="button"
+                onClick={() => { setCameraError(''); setCameraAttempt((n) => n + 1); }}
+                className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-600 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" /> 重试
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -778,13 +788,12 @@ function CollectionSession({ kind }: { kind: 'text' | 'audio' | 'image' }) {
   const receiveReport = useCallback((value: CollectionAnalysis) => {
     if (value.modality === kind) setReport(value);
   }, [kind]);
-  const Input = kind === 'text' ? TextTab : kind === 'audio' ? AudioTab : ImageTab;
+  const inputProps = { onReport: receiveReport, onInputChange: clearReport };
   return <div className="space-y-6">
-    <Input onReport={receiveReport} onInputChange={clearReport} />
-    {report && <section aria-label="本次采集分析结果" className="space-y-3">
-      <p className="text-sm font-medium text-primary-600">本次采集分析结果</p>
-      <Retrieval key={report.supplementId} collectionReport={report} />
-    </section>}
+    {kind === 'text' && <TextTab {...inputProps} />}
+    {kind === 'image' && <ImageTab {...inputProps} />}
+    {kind === 'audio' && <AudioTab {...inputProps} />}
+    {report && <CollectionReport report={report} />}
   </div>;
 }
 
@@ -835,21 +844,15 @@ export default function DataCollection() {
         </p>
       </div>
 
-      {/* Tabs */}
-      {/* 分段控件用**控件圆角**（rounded-xl = 12px），不用卡片那套 24px。
-         24px 圆角套在 44px 高的条上会变成药丸形，和里面的按钮叠在一起
-         整块都像药丸；改用控件圆角之后是规规矩矩的长方形，与项目里
-         .ui-button（--control-radius）一致。 */}
-      {/* 右侧缩进一点：这条分段控件是 w-fit 的窄条，和上面整宽的卡片同为
-          左对齐时会贴着同一个左边界，看着"杵在最左边"。缩进一档之后
-          它读起来更像上面那张卡片的附属操作条，不再抢左边界。 */}
-      <div className="ml-2 flex w-fit max-w-full flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5 shadow-[0_1px_2px_rgba(16,24,40,0.05)]">
+      {/* Tabs：分段切换条，样式对齐参考项目 .segments 风格 */}
+      <div className="segments modality-switch" role="group" aria-label="筛查方式">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              aria-pressed={isActive}
               onClick={() => selectTab(tab.id)}
               className={`flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors cursor-pointer ${
                 isActive ? 'bg-primary-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
@@ -863,7 +866,9 @@ export default function DataCollection() {
       </div>
 
       {(['text', 'audio', 'image'] as const).map((kind) => (
-        <RetainedView key={kind} active={activeTab === kind}><CollectionSession kind={kind} /></RetainedView>
+        <RetainedView key={kind} active={activeTab === kind}>
+          <CollectionSession kind={kind} />
+        </RetainedView>
       ))}
       <RetainedView active={activeTab === 'scale'}><ScreeningWorkspace /></RetainedView>
       {/* 检索分析：与采集同页。Retrieval 的根元素是 space-y-6 的普通容器，

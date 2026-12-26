@@ -38,6 +38,7 @@ import { getCurrentSession } from "../auth/session";
 import { USE_MOCK, clearToken } from "../services/http";
 import ActionPlanCard from "../components/ActionPlanCard";
 import RiskSummaryCard from "../components/RiskSummaryCard";
+import LuminaOrb from "../components/LuminaOrb";
 
 /* ------------------------------------------------------------------ 小工具 */
 
@@ -451,14 +452,7 @@ export default function Dashboard() {
           {homeOverview}
         </p>
       </header>
-        {/* 两个动作：从「今日行动计划」卡里拿出来，放到标题灰字下面 */}
-        {/* 手机端**不换行**、两张卡等宽等高；lg 以上恢复原来的"按内容宽度 + 可换行"。
-            原来只有 flex-wrap：390px 下可用宽度 342px，而两张卡的自然宽度是
-            168（min-w-[168px]）+ 12（gap）+ 242 = 422px，必然换行，
-            于是第一张窄、第二张宽，左边缘对不上（用户截图反馈"这两个没有对齐很奇怪"）。
-            手机端改成 flex-nowrap + 子项 flex-1 basis-0：两张各占一半、天然对齐；
-            min-w-[168px] 在手机上会让 flex-1 失效（不能收缩到 168 以下），
-            所以把它限制到 lg 以上（见 ActionStack）。 */}
+        {/* 首页动作入口：记录一下现在（「评估心理状态」入口已按需求移除） */}
         <div
           className="flex flex-nowrap items-stretch lg:flex-wrap lg:items-center"
           style={{
@@ -474,22 +468,6 @@ export default function Dashboard() {
             primary
             title="记录一下现在"
             meta={view.last ? `${view.last.date} 记过一次` : "今天还没有记录"}
-          />
-          <ActionStack
-            padY={tune.btnPad}
-            to={
-              view.pendingDraft
-                ? `/personal/first/questionnaire?scale=${encodeURIComponent(view.pendingDraft.scaleId)}`
-                : "/personal/screening?tab=scale"
-            }
-            title={view.pendingDraft ? "继续上次作答" : "评估心理状态"}
-            meta={
-              view.pendingDraft
-                ? `${view.pendingDraft.name} · 已答 ${view.pendingDraft.answered}/${view.pendingDraft.total} 题`
-                : view.last
-                  ? `上次评估 ${view.last.date} · 建议每 2 周一次`
-                  : "还没做过评估 · 约 3 分钟"
-            }
           />
         </div>
 
@@ -521,7 +499,7 @@ export default function Dashboard() {
 
       {/* ============ ① 近期的检测结果（取最近一条记录，新用户就是刚做的那次）：内部分三栏，压到与下面一排同高 ============ */}
       <section className="ui-card p-5 sm:p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-3">
           <div>
             <h2 className="text-[20px] font-semibold text-slate-900">近期的检测结果</h2>
             <p className="mt-1 text-[13px] text-slate-500">
@@ -534,12 +512,13 @@ export default function Dashboard() {
 
         {view.input ? (
           <>
+            {/* 行高只由左栏与中栏的自然内容决定，保证左两栏完整展示、绝不滚动；右栏绝对定位内滚不参与撑高 */}
             <div className="mt-5 grid gap-6 border-t border-slate-100 pt-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-8">
               {/* 栏一：近30天综合风险，替代单次量表分数展示。 */}
               <div className="min-w-0"><RiskSummaryCard presentation="column" /></div>
 
               {/* 栏二：检索 */}
-              <div className="lg:border-l lg:border-slate-100 lg:pl-8">
+              <div className="min-w-0 lg:border-l lg:border-slate-100 lg:pl-8">
                 <p className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-700">
                   最近一次输入
                 </p>
@@ -633,10 +612,12 @@ export default function Dashboard() {
                 )}
               </div>
 
-              <div className="lg:border-l lg:border-slate-100 lg:pl-8">
-                <p className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-700">
+              <div className="relative min-w-0">
+                <div className="app-scrollbar lg:absolute lg:inset-0 lg:overflow-y-auto lg:border-l lg:border-slate-100 lg:pl-8 lg:pr-2">
+                <p className="flex items-center gap-2 text-[15px] font-semibold text-slate-700">
+                  <LuminaOrb size={18} state={analysis?.status === "pending" ? "thinking" : "idle"} />
                   RAG 给出的解释与建议
-                  {analysis?.status === "ready" && <span className="rounded bg-primary-50 px-1.5 text-xs text-primary-700">AI 生成</span>}
+                  {analysis?.status === "ready" && <span className="ai-badge">AI 生成</span>}
                   {USE_MOCK && live?.report && <span className="rounded bg-slate-100 px-1.5 text-xs text-slate-600">演示</span>}
                 </p>
                 {analysis?.status === "ready" && analysis.report ? (
@@ -670,10 +651,11 @@ export default function Dashboard() {
                   className="ui-button ui-button-secondary mt-3" onClick={() => void generateHomeReport()}>
                   重试生成
                 </button>}
+                </div>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
+            <div className="mt-5 flex shrink-0 flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
                 {/* 两个入口与卡内三栏一一对应：
                     「检索到了什么 / RAG 解释与建议」→ 检索与分析；
                     「近期综合风险」→ 左栏展开维度与依据；单次量表分数仍可在本次报告中查看 */}
@@ -705,7 +687,7 @@ export default function Dashboard() {
               <div className="min-w-0"><RiskSummaryCard presentation="column" /></div>
               <div className="min-w-0 lg:border-l lg:border-slate-100 lg:pl-8">
             <p className="text-[14px] text-slate-500">
-              还没有检测记录 —— 从下面「评估心理状态」开始，大约 3 分钟。
+              还没有检测记录 —— 从上方「记录一下现在」开始，大约 3 分钟。
             </p>
               </div>
             </div>
@@ -830,7 +812,7 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 px-5 py-3.5 text-[12.5px] text-slate-600">
+      <div className="ui-card flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-3.5 text-[12.5px] text-slate-600">
         <span className="font-semibold text-slate-800">需要人聊聊？</span>
         <span>
           心理援助热线 <b className="tabular-nums text-slate-800">12356</b>（24 小时）
@@ -875,7 +857,7 @@ function ActionStack({
          建议每 2 周一次"会把卡片顶宽，两张就不等宽了。
          lg 以上回到 min-w-[168px] + 不伸缩，保持桌面上"按内容宽度"的原样。
          content-start 让标题和状态从顶部排，两卡等高时文字不会被拉伸开。 */
-      className={`grid min-w-0 flex-1 basis-0 content-start gap-0 rounded-lg px-4 transition-colors lg:flex-none lg:basis-auto lg:min-w-[168px] ${
+      className={`group grid min-w-0 flex-1 basis-0 content-start gap-0.5 rounded-xl px-4 transition-all lg:flex-none lg:basis-auto lg:min-w-[168px] ${
         primary ? "ui-button-primary" : "ui-button"
       }`}
     >

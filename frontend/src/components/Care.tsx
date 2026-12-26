@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import LuminaOrb from './LuminaOrb';
 import { CalendarClock, MessageCircleHeart } from 'lucide-react';
 import {
   act,
@@ -18,9 +19,9 @@ import { stewardApi, useSteward } from '../services/steward';
 import { request } from '../services/http';
 
 export const btn =
-  'rounded-xl border border-slate-200 px-3 py-2 text-sm hover:bg-primary-50 disabled:opacity-50';
+  'btn-glaze rounded-xl border border-slate-200 px-3 py-2 text-sm hover:bg-primary-50 disabled:opacity-50';
 export const field = 'min-w-0 w-full rounded-xl border border-slate-200 bg-white p-2 text-sm text-slate-800';
-const primary = 'rounded-xl bg-primary-600 px-3 py-2 text-sm text-white disabled:opacity-50';
+const primary = 'inline-flex items-center justify-center rounded-xl bg-primary-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50';
 function suggestedTime(p: Preferences, after?: number) {
   const now = new Date();
   const date = new Date(Math.max(Date.now(), (after ?? 0) * 1000));
@@ -280,10 +281,13 @@ export function CareCard({
       ? ['想和你聊聊这件事', '我还没想好怎么说']
       : ['现在方便，开始吧', '我想晚一点再聊'];
   return (
-    <div ref={ref} className="ui-card mt-4 space-y-2 border border-primary-100 p-4 text-sm text-slate-700">
-      <div className="flex items-center gap-2 font-semibold text-primary-600">
-        <MessageCircleHeart size={18} />
-        {item.topic}
+    <div ref={ref} className="ui-card ai-surface mt-4 space-y-2.5 border p-4 text-sm text-slate-700">
+      <div className="flex items-center gap-2.5 font-semibold text-primary-700">
+        <span className="grid h-7 w-7 place-items-center rounded-lg border border-primary-100 bg-white/90 text-primary-600 shadow-sm">
+          <MessageCircleHeart size={15} />
+        </span>
+        <span>{item.topic}</span>
+        <LuminaOrb size={16} className="ml-auto" />
       </div>
       <p className="break-words leading-6">{item.title}</p>
 
