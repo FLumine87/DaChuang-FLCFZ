@@ -1067,8 +1067,11 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                     "pairing_type": _pt}
 
         # 全局兜底模型（窗口模型缺失时使用）
-        sample_ids = (rec_ids if len(rec_ids) <= self._train_cap
-                      else _train_pick(rec_ids, self._train_cap))
+        # 训练池先去掉留出记录（HASHING_HOLDOUT_RATIO>0 时启用，默认 0 不留出）。
+        from .holdout import training_pool
+        pool_ids = training_pool(rec_ids)
+        sample_ids = (pool_ids if len(pool_ids) <= self._train_cap
+                      else _train_pick(pool_ids, self._train_cap))
         train_records = [r for r in (_train_record(rid) for rid in sample_ids) if r]
         if not self._train(train_records):
             return False
@@ -1080,6 +1083,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             per_window.setdefault(int(w or 0), []).append(rid)
         cap = int(getattr(settings, "HASHING_WINDOW_TRAIN_MAX", 150))
         for w, ids in sorted(per_window.items()):
+            ids = training_pool(ids)
             pick = ids if len(ids) <= cap else _train_pick(ids, cap)
             recs = [r for r in (_train_record(rid) for rid in pick) if r]
             if len(recs) >= 8:
@@ -1476,6 +1480,58 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         }
         return items, info
 
+    def _estimate_query_topics(self, hits: List[Dict]) -> set:
+        """语音/图像查询的主题估计：用码空间里最近的几条邻居的标签投票。
+
+        文本查询可以靠关键词直接判断情绪主题并据此重排；语音、图像查询没有
+        这一步。这里用「查询码的近邻标签」代替关键词：若最近的 N 条命中里
+        有足够比例带同一个主题，就认为查询是这个主题。
+
+        只在占比达到 HASHING_TOPIC_ROUTE_MIN_SHARE 时才返回主题，否则返回空集
+        （放弃路由，保持哈希原始顺序），避免拿不准时把结果带偏。
+        """
+        n = max(1, int(getattr(settings, "HASHING_TOPIC_ROUTE_NEIGHBORS", 10)))
+        min_share = float(getattr(settings, "HASHING_TOPIC_ROUTE_MIN_SHARE", 0.4))
+        nearest = sorted(hits, key=lambda h: -(float(h.get("similarity") or 0.0)))[:n]
+        votes: Dict[str, float] = {}
+        total = 0.0
+        for h in nearest:
+            tags = set(h.get("tags") or [])
+            if not tags:
+                continue
+            w = max(0.0, float(h.get("similarity") or 0.0))
+            for t in tags:
+                votes[t] = votes.get(t, 0.0) + w / len(tags)
+            total += w
+        if not votes or total <= 0:
+            return set()
+        tag, weight = max(votes.items(), key=lambda kv: kv[1])
+        return {tag} if weight / total >= min_share else set()
+
+    def _emotion2vec_query_topics(self, modality: str, media_path: Optional[str]) -> set:
+        """语音查询的主题估计（emotion2vec 版）：用模型的情绪分类结果当查询主题。
+
+        HASHING_TOPIC_ROUTE_SOURCE=emotion2vec 时启用。模型不可用、非语音查询、
+        或最高类别概率低于阈值时返回空集，调用方退回「近邻标签投票」。
+        """
+        if modality != "audio" or not media_path:
+            return set()
+        try:
+            from .speech_encoder import get_encoder
+            from .theme_taxonomy import EMOTION2VEC_TO_THEMES
+            enc = get_encoder()
+            if enc is None or not getattr(enc, "available", False):
+                return set()
+            probs = enc.emotion_probs(media_path)
+        except Exception:
+            return set()
+        if not probs:
+            return set()
+        label, p = max(probs.items(), key=lambda kv: kv[1])
+        if p < float(getattr(settings, "HASHING_TOPIC_ROUTE_MIN_SHARE", 0.4)):
+            return set()
+        return set(EMOTION2VEC_TO_THEMES.get(label, ()))
+
     def _interleave_scored(self, items: List[Dict], top_k: int) -> List[Dict]:
         """按模态轮转交错（保持各模态内部按融合分降序）。"""
         buckets: Dict[str, List[Dict]] = {}
@@ -1505,6 +1561,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         self, query: str, modality: str = "text", top_k: int = 5,
         modality_filter: Optional[str] = None, exclude_ids: Optional[List[str]] = None,
         media_path: Optional[str] = None, viewer: Optional[Dict] = None,
+        theme_rerank: bool = True,
     ) -> Tuple[List[Dict], Dict]:
         """检索并返回 (结果列表, 检索过程信息)。
 
@@ -1512,12 +1569,15 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         `query` 仍是该次查询的文字描述（用于抽取主题、展示"为什么相似"）。
         viewer 为调用者身份 {"user_id": int, "role": "admin"|"user"}：
         传 None 表示内部调用 / 评测，不做可见性过滤。
+        theme_rerank=False 时关闭「文本查询按情绪关键词把同主题记录提前」的
+        查询侧重排，只返回哈希召回的原始顺序 —— 评测纯哈希检索精度时用。
+        默认 True，线上行为与以前一致。
         """
         await self._ensure_initialized()
         with self._train_lock:
-            return self._search_index(query, modality, top_k, modality_filter, exclude_ids, media_path, viewer)
+            return self._search_index(query, modality, top_k, modality_filter, exclude_ids, media_path, viewer, theme_rerank)
 
-    def _search_index(self, query, modality, top_k, modality_filter, exclude_ids, media_path, viewer):
+    def _search_index(self, query, modality, top_k, modality_filter, exclude_ids, media_path, viewer, theme_rerank=True):
         allowed = self._allowed_ids(viewer)
         feat = self._extract_query_features(query, modality, media_path)
         projected = self._to_primary_channel(feat)
@@ -1531,11 +1591,15 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         # 仅文字查询的情绪主题参与重排，排除媒体文件名。
         strong_groups, weak_groups = (
             F.emotion_target_groups(query)
-            if modality == "text" and not media_path and isinstance(query, str)
+            if theme_rerank and modality == "text" and not media_path and isinstance(query, str)
             else ([], [])
         )
         rerank = bool(strong_groups or weak_groups)
-        pool_k = max(top_k * 6, 30) if rerank else top_k
+        # 语音/图像查询的主题路由（HASHING_TOPIC_ROUTE，默认关）：查询没有可用关键词时，
+        # 用码空间近邻的标签估计主题，再把同主题的候选提到前面。候选池同样要放大。
+        routing = bool(theme_rerank and not rerank and media_path
+                       and getattr(settings, "HASHING_TOPIC_ROUTE", False))
+        pool_k = max(top_k * 6, 30) if (rerank or routing) else top_k
 
         if self.window_bank.models:
             # 多窗口路径：每个时间窗用各自的模型编码查询，按表权重融合排序
@@ -1621,6 +1685,21 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             ranked = list(unique.values())
             ordered = self._interleave_scored(ranked, top_k) if balance else ranked[:top_k]
             hits = [item["hit"] for item in ordered]
+        route_tags: set = set()
+        if routing:
+            if str(getattr(settings, "HASHING_TOPIC_ROUTE_SOURCE", "neighbors")).lower() == "emotion2vec":
+                route_tags = self._emotion2vec_query_topics(modality, media_path)
+            if not route_tags:
+                route_tags = self._estimate_query_topics(hits)
+            if route_tags:
+                ranked = []
+                for hit in hits:
+                    match = bool(route_tags & set(hit.get("tags") or []))
+                    ranked.append({"uid": hit["id"], "rank": (2.0 if match else 0.0) + hit["similarity"],
+                                   "hit": hit})
+                ranked.sort(key=lambda item: -item["rank"])
+                ordered = self._interleave_scored(ranked, top_k) if balance else ranked[:top_k]
+                hits = [item["hit"] for item in ordered]
         if modality in ("audio", "image") and modality_filter in (None, modality) and feat.get(modality):
             # 媒体可先用原始特征做同模态比对，等该时间窗有可用投影后再参与哈希召回。
             fallback = self._unencoded_media_hits(feat[modality], modality, allowed, exclude_ids, top_k, q_themes)
@@ -1631,6 +1710,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             "query_themes": q_themes,
             "query_modality": modality,
             "query_media": bool(media_path),
+            "theme_rerank": rerank,
+            "topic_route": sorted(route_tags),
             "modality_filter": modality_filter,
             "data_source": self._source,
             "dataset": self._corpus_meta.get("dataset_name") or "",
