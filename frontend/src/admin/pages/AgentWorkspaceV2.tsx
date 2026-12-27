@@ -9,6 +9,7 @@ import { analyseCase, loadCase, loadWorkspace, saveTask, startRun, type CaseDeta
 import { USE_MOCK } from '../../services/http';
 import { riskLabels } from '../../services/riskSummary';
 import RiskSummaryCard from '../../components/RiskSummaryCard';
+import LuminaOrb from '../../components/LuminaOrb';
 import OfflineBackendNotice from '../components/OfflineBackendNotice';
 import AdminAlerts from './AdminAlerts';
 import './agent-workspace.css';
@@ -200,13 +201,13 @@ export default function AgentWorkspaceV2() {
 
   return <div className="aw">
     {showWorkflow && <>
-    <div className="aw-heading"><span className="aw-mode"><span />{workspace?.model_available ? 'AI 辅助研判' : '规则研判'}</span></div>
+    <div className="aw-heading"><span className="aw-mode">{workspace?.model_available ? <><LuminaOrb size={15} />AI 辅助研判</> : <><span />规则研判</>}</span></div>
     <div className="aw-toolbar">
       <label>观察窗口<select disabled={busy} value={days} onChange={e => setDays(Number(e.target.value))}><option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option></select></label>
       <label>院系范围<select disabled={busy} value={department} onChange={e => setDepartment(e.target.value)}><option value="all">全部院系</option>{(workspace?.departments || []).map(d => <option key={d}>{d}</option>)}</select></label>
       <button className="aw-primary" disabled={busy || loading} onClick={() => void analyse()}>{busy ? <Loader2 className="aw-spin" size={16} /> : <Play size={16} />} {busy ? '正在运行工具与生成任务…' : '启动群体研判'}</button>
     </div>
-    <p className="aw-source">业务空间：仅分析已完成筛查。缺少案例关联的记录按独立筛查计数，不自动匹配姓名。</p>
+    <p className="aw-source">业务空间：量表与多模态证据按对象整理；缺少案例关联的记录按独立对象计数，不自动匹配姓名。</p>
     {error && <div className="aw-error" role="alert">{error}<button onClick={() => window.location.reload()}>重新加载</button></div>}
     </>}
     {notice && <div className="aw-notice" role="status"><Check size={15} />{notice}</div>}
@@ -221,11 +222,12 @@ export default function AgentWorkspaceV2() {
     {showWorkflow && (loading ? <div className="aw-empty"><Loader2 className="aw-spin" />正在读取工作台…</div> : <>
       {tab === 'overview' && (run ? <>
         <div className="aw-summary-grid">
-          <section className="aw-report"><div className="aw-section-title"><span className="aw-icon"><Activity size={18} /></span><h3>本次群体观察</h3><span className="aw-tag">已保存</span></div>
+          <section className="aw-report"><div className="aw-section-title"><span className="aw-icon"><Activity size={18} /></span><h3>本次群体观察</h3><span className="aw-tag">历史快照</span></div>
             <p className="aw-conclusion">{run.summary}</p>
-            <div className="aw-metrics"><div><strong>{run.total}</strong><span>分析对象</span></div><div><strong>{run.records}</strong><span>完成筛查</span></div><div><strong className="aw-red">{run.priority_count}</strong><span>待关注对象</span></div><div><strong>{pending}</strong><span>待审核任务</span></div></div>
+            <div className="aw-metrics"><div><strong>{run.total}</strong><span>分析对象</span></div><div><strong>{run.records}</strong><span>分析输入</span></div><div><strong className="aw-red">{run.priority_count}</strong><span>待关注对象</span></div><div><strong>{pending}</strong><span>待审核任务</span></div></div>
             <p className="aw-footnote">报告范围：{run.department === 'all' ? '全部院系' : run.department} / {run.days} 天 · 待审核任务为整个数据空间统计</p>
-            {run.total === 0 && <p className="aw-footnote">当前窗口没有已完成筛查{workspace?.latest_screening_date ? `（最近一条：${workspace.latest_screening_date.slice(0, 10)}）` : ''}，可放宽观察窗口后重试。</p>}
+            <p className="aw-footnote">历史快照不随新记录自动变化；当前数据源可用对象：{workspace?.available_subjects ?? 0}。重新运行后生成新快照。</p>
+            {run.total === 0 && <p className="aw-footnote">本次运行窗口没有分析输入{workspace?.latest_screening_date ? `（最近一条：${workspace.latest_screening_date.slice(0, 10)}）` : ''}，可放宽观察窗口后重试。</p>}
           </section>
           <section className="aw-distribution"><h3>预警分布</h3><p>依据已记录预警等级</p>
             {Object.keys(levels).map(level => <div className="aw-bar-row" key={level}><span><i className={`aw-dot ${level}`} />{levels[level]}</span><div className="aw-bar-track"><div className={level} style={{ width: `${(run.distribution[level] || 0) / Math.max(1, run.total) * 100}%` }} /></div><b>{run.distribution[level] || 0}</b></div>)}
@@ -238,7 +240,7 @@ export default function AgentWorkspaceV2() {
             <AiBadge status={!aiReport && groupReport ? 'rules' : run.ai_summary?.status} />
           </div>
           {groupReport ? <>
-            {aiReport && <p className="aw-ai-meta">本次运行覆盖 {run.total} 位对象、{run.records} 条已完成筛查。报告生成于 {date(run.ai_summary?.generated_at || run.created_at)}。</p>}
+            {aiReport && <p className="aw-ai-meta">本次运行覆盖 {run.total} 位对象、{run.records} 条分析输入。报告生成于 {date(run.ai_summary?.generated_at || run.created_at)}。</p>}
             <h4 className="aw-ai-subtitle">总体观察</h4>
             <p className="aw-ai-overview">{groupReport.overview}</p>
             {screeningProfile && <>

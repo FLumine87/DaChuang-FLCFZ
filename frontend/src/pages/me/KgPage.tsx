@@ -173,7 +173,7 @@ export default function KgPage({ stewardGraph = false }: { stewardGraph?: boolea
         : await api.getGraph(userId);
       setServerNodes(Math.max(0, (server.nodes ?? []).length - 1));
       setData(stewardGraph ? server : mergeGraphs(server, local));
-      if (stewardGraph) { setGraphConnected(Boolean(server.neo4j_connected)); setServerNotice('来自您的心理档案，可查看记录、记忆、近期观察与建议之间的依据关联。'); return; }
+      if (stewardGraph) { setGraphConnected(Boolean(server.neo4j_connected)); return; }
       /* 说明文案只按**真实连接状态**给：连上了就什么都不说；
          确实没连上才提示一句人话，且不含任何后端原始响应体。 */
       setGraphConnected(Boolean(server.neo4j_connected));

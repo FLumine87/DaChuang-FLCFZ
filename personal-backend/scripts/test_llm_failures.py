@@ -1,6 +1,7 @@
 """Verify request failures without using any model credentials or network."""
 from pathlib import Path
 import sys
+import json
 import unittest
 from unittest.mock import patch
 import httpx
@@ -52,6 +53,37 @@ class ModelFailureTests(unittest.TestCase):
 
     def test_content_parts_are_supported(self):
         self.assertEqual(self.call(lambda req:httpx.Response(200,json={'choices':[{'message':{'content':[{'type':'text','text':'OK'}]},'finish_reason':'stop'}]})),'OK')
+
+    def test_non_streaming_streaming_and_extraction_use_fast_mode(self):
+        bodies = []
+        def handler(req):
+            body = json.loads(req.content)
+            bodies.append(body)
+            if body.get("stream"):
+                return httpx.Response(200, text="data: [DONE]\n\n")
+            return httpx.Response(200, json={"choices":[{"message":{"content":"[]"}}]})
+
+        client = httpx.Client
+        with patch.object(llm.settings, "llm_base_url", "https://maas-api.cn-huabei-1.xf-yun.com/v1"), \
+             patch.object(llm.settings, "llm_api_key", "test"), \
+             patch.object(llm.settings, "enable_mock_engines", False), \
+             patch.object(llm.httpx, "Client", side_effect=lambda **kw: client(
+                 transport=httpx.MockTransport(handler), trust_env=False, **kw)):
+            llm.chat("test", "input")
+            list(llm.stream_chat_messages([{"role":"user","content":"test"}]))
+            llm.extract_triples("test")
+        self.assertEqual(len(bodies), 3)
+        for body in bodies:
+            self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(llm.request_options("https://dashscope.aliyuncs.com/v1", "qwen-plus"),
+                         {"enable_thinking": False})
+        self.assertEqual(llm.request_options("https://example.com/v1", "custom"), {})
+
+    def test_structured_output_uses_gateway_options(self):
+        with patch.object(llm.settings,'llm_base_url','https://maas-api.cn-huabei-1.xf-yun.com/v1'):
+            self.assertEqual(llm.structured_output_extra_body(),{'thinking':{'type':'disabled'}})
+        with patch.object(llm.settings,'llm_base_url','https://api.openai.com/v1'):
+            self.assertIsNone(llm.structured_output_extra_body())
 
 
 if __name__=='__main__':unittest.main()

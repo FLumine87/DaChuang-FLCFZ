@@ -85,6 +85,9 @@ export async function logout() {
      避免同一标签页换账号后还读得到上一个人的中途作答。 */
   const username = getCurrentSession()?.username;
   try {
+    if (getCurrentSession()?.role === 'user' && 'serviceWorker' in navigator) {
+      await import('../services/care').then(m=>m.disablePush()).catch(()=>{});
+    }
     await apiLogout();
   } finally {
     clearDraft(username);

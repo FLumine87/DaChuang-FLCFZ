@@ -3,9 +3,6 @@ import { request, USE_MOCK } from './http';
 import {
   alertRecords as sampleAlerts,
   caseRecords as sampleCases,
-  trendData as sampleTrend,
-  alertDistribution as sampleDistribution,
-  screeningRecords as sampleScreenings,
   type AlertRecord,
   type CaseRecord,
 } from '../admin/data/adminMockData';
@@ -32,13 +29,14 @@ export async function listAdminSupplements(filters: {
   return request.get<Page<AdminSupplement>>(`/api/admin/supplements?${params(filters)}`);
 }
 
-/** 采集接口固定 50 条一页；翻完所有页，供需要完整列表的页面使用。 */
+/** 按服务端 total 翻完所有页，供筛查、检索等需要完整列表的页面使用。 */
 export async function listAllAdminSupplements(): Promise<AdminSupplement[]> {
-  const items: AdminSupplement[] = [];
-  for (let page = 1; page <= 50; page += 1) {
+  const first = await listAdminSupplements({ page: 1 });
+  const items = [...first.items];
+  const pageCount = Math.ceil(first.total / first.pageSize);
+  for (let page = 2; page <= pageCount; page += 1) {
     const data = await listAdminSupplements({ page });
     items.push(...data.items);
-    if (data.items.length === 0 || items.length >= data.total) break;
   }
   return items;
 }
@@ -142,26 +140,6 @@ function params(values: Record<string, string | number | undefined>) {
   return query.toString();
 }
 
-export async function getAdminDashboard(): Promise<AdminDashboardData> {
-  if (USE_MOCK) {
-    return {
-      stats: {
-        totalScreenings: sampleScreenings.length,
-        monthlyScreenings: sampleScreenings.length,
-        openAlerts: demoAlerts.filter((a) => a.status === 'pending' || a.status === 'processing').length,
-        completionRate: sampleScreenings.length
-          ? Math.round(sampleScreenings.filter((s) => s.status === 'completed').length / sampleScreenings.length * 100)
-          : 0,
-        seedRecords: sampleScreenings.length,
-      },
-      trendData: sampleTrend,
-      alertDistribution: sampleDistribution,
-      alertRecords: demoAlerts,
-    };
-  }
-  return request.get<AdminDashboardData>('/api/admin/dashboard');
-}
-
 export async function listAdminAlerts(filters: {
   keyword?: string; level?: string; status?: string; track?: string; page?: number; pageSize?: number;
 }): Promise<Page<AlertRecord>> {
@@ -181,6 +159,20 @@ export async function listAdminAlerts(filters: {
     keyword: filters.keyword, level: filters.level, status: filters.status, track: filters.track,
     page: filters.page, page_size: pageSize,
   })}`);
+}
+
+/** 首页和研判需要全量状态统计，不能用第一页 items 代替所有预警。 */
+export async function listAllAdminAlerts(filters: {
+  keyword?: string; level?: string; status?: string; track?: string;
+} = {}): Promise<AlertRecord[]> {
+  const first = await listAdminAlerts({ ...filters, page: 1, pageSize: 100 });
+  const items = [...first.items];
+  const pageCount = Math.ceil(first.total / first.pageSize);
+  for (let page = 2; page <= pageCount; page += 1) {
+    const data = await listAdminAlerts({ ...filters, page, pageSize: 100 });
+    items.push(...data.items);
+  }
+  return items;
 }
 
 export async function getAdminAlert(id: string): Promise<AdminAlertDetail> {

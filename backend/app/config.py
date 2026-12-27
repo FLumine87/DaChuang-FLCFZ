@@ -56,6 +56,9 @@ class Settings:
     # 用户端 RAG 报告是否允许外部模型；管理端「预警研判与处置」不看这个开关，
     # 以账号设置页里存库的模型开关（agent_model_settings）为准。
     AGENT_ALLOW_EXTERNAL_LLM: bool = False
+    # 个人档案 AI 摘要单独开关；不向其他 RAG 外发功能扩散。
+    PERSONAL_ARCHIVE_SUMMARY_ENABLED: bool = False
+    PERSONAL_ARCHIVE_SUMMARY_TIMEOUT: int = 90
     # 管理端 AI 研判开关的首次运行默认值，之后以账号设置页里的开关（存库）为准。
     AGENT_DEMO_DEEPSEEK_ENABLED: bool = True
     AGENT_PSEUDONYM_KEY: str = ""
@@ -198,7 +201,7 @@ class Settings:
     ZHIPUAI_MODEL: str = "glm-4.7"
     ZHIPUAI_MAX_TOKENS: int = 65536
     ZHIPUAI_TEMPERATURE: float = 1.0
-    ZHIPUAI_ENABLE_THINKING: bool = True
+    ZHIPUAI_ENABLE_THINKING: bool = False
 
     # RAG 引擎提供方：deepseek(默认) | zhipu（ENABLE_MOCK_ENGINES=True 时强制 Mock）
     RAG_PROVIDER: str = "deepseek"
@@ -259,9 +262,10 @@ class Settings:
         D1/R2 等非字符串绑定不经此处理（见 app.core.runtime）。
         """
         bool_keys = {"DEBUG", "ENABLE_MOCK_ENGINES", "ZHIPUAI_ENABLE_THINKING", "RISK_ROUTINE_ALERTS_ENABLED",
-                     "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED"}
+                     "AGENT_ALLOW_EXTERNAL_LLM", "AGENT_DEMO_DEEPSEEK_ENABLED", "PERSONAL_ARCHIVE_SUMMARY_ENABLED"}
         for key in (
             "SECRET_KEY", "DEBUG", "ENABLE_MOCK_ENGINES", "AGENT_ALLOW_EXTERNAL_LLM",
+            "PERSONAL_ARCHIVE_SUMMARY_ENABLED", "PERSONAL_ARCHIVE_SUMMARY_TIMEOUT",
             "RISK_ROUTINE_ALERTS_ENABLED",
             "AGENT_DEMO_DEEPSEEK_ENABLED",
             "AGENT_PSEUDONYM_KEY", "AGENT_RULESET_VERSION",

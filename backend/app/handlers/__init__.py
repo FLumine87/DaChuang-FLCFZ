@@ -59,6 +59,7 @@ ROUTES = [
     # 面向处置流转，个人端用不了。
     ("PUT", "/api/personal/warnings/{alert_id}", personal.update_personal_warning, "user"),
     ("GET", "/api/personal/profile", personal.get_personal_profile, "user"),
+    ("POST", "/api/personal/archive-summary", personal.generate_personal_archive_summary, "user"),
     ("POST", "/api/personal/search", personal.personal_search, "user"),
     ("POST", "/api/personal/retrieval-assessment", personal.personal_retrieval_assessment, "user"),
     # RAG 深度报告（大模型，20~30s）：与检索接口分离，前端先渲染检索结果、
@@ -92,6 +93,8 @@ ROUTES = [
     # 心理日记：每条记录的便签（写 / 改 / 清空）与删除记录本身
     ("PUT", "/api/personal/supplements/{supplement_id}/note", personal.save_supplement_note, "user"),
     ("DELETE", "/api/personal/supplements/{supplement_id}", personal.delete_personal_supplement, "user"),
+    # 量表记录与多模态记录一样，允许本人删除
+    ("DELETE", "/api/personal/screenings/{screening_id}", personal.delete_personal_screening, "user"),
 
     # ---- 管理端 ----
     ("GET", "/api/admin/test", admin.test_admin, "admin"),

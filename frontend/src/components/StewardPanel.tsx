@@ -1,3 +1,5 @@
+import RecordPages from './RecordPages';
+import { SuggestedAction } from './CareReview';
 import ScreeningHistory from './ScreeningHistory';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,7 +12,7 @@ import { usePageActive } from '../services/pageActivity';
 
 const sourceNames: Record<string, string> = { screening: '量表与多模态筛查', chat: '陪伴聊天', checkin: '每日问询', feedback: '行动效果反馈', manual: '本人补充' };
 const defaults: StewardSettings = { enabled: true, screening: true, chat: false, checkin: false, feedback: false, history: true };
-const button = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-primary-50 disabled:opacity-50';
+const button = 'btn-glaze rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-primary-50 disabled:opacity-50';
 const dateLabel = (value?: string) => !value ? '日期未知' : value.length === 10 ? value : new Date(value).toLocaleDateString('zh-CN', { timeZone:'Asia/Shanghai' });
 
 export default function StewardPanel({ mode = 'summary', bare = false, openAll = false }: {
@@ -33,6 +35,7 @@ function PersonalSteward({ mode, bare, openAll }: { mode: string; bare: boolean;
   const [draft, setDraft] = useState<StewardSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [expiry,setExpiry] = useState('');
   const [selfReport, setSelfReport] = useState('');
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [showEvidence, setShowEvidence] = useState(mode === 'records');
@@ -73,8 +76,6 @@ function PersonalSteward({ mode, bare, openAll }: { mode: string; bare: boolean;
     setDraft(null); setEditing(false);
   }, '设置已保存，正在后台整理档案。');
   const source = draft ?? data?.settings ?? defaults;
-  const allOn = [source.enabled, source.screening, source.chat, source.checkin, source.feedback, !!source.risk_ai, source.history].every(Boolean);
-  const setAll = (checked: boolean) => setDraft({ ...source, enabled: checked, screening: checked, chat: checked, checkin: checked, feedback: checked, risk_ai: checked, history: checked });
   const enabled = data?.settings.enabled;
   const detail = mode === 'profile';
   const reveal = (ids: string[]) => { setSelected(ids); setShowEvidence(true); };
@@ -93,8 +94,11 @@ function PersonalSteward({ mode, bare, openAll }: { mode: string; bare: boolean;
     {data && !enabled && !editing && <div className="space-y-3"><p className="text-sm text-slate-600">开启后，我可以结合您允许使用的记录，逐步了解您的近况，给出建议并跟进效果。您可以选择信息来源，也可以随时暂停或清空记忆。</p><button className={button} onClick={() => { setDraft({ ...data.settings, enabled: true }); setEditing(true); }}>选择来源并开启</button></div>}
     {(editing || mode === 'settings') && <div className={mode === 'settings' ? 'space-y-3' : 'space-y-3 rounded-2xl bg-slate-50 p-4'}>
       <h3 className="font-medium">心理管家与记忆设置</h3>
-      <label className="flex items-center gap-2 border-b border-slate-200 pb-2 text-sm font-medium text-slate-800"><input type="checkbox" checked={allOn} onChange={e => setAll(e.target.checked)} />全选</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={source.enabled} onChange={e => setDraft({ ...source, enabled: e.target.checked })} />开启心理管家（关闭即暂停分析与使用记忆）</label>
+      <details open={mode!=='settings' || !enabled || undefined}>
+        <summary className="cursor-pointer py-1 text-sm text-primary-700">{enabled?'已开启 · 管理授权与记忆':'允许使用哪些记录'}</summary>
+        <div className="mt-2 space-y-3 text-sm">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={source.enabled} onChange={e => setDraft({ ...source, enabled: e.target.checked })} />开启心理管家</label>
+      {enabled && !source.enabled && <p className="text-xs text-amber-700">保存后会停止分析，清除关怀设置、约定和待发提醒。只想暂时安静，可在管理提醒里暂停。</p>}
       {(['screening','chat','checkin','feedback'] as const).map(key => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={source[key]} onChange={e => setDraft({ ...source, [key]: e.target.checked })} />允许使用{sourceNames[key]}</label>)}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!source.risk_ai} disabled={!source.screening} onChange={e=>setDraft({...source,risk_ai:e.target.checked})} />允许AI提取筛查线索用于近期综合评估</label>
       <p className="text-xs leading-5 text-slate-500">开启后会将获准的本人筛查原文交给已配置的模型提取线索；最终等级仍由系统规则确定。关闭不影响基础规则汇总。</p>
@@ -104,25 +108,31 @@ function PersonalSteward({ mode, bare, openAll }: { mode: string; bare: boolean;
       <button className={button} disabled={busy || !data} onClick={saveSettings}>保存选择</button>
       {enabled && <button className={`${button} ml-2`} onClick={() => setConfirmClear(true)}>清空管家记忆</button>}
       {confirmClear && <div className="space-y-2 text-sm"><p>这会清除个人档案和记忆并暂停管家。原始筛查、聊天记录和已接受的计划保留，重新开启后也不会自动记回已忘记的来源。</p><button className={button} disabled={busy} onClick={() => void run(async () => { await stewardApi.clear(); setDraft(null); setConfirmClear(false); })}>确认清空记忆</button><button className={`${button} ml-2`} onClick={() => setConfirmClear(false)}>取消</button></div>}
+      </div></details>
     </div>}
     {enabled && mode !== 'settings' && <>
-      <div className="flex flex-wrap gap-3 text-xs text-slate-500"><span>已纳入 {data.evidence_count} 条本人记录</span><span>档案版本 {data.version}</span><span>{data.status === 'updating' ? '后台更新中，离开页面后仍会继续' : data.status === 'failed' ? '更新暂未完成' : '已完成整理'}</span>{data.updated_at && <span>上次更新：{new Date(data.updated_at).toLocaleString()}</span>}</div>
+      {mode!=='actions' && <div className="flex flex-wrap gap-3 text-xs text-slate-500"><span>已纳入 {data.evidence_count} 条本人记录</span><span>档案版本 {data.version}</span><span>{data.status === 'updating' ? '后台更新中，离开页面后仍会继续' : data.status === 'failed' ? '更新暂未完成' : '已完成整理'}</span>{data.updated_at && <span>上次更新：{new Date(data.updated_at).toLocaleString()}</span>}</div>}
       {data.error && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{data.error}。已有记录仍保留，可点击“更新档案”重试。</p>}
-      {mode !== 'settings' && !detail && <><p className="leading-7 text-slate-700">{data.snapshot.summary ?? '正在等待首次分析；记录较少时，我会明确告诉您还不了解哪些情况。'}</p>{data.snapshot.window_start && <p className="text-xs text-slate-400">分析区间：{data.snapshot.window_start.slice(0,10)} 至 {dateLabel(data.snapshot.window_end)} · {data.snapshot.source === 'ai' ? `AI综合分析，本次选取${data.snapshot.context_count ?? 0}条相关证据` : '记录不足，尚未形成AI分析'}</p>}</>}
+      {mode === 'summary' && <><p className="leading-7 text-slate-700">{data.snapshot.summary ?? '正在等待首次分析；记录较少时，我会明确告诉您还不了解哪些情况。'}</p>{data.snapshot.window_start && <p className="text-xs text-slate-400">分析区间：{data.snapshot.window_start.slice(0,10)} 至 {dateLabel(data.snapshot.window_end)} · {data.snapshot.source === 'ai' ? `AI综合分析，本次选取${data.snapshot.context_count ?? 0}条相关证据` : '记录不足，尚未形成AI分析'}</p>}</>}
       {mode === 'summary' && points('近期观察', data.snapshot.observations)}
-      {(detail || mode === 'actions' || mode === 'summary') && <div className="space-y-3">
-        {data.suggestions.filter(s => mode === 'actions' ? s.state !== 'dismissed' : s.state === 'suggested').slice(0, mode === 'summary' ? 1 : 20).map(s => <article key={s.id} className="space-y-2 rounded-2xl bg-primary-50/50 p-4"><h4 className="font-medium">{s.title}</h4><p className="text-sm text-slate-600">{s.detail}</p><p className="text-xs text-slate-500">为什么推荐：{s.reason}</p><button className="text-xs text-primary-600" onClick={() => reveal(s.evidence_ids)}>查看依据</button>
-          {s.state === 'suggested' ? <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => void run(() => stewardApi.suggestion(s.id,'accept'), '已加入行动计划，可在首页查看。')}>加入行动计划</button><button className={button} disabled={busy} onClick={() => setCorrection({id:'suggestion:'+s.id,text:s.title})}>调整标题</button><button className={button} disabled={busy} onClick={() => void run(() => stewardApi.suggestion(s.id,'dismiss'))}>暂不需要</button></div> : <p className="text-sm text-slate-500">已加入行动计划</p>}
+      {mode==='actions' && <SuggestedAction suggestions={data.suggestions}/>}
+      {(detail || mode === 'summary') && <div className="space-y-3">
+        {data.suggestions.filter(s=>s.state==='suggested').slice(0,1).map(s=><article key={s.id} className="ai-surface space-y-2 rounded-2xl border p-4">
+          <h4 className="font-medium">{s.title}</h4><p className="text-sm text-slate-600">{s.detail}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button className={button} disabled={busy} onClick={()=>void run(()=>stewardApi.suggestion(s.id,'accept'),'已加入行动计划')}>加入行动计划</button>
+            <button className="text-xs text-primary-600" onClick={()=>reveal(s.evidence_ids)}>查看依据</button>
+          </div>
         </article>)}
-        {correction?.id.startsWith('suggestion:') && <div className="flex flex-wrap gap-2"><input aria-label="调整行动标题" className="rounded-xl border p-2" value={correction.text} onChange={e => setCorrection({...correction,text:e.target.value})} /><button className={button} disabled={busy || !correction.text.trim()} onClick={() => void run(async () => { await stewardApi.suggestion(correction.id.slice(11),'accept',correction.text); setCorrection(null); })}>按此标题加入计划</button></div>}
-        {mode === 'actions' && !data.suggestions.length && <p className="text-sm text-slate-500">积累足够记录后，管家会给出有依据的建议。您也可以先在首页添加自己的小计划。</p>}
       </div>}
       {detail && <details className="rounded-xl border border-slate-100 p-3" open={openAll}><summary className="cursor-pointer text-sm font-medium text-slate-600">记忆与依据管理</summary><div className="mt-4 space-y-4">{points('变化与需要核实的差异', data.snapshot.changes)}{points('想进一步了解您', data.snapshot.questions)}
         <div className="space-y-3"><h3 className="font-medium">我的特点与记忆</h3><p className="text-xs text-slate-500">待确认内容只是AI的初步理解；“符合我”后才作为长期认识使用。</p>
-          {data.memories.map(m => <article key={m.id} className="space-y-2 rounded-xl border border-slate-100 p-3"><p className="text-sm">{m.content}</p><div className="flex flex-wrap items-center gap-3 text-xs"><span>{m.status === 'confirmed' ? '本人已确认' : '待本人确认'}</span><button className="text-primary-600" onClick={() => reveal(m.evidence_ids)}>依据</button>{m.status !== 'confirmed' && <button disabled={busy} onClick={() => void run(() => stewardApi.memory(m.id, 'confirm'))}>符合我</button>}<button onClick={() => setCorrection({ id: m.id, text: m.content })}>纠正</button><button disabled={busy} onClick={() => void run(() => stewardApi.memory(m.id, 'forget'), '已忘记，并排除相关来源记录；原始筛查保留。')}>忘记并排除来源</button></div></article>)}
+          <RecordPages items={data.memories} label="我的特点与记忆" onPageChange={() => setCorrection(null)}>{m => <article key={m.id} className="space-y-2 rounded-xl border border-slate-100 p-3"><p className="text-sm">{m.content}</p><div className="flex flex-wrap items-center gap-3 text-xs"><span>{m.status === 'confirmed' ? '本人已确认' : '待本人确认'}</span><button className="text-primary-600" onClick={() => reveal(m.evidence_ids)}>依据</button>{m.status !== 'confirmed' && <button disabled={busy} onClick={() => void run(() => stewardApi.memory(m.id, 'confirm'))}>符合我</button>}<button onClick={() => setCorrection({ id: m.id, text: m.content })}>纠正</button><button disabled={busy} onClick={() => void run(() => stewardApi.memory(m.id, 'forget'), '已忘记，并排除相关来源记录；原始筛查保留。')}>忘记并排除来源</button></div></article>}</RecordPages>
           {correction && !correction.id.startsWith('suggestion:') && <div className="space-y-2"><textarea aria-label="纠正记忆" className="w-full rounded-xl border p-3 text-sm" value={correction.text} onChange={e => setCorrection({ ...correction, text: e.target.value })} /><p className="text-xs text-slate-500">错误认识及其来源将退出管家分析，原始记录不会删除。</p><button className={button} disabled={busy || !correction.text.trim()} onClick={() => void run(async () => { await stewardApi.memory(correction.id, 'correct', correction.text); setCorrection(null); })}>保存纠正</button><button className={`${button} ml-2`} onClick={() => setCorrection(null)}>取消</button></div>}
+          <details><summary className="cursor-pointer text-sm text-primary-600">补充一条记忆</summary><div className="mt-2 space-y-2">
           <textarea aria-label="希望管家记住的事" placeholder="您希望我记住什么？例如您喜欢的陪伴方式、近期目标。" value={selfReport} onChange={e => setSelfReport(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm" maxLength={1000} />
-          <button className={button} disabled={busy || !selfReport.trim()} onClick={() => void run(async () => { await stewardApi.remember(selfReport); setSelfReport(''); })}>记住这件事</button>
+          <label className="text-sm">记到（选填）<input type="datetime-local" className="rounded-xl border border-slate-200 p-2" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>
+          <button className={button} disabled={busy || !selfReport.trim()} onClick={() => void run(async () => { await stewardApi.remember(selfReport,expiry ? Date.parse(expiry)/1000 : undefined); setExpiry(''); setSelfReport(''); })}>记住这件事</button></div></details>
         </div>
       </div></details>}
       {(mode === 'records' || detail) && <ScreeningHistory series={data.series} media={data.multimodal_history} open={mode === 'records'} onEvidence={reveal} />}

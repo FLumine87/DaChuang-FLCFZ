@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.core.exceptions import HttpError
 from app.db import database as db
-from app.services import agent_ai
+from app.services import agent_ai, risk_policy
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS agent_workspace_runs (
@@ -207,11 +207,8 @@ async def overview(scope):
         ai = report.get("ai_summary") or {}
         if ai.get("status") != "generated" or not (ai.get("summary") or {}).get("screening_profile"):
             report["rule_summary"] = agent_ai.rule_group_summary(report)
-    if scope=='live' and report:
-        report['subjects']=await current_subjects(report.get('subjects',[]),scope)
-        report['distribution']=dict(Counter(s['alert_level'] for s in report['subjects']))
-        report['priority_count']=sum(s['alert_level'] in ('yellow','orange','red') for s in report['subjects'])
-        report['summary']='对象范围沿用最近一次运行；当前等级实时采用统一的近14天综合评估。'
+    # 已保存报告保持完整历史快照；当前可用对象由 available_subjects 单独报告。
+    # 不再只刷新其中几个字段，避免历史记录数与实时等级混成一份报告。
     return {
         "scope": scope, "mode": "workflow-preview", "model_connected": False,
         "model_available": (await agent_model.availability())["available"],
@@ -241,7 +238,7 @@ async def run(scope, days, department, actor):
     filtered = [r for r in all_records if parse_date(r["date"])
                 and cutoff <= parse_date(r["date"]) <= anchor + timedelta(days=1)
                 and (department == "all" or r["department"] == department)]
-    record_step("证据整理", "read_completed_screenings", f"读取 {len(filtered)} 条已完成筛查；按范围过滤", len(filtered))
+    record_step("证据整理", "read_completed_screenings", f"读取 {len(filtered)} 条分析输入；按范围过滤", len(filtered))
     # Selection uses the window; history is restricted to each latest selected
     # observation to prevent future observations leaking into historical reports.
     subjects = await current_subjects(compile_subjects(filtered),scope)
@@ -259,7 +256,7 @@ async def run(scope, days, department, actor):
         "priority_count": len(priority), "unlinked_count": missing,
         "summary": f"本次分析覆盖 {len(subjects)} 个对象，{distribution.get('red', 0) + distribution.get('orange', 0)} 个对象已有橙红预警，需要优先人工复核。",
         "limits": ["群体统计和随访草案均由规则生成。",
-                   "当前等级采用统一近14天评估；范围筛选用于选择对象。历史预警事件保持原始等级。",
+                   f"当前等级采用统一近{risk_policy.WINDOW_DAYS}天评估；范围筛选用于选择对象。历史预警事件保持原始等级。",
                    "时间窗口变化会影响样本组成，不自动解释为群体状况改善或恶化。"],
         "subjects": [{k: v for k, v in s.items() if k != "history"} for s in subjects],
         "trace": trace,

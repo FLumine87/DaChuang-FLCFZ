@@ -1,3 +1,4 @@
+import { Schedule } from '../components/Care';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePageActive } from '../services/pageActivity';
@@ -227,7 +228,10 @@ export default function ScreeningWorkspace() {
     );
   }
 
-  if (selectedRecord) return <ScreeningDetail record={selectedRecord} onBack={() => patchParams({ record: null }, true)} />;
+  if (selectedRecord) return <>
+    <ScreeningDetail record={selectedRecord} onBack={() => patchParams({ record: null }, true)} />
+    <Schedule key={selectedRecord.id} source={'record:'+selectedRecord.id} title="回顾一下这次量表后自己的感受" label="帮我跟进这次筛查"/>
+  </>;
   if (selectedId) return <div className="ui-card p-6"><p className="text-sm text-slate-500">{loading ? '正在加载筛查详情…' : '未找到该筛查记录，请返回列表重试。'}</p><button className="ui-button mt-4" onClick={() => patchParams({ record: null })}>返回筛查记录</button></div>;
 
   return (
@@ -298,7 +302,7 @@ export default function ScreeningWorkspace() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="questionnaire-info-title"
-            className="app-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="ui-modal-card app-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
             <div className="flex items-start gap-4 border-b border-slate-100 px-5 py-5 sm:px-6">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600">

@@ -285,11 +285,12 @@ class RiskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['decisions'][1]['qualifying_days'], 0)
         self.assertEqual(result['decisions'][2]['qualifying_days'], 3)
 
-    async def test_beijing_14_day_window_and_incomplete_new_scale(self):
-        self.scale('GAD-7', score=13, days=13)
+    async def test_beijing_window_and_incomplete_new_scale(self):
+        oldest = risk.risk_policy.WINDOW_DAYS - 1
+        self.scale('GAD-7', score=13, days=oldest)
         _, incomplete = self.scale('GAD-7', score=0)
         db.execute('UPDATE screenings SET answers=? WHERE id=?', ('{}', incomplete))
-        self.media('我持续一周反复担忧课程', days=13)
+        self.media('我持续一周反复担忧课程', days=oldest)
         self.media('我几乎每天感到焦虑', days=0)
         self.assertEqual((await self.state())['level'], 'orange')
         tomorrow = self.now.replace(hour=0) + timedelta(days=1)

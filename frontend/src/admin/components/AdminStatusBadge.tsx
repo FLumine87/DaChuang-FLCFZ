@@ -17,7 +17,7 @@ export default function AdminStatusBadge({ status }: AdminStatusBadgeProps) {
   const config = statusConfig[status] || { label: status, className: 'bg-slate-100 text-slate-600' };
 
   return (
-    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${config.className}`}>
+    <span className={`ui-badge inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${config.className}`}>
       {config.label}
     </span>
   );

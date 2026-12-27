@@ -6,17 +6,25 @@ import {
   FileText,
   Lock,
   Phone,
+  RefreshCw,
   ShieldCheck,
-  Sparkles,
   UserRound,
 } from 'lucide-react';
+import LuminaOrb from '../components/LuminaOrb';
 import {
   type PersonalScreeningRecord,
   type WarningEvent,
   type PersonalTimelineEvent,
   type UserProfile,
 } from '../data/mockData';
-import { getCases, getMyAccount, getPersonalSupplements, type PersonalSupplement } from '../services/mockApi';
+import {
+  generatePersonalArchiveSummary,
+  getCases,
+  getMyAccount,
+  getPersonalSupplements,
+  type PersonalArchiveSummary,
+  type PersonalSupplement,
+} from '../services/mockApi';
 import { getCurrentSession, getDisplayName } from '../auth/session';
 import AlertBadge from '../components/AlertBadge';
 import { RiskBadge } from '../components/RiskSummaryCard';
@@ -28,7 +36,7 @@ import { riskLabels, useRiskSummary, type RiskLevel } from '../services/riskSumm
  * 版式按「纸质档案袋里的那张表」来做，而不是三张信息卡：
  *   · 表头：建档日期 / 姓名与院系，像档案封面
  *   · 基本信息：标签在左、值在右的两列表格，带分隔线
- *   · 档案状态：等级、筛查次数、预警次数、最近更新，做成右侧一竖栏
+ *   · 档案状态：等级、量表/多模态/预警事件数、最近更新，做成右侧一竖栏
  *   · 记录明细：真正的 <table>，有表头、有对齐、有操作列
  *   · 关键时间线：日期用等宽字，事件按时间倒序
  *
@@ -61,7 +69,7 @@ const SCALE_TEXT: Record<string, string> = {
 };
 
 /**
- * 档案摘要：只根据当前账号的记录生成，没有完成记录时返回 null。
+ * 规则降级摘要：AI 摘要不可用时使用，没有完成量表时返回 null。
  * 取最近一次完成的量表 → 与同名量表上一次对比 → 未处理预警 → 分级建议。
  */
 function buildSummary(
@@ -81,12 +89,12 @@ function buildSummary(
     `最近一次${scaleName}（${latest.date}）得分 ${latest.score}/${latest.maxScore}，处于「${LEVEL_TEXT[latest.level] ?? latest.level}」区间。`,
   );
 
-  /* 单条量表的等级与「近 14 天综合风险」可能不同（最近一次可能刚好是绿色，
+  /* 单条量表的等级与「近 30 天综合风险」可能不同（最近一次可能刚好是绿色，
      但 30 天内其他量表偏高）。摘要要说清以哪个为准，否则会和档案状态打架。 */
   const overall = overallLevel ?? latest.level;
   if (overallLevel && overallLevel !== latest.level) {
     lines.push(
-      `不过按近 14 天的全部记录，综合风险为「${riskLabels[overallLevel] ?? overallLevel}」，以这一整体判断为准。`,
+      `不过按近 30 天的全部记录，综合风险为「${riskLabels[overallLevel] ?? overallLevel}」，以这一整体判断为准。`,
     );
   }
 
@@ -223,6 +231,9 @@ export default function Cases() {
   const [supplements, setSupplements] = useState<PersonalSupplement[]>([]);
   /* 下方明细表的切换：量表 / 检索 */
   const [recordTab, setRecordTab] = useState<'screening' | 'retrieval'>('screening');
+  const [aiSummary, setAiSummary] = useState<PersonalArchiveSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const summaryBusy = summaryLoading || aiSummary?.status === 'pending';
 
   useEffect(() => {
     (async () => {
@@ -256,6 +267,45 @@ export default function Cases() {
     })();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setSummaryLoading(true);
+    void generatePersonalArchiveSummary()
+      .then(value => { if (active) setAiSummary(value); })
+      .catch(() => { if (active) setAiSummary({ status: 'unavailable', message: '摘要服务暂时无法连接' }); })
+      .finally(() => { if (active) setSummaryLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function refreshAiSummary(refresh = true) {
+    setSummaryLoading(true);
+    const value = await generatePersonalArchiveSummary(refresh);
+    setAiSummary(value);
+    setSummaryLoading(false);
+  }
+
+  useEffect(() => {
+    if (aiSummary?.status !== 'pending') return;
+    let active = true;
+    let timer = 0;
+    const poll = async () => {
+      // 等本次请求结束后再决定下一次，避免重叠请求和 pending→pending 停止。
+      const value = await generatePersonalArchiveSummary(false);
+      if (!active) return;
+      setAiSummary(value);
+      if (value.status === 'pending') {
+        timer = window.setTimeout(poll, 1500);
+      } else {
+        setSummaryLoading(false);
+      }
+    };
+    timer = window.setTimeout(poll, 1500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [aiSummary?.status]);
+
   // 头像独立取一次，并跟随设置页的更新事件同步
   useEffect(() => {
     let active = true;
@@ -281,7 +331,7 @@ export default function Cases() {
      综合结论应为橙色，两处会互相矛盾。 */
   const risk = useRiskSummary();
 
-  /* 档案摘要：从筛查/预警记录生成，并用综合等级兜住「单条 vs 整体」的差异 */
+  /* 规则降级摘要：仅在 AI 不可用时显示，并用综合等级兜住「单条 vs 整体」的差异 */
   const summary = buildSummary(screeningRecords, warningEvents, risk.data?.level);
 
   const latest = screeningRecords[0];
@@ -309,7 +359,7 @@ export default function Cases() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       {/* ==================== 档案封面 ==================== */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+      <div className="ui-card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
         <div className="flex flex-wrap items-start justify-between gap-5 p-6">
           <div className="flex min-w-0 items-start gap-4">
             {/* 照片位 */}
@@ -347,11 +397,60 @@ export default function Cases() {
         </div>
       </div>
 
-      {/* ==================== 档案摘要（先看结论，再看明细） ==================== */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <SectionTitle icon={Sparkles} title="档案摘要" />
-        {summary ? (
+      {/* ==================== 档案摘要（AI 综合量表、多模态、预警与风险） ==================== */}
+      <div className="ui-card ai-surface overflow-hidden rounded-2xl border bg-white">
+        <div className="flex items-start justify-between gap-3 border-b border-primary-100/60 bg-white/40 px-5 py-3 dark:bg-transparent">
+          <div>
+            <h3 className="flex items-center gap-2 text-[13px] font-semibold tracking-wide text-slate-700">
+              <LuminaOrb size={18} state={summaryBusy ? 'thinking' : 'idle'} />档案摘要
+              <Link to="/personal/me/kg" className="ml-2 text-primary-600">生活回顾 →</Link>
+            </h3>
+            <p className="mt-1 pl-5 text-[11px] text-slate-400">综合近30天量表与多模态记录、预警及近30天综合风险</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-[11px] text-slate-400">
+              {summaryBusy ? 'AI 生成中' : aiSummary?.status === 'ready' ? 'AI 综合摘要' : '规则摘要'}
+            </span>
+            <button type="button" aria-label="重新生成档案摘要" disabled={summaryBusy}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:border-primary-300 disabled:opacity-50"
+              onClick={() => void refreshAiSummary()}>
+              <RefreshCw className={`h-3 w-3 ${summaryBusy ? 'animate-spin' : ''}`} />重新生成
+            </button>
+          </div>
+        </div>
+        {summaryBusy ? (
+          <div className="space-y-3 px-5 py-6" role="status">
+            <p className="text-[13px] text-slate-500">{aiSummary?.status === 'pending' ? '已有摘要生成任务正在进行，正在自动获取结果…' : 'AI 正在综合分析近期量表、多模态记录、预警与风险…'}</p>
+            <div className="h-3 w-11/12 animate-pulse rounded bg-slate-100" />
+            <div className="h-3 w-4/5 animate-pulse rounded bg-slate-100" />
+          </div>
+        ) : aiSummary?.status === 'ready' ? (
+          <div className="space-y-4 px-5 py-4 text-[13px] leading-6 text-slate-600">
+            <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+              <span>近 {aiSummary.coverage?.windowDays ?? 30} 天</span>
+              <span>量表 {aiSummary.coverage?.scaleRecords ?? 0} 条</span>
+              <span>多模态 {aiSummary.coverage?.multimodalRecords ?? 0} 条</span>
+              <span>预警 {aiSummary.coverage?.warnings ?? 0} 条</span>
+            </div>
+            <p className="text-[14px] leading-7 text-slate-700">{aiSummary.overview}</p>
+            <ul className="space-y-2">
+              {(aiSummary.highlights ?? []).map((line, index) => (
+                <li key={index} className="flex gap-2">
+                  <span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-primary-400" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="rounded-xl bg-primary-50 px-4 py-3 text-primary-900">
+              <span className="mr-2 font-medium">建议</span>{aiSummary.suggestion}
+            </div>
+            <p className="text-[11px] leading-5 text-slate-400">AI 根据近期记录生成，仅供自我了解，不构成诊断。{aiSummary.generatedAt ? `生成于 ${aiSummary.generatedAt}` : ''}</p>
+          </div>
+        ) : summary ? (
           <div className="space-y-2.5 px-5 py-4 text-[13px] leading-6 text-slate-600">
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+              {aiSummary?.message || 'AI 摘要暂不可用'}，以下为规则摘要，不是大模型生成。
+            </p>
             {summary.map((line, index) => (
               <p key={index} className="flex gap-2">
                 <span aria-hidden="true" className="mt-2 h-1 w-1 shrink-0 rounded-full bg-slate-300" />
@@ -361,16 +460,15 @@ export default function Cases() {
           </div>
         ) : (
           <p className="px-5 py-10 text-center text-[12.5px] leading-6 text-slate-400">
-            还没有完成的筛查记录。
-            <br />
-            完成一次筛查后，这里会根据您的最近记录生成摘要。
+            {aiSummary?.message || '还没有可用于生成摘要的近期记录。'}
+            <br />{aiSummary?.status === 'empty' ? '完成量表或多模态记录后即可生成。' : '可点击重新生成，或先完成一次筛查。'}
           </p>
         )}
       </div>
 
       {/* ==================== 基本信息 + 档案状态 ==================== */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,300px)]">
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="ui-card overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <SectionTitle icon={UserRound} title="基本信息" />
           <div className="divide-y divide-slate-100">
             <Field label="姓名" value={userProfile.name} />
@@ -409,7 +507,7 @@ export default function Cases() {
 
         {/* 档案状态 */}
         <div className="space-y-6">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="ui-card overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <SectionTitle icon={ShieldCheck} title="档案状态" />
             <div className="divide-y divide-slate-100">
               <div className="flex items-center justify-between gap-3 px-5 py-3">
@@ -419,19 +517,25 @@ export default function Cases() {
                 <RiskBadge level={latestLevel} />
               </div>
               <div className="flex items-center justify-between px-5 py-3">
-                <span className="text-[12px] text-slate-400">筛查次数</span>
+                <span className="text-[12px] text-slate-400">量表次数</span>
                 <span className="text-[13px] font-medium tabular-nums text-slate-800">
                   {screeningRecords.length}
                 </span>
               </div>
               <div className="flex items-center justify-between px-5 py-3">
-                <span className="text-[12px] text-slate-400">预警次数</span>
+                <span className="text-[12px] text-slate-400">多模态记录</span>
+                <span className="text-[13px] font-medium tabular-nums text-slate-800">
+                  {supplements.length}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-5 py-3">
+                <span className="text-[12px] text-slate-400">预警事件</span>
                 <span className="text-[13px] font-medium tabular-nums text-slate-800">
                   {warningEvents.length}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3 px-5 py-3">
-                <span className="shrink-0 text-[12px] text-slate-400">最近一次筛查</span>
+                <span className="shrink-0 text-[12px] text-slate-400">最近量表</span>
                 <span className="min-w-0 truncate text-right text-[12px] text-slate-600">
                   {latest ? `${latest.questionnaire} ${latest.score}/${latest.maxScore}` : '—'}
                 </span>
@@ -449,14 +553,14 @@ export default function Cases() {
                 <Link to="/personal/alerts" className="mx-1 font-medium text-primary-600 hover:text-primary-700">
                   预警中心
                 </Link>
-                的「近期综合风险」，按近 14 天记录综合得出
+                的「近期综合风险」，按近 30 天记录综合得出
                 {risk.data ? `（覆盖 ${risk.data.coverage.dimension_count}/${risk.data.dimensions.length} 个维度 · ${risk.data.coverage.records} 条记录）` : ''}
                 ，与下方单条记录的等级不是一回事。
               </p>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="ui-card rounded-2xl border border-slate-200 bg-white p-5">
             <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-400">
               <Lock className="h-3 w-3" />
               保管说明
@@ -470,7 +574,7 @@ export default function Cases() {
       </div>
 
       {/* ==================== 筛查记录：量表 / 检索，预警附在条目上 ==================== */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+      <div className="ui-card overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-2.5">
           <h3 className="flex items-center gap-2 text-[12.5px] font-semibold uppercase tracking-wider text-slate-600">
             <ClipboardList className="h-3.5 w-3.5 shrink-0 text-slate-400" />

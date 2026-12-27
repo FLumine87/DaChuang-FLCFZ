@@ -103,7 +103,7 @@ export default function WelcomePage() {
       ]}
       afterBody={<StewardPanel />}
     >
-      <div className="mx-auto w-full max-w-[460px] rounded-3xl border border-slate-200 bg-white p-6 shadow-[var(--card-shadow)] sm:p-7">
+      <div className="ui-card hero-porcelain mx-auto w-full max-w-[460px] rounded-3xl border border-slate-200 bg-white p-6 shadow-[var(--card-shadow)] sm:p-7">
         <p className="text-[13px] font-medium tracking-[0.16em] text-primary-500">
           FIRST STEP
         </p>

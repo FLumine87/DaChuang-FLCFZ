@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import os
 import json
+import re
 import time
 import uuid
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import inspect
 
 from ...core.auth import require_user
-from ...services import steward as service, steward_store as db
+from ...services import care, steward as service, steward_store as db
 
 router = APIRouter(prefix='/steward', tags=['personal-steward'])
 
@@ -95,7 +96,14 @@ def settings(body: SettingsInput, a=Depends(current)):
     uid, updated = a['user_id'], body.model_dump()
     with db.transaction() as c:
         db.lock_account(c, uid)
-        old = db.load(get_account(c,uid)['settings'])
+        old = {**db.DEFAULTS, **db.load(get_account(c,uid)['settings'])}
+        updated = {**old, **body.model_dump(exclude_unset=True)}
+        if not updated['enabled']:
+            care.remove_private(c,uid)
+        if not updated['feedback']:
+            db.execute(c,"DELETE FROM care_tasks WHERE plan_id IS NOT NULL AND user_id=:u",dict(u=uid))
+        if not updated['chat']:
+            db.execute(c,"DELETE FROM care_tasks WHERE thread_id IS NOT NULL AND user_id=:u",dict(u=uid))
         if old['enabled'] and (not updated['enabled'] or any(old[k] and not updated[k] for k in ('screening','chat','checkin','feedback','history'))):
             expire_prompts(c,uid)
         if old['chat'] != updated['chat']:
@@ -170,6 +178,7 @@ def forget_evidence(eid: str, a=Depends(current)):
 
 
 class MemoryInput(BaseModel):
+    expires: float | None = Field(None, gt=0,lt=4102444800)
     content: str = Field(min_length=1,max_length=1000)
 
 
@@ -180,7 +189,14 @@ def remember(body: MemoryInput, a=Depends(current)):
     mid = uuid.uuid4().hex
     eid = service.evidence_id(a['user_id'],'manual',mid)
     with db.transaction() as c:
-        service.put_evidence(c,a['user_id'],'manual',mid,db.now(),body.content,{})
+        # MBTI 是单一事实：保存新类型即取代旧的本人报告，避免多条类型并存互相冲突。
+        if re.search(service.MBTI_PATTERN, body.content, re.I):
+            for old in db.rows(c, "SELECT id,body FROM steward_evidence WHERE user_id=:u AND source='manual'", {'u':a['user_id']}):
+                if re.search(service.MBTI_PATTERN, old['body'], re.I):
+                    suppress(c, a['user_id'], old['id'])
+        if body.expires and body.expires <= time.time():
+            raise HTTPException(422,'请选择将来的日期')
+        service.put_evidence(c,a['user_id'],'manual',mid,db.now(),body.content,{'expires':body.expires})
         db.execute(c,"INSERT INTO steward_memories(id,user_id,kind,content,evidence_ids,status,corrected,created_at) VALUES (:id,:u,'self_report',:t,:e,'confirmed',1,:at)",{'id':mid,'u':a['user_id'],'t':body.content,'e':db.dump([eid]),'at':db.now()})
         db.dirty(a['user_id'],c)
     return {'saved':True}
@@ -206,11 +222,16 @@ def change_memory(mid: str, body: MemoryChange, a=Depends(current)):
         else:
             if not body.content.strip():
                 raise HTTPException(400,'请填写纠正后的内容')
-            # Exclude incorrect evidence so a model cannot resurrect the discarded claim.
+            # A correction must never silently extend permission to remember a fact.
+            expires = []
             for eid in db.load(m['evidence_ids'],[]):
+                source = db.one(c,"SELECT payload FROM steward_evidence WHERE id=:id AND user_id=:u",dict(id=eid,u=uid))
+                until = db.load(source['payload']).get('expires') if source else None
+                if until:
+                    expires.append(until)
                 suppress(c,uid,eid)
             correction_key=uuid.uuid4().hex
-            service.put_evidence(c,uid,'manual',correction_key,db.now(),body.content,{})
+            service.put_evidence(c,uid,'manual',correction_key,db.now(),body.content,{'expires':min(expires)} if expires else {})
             db.execute(c,"INSERT INTO steward_memories(id,user_id,kind,content,evidence_ids,status,corrected,created_at) VALUES (:id,:u,'self_report',:t,:e,'confirmed',1,:at)",{'id':mid,'u':uid,'t':body.content,'e':db.dump([service.evidence_id(uid,'manual',correction_key)]),'at':db.now()})
         invalidate(c,uid)
     try:
@@ -224,6 +245,7 @@ def change_memory(mid: str, body: MemoryChange, a=Depends(current)):
 def clear(a=Depends(current)):
     uid=a['user_id']
     with db.transaction() as c:
+        care.remove_private(c,uid)
         for e in db.rows(c,'SELECT id FROM steward_evidence WHERE user_id=:u',{'u':uid}):
             suppress(c,uid,e['id'])
         for table in ('steward_memories','steward_suggestions'):
@@ -296,6 +318,8 @@ def graph(a=Depends(current)):
 
 
 class ChatInput(BaseModel):
+    mode: str = Field('auto', pattern='^(auto|listen|act|think|casual)$')
+    message_id: str | None = None
     id: str = Field(pattern='^[a-zA-Z0-9_-]{8,80}$')
     message: str = Field(min_length=1,max_length=4000)
     history: list[dict] = Field(default_factory=list,max_length=12)
@@ -397,6 +421,13 @@ def submit_chat(body: ChatInput,a=Depends(current)):
                 {'m': body.message.strip(), 'at': at, 'checkin': body.checkin_id, 'u': uid, 'name': a['username']})
             if saved.rowcount != 1:
                 raise HTTPException(409, '问询已处理或无法访问')
+        if body.message_id:
+            changed=db.execute(c,'''UPDATE care_tasks SET status='replied',version=version+1
+                WHERE user_id=:u AND id=:id AND status='delivered' AND expires>:now AND due<=:now''',
+                dict(u=uid,id=body.message_id,now=time.time()))
+            if not changed.rowcount:
+                raise HTTPException(409,'关怀已处理或失效')
+        db.execute(c,'INSERT INTO care_chat VALUES (:id,:mode,:task)',dict(id=rid,mode=body.mode,task=body.message_id))
         db.execute(c, """INSERT INTO steward_chat_runs(id,user_id,thread_id,checkin_id,message,history,created_at)
                      VALUES (:id,:u,:t,:checkin,:m,:h,:at)""",
                    {'id': rid, 'u': uid, 't': thread_id, 'checkin': body.checkin_id,
@@ -454,6 +485,7 @@ def delete_threads(c, a, thread_ids):
         # Keep only a tombstone so a retry or an old browser cannot recreate the thread.
         db.execute(c, """UPDATE steward_chat_threads SET title='',deleted_at=:at
                          WHERE user_id=:u AND id=:t AND deleted_at IS NULL""", {**params, 'at': db.now()})
+        db.execute(c, 'DELETE FROM care_tasks WHERE user_id=:u AND thread_id=:t', params)
         db.execute(c, 'DELETE FROM steward_chat_runs WHERE user_id=:u AND thread_id=:t', params)
 
     if (legacy_messages or checkin_ids) and inspect(c).has_table('daily_checkins'):

@@ -1,3 +1,4 @@
+import { useTheme } from "../hooks/useTheme";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { navigateWithTransition } from "../utils/viewTransition";
@@ -15,7 +16,6 @@ import {
 } from "./introSections";
 import { navItems, screens } from "./introContent";
 import BackToTop from '../components/BackToTop';
-import { useTheme } from "../hooks/useTheme";
 
 /* 主页：平台简介 + 四个章节（共 5 屏），整屏吸附翻页。
    登录已剥离为独立页面（/login），主页左上角保留一个「登录」入口。 */
@@ -36,7 +36,6 @@ export default function LandingPage() {
      两个元素分工：一个表示"我在哪"，一个表示"我要去哪"，都比单项变色更有动感 */
   const [indicator, setIndicator] = useState({ left: 0, width: 0, ready: false });
   const [pill, setPill] = useState({ left: 0, width: 0, visible: false });
-
 
   /* 把指示条移到某个导航项下方（宽度取文字宽度，两端各留 10px 呼吸感） */
   const moveIndicator = (target: HTMLElement | null) => {
@@ -94,11 +93,10 @@ export default function LandingPage() {
        「下一屏」为目标并接管动画；同一手势的惯性只做收尾，不再翻第二屏。
      · 动画——ease-out，从当前位置直接走，不做"从零加速"；时长 360–540ms。
      · 解锁——动画结束且滚轮静默 100ms 后，才允许下一次独立下滑。
-     · 向上——不接管，继续原生滚动，停手后按 28% 门槛吸附；下滑动画中
+     · 向上——保留原生连续滚动；下滑动画中
        明确反向超过 10px 就取消动画、交还原生滚动。
      · 布局只在挂载 / resize / 内容尺寸变化时测量，滚动过程只读缓存。 */
   useEffect(() => {
-    const NAV_H = 64;
     const DOWN_TRIGGER = 32;      // 标准化后的累计触发量（30–50 可调）
     const DOWN_MIN_FLIP = 8;      // 手势结束时至少走过这么多才翻，避免轻微抖动误触
     const DOWN_STEP_GAIN = 0.32;  // 触发前的跟手位移比例
@@ -109,17 +107,16 @@ export default function LandingPage() {
     const GESTURE_GAP = 140;      // 两段滚轮间隔超过它 → 算新手势
     const UNLOCK_QUIET = 100;     // 动画结束后滚轮静默这么久才解锁下一屏
     const REVERSE_PX = 10;        // 下滑动画中反向超过它 → 交还控制
-    const UP_TRIGGER = 0.28;      // 触屏向上停手后的 28% 屏高阈值（滚轮向上已改为就近吸附）
+    const UP_TRIGGER = 0.28;      // 桌面触屏停手后的翻页阈值
     const END_QUIET = 110;        // 不足 32px 就停手时，用这个间隔做兜底判定
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const desktop = window.matchMedia("(min-width: 1024px) and (min-height: 600px)");
+    const desktop = window.matchMedia("(min-width: 1024px)");
 
     /* —— 缓存的布局数据：滚动时只读这些，不再反复量 DOM —— */
     let screens: HTMLElement[] = [];
     let tops: number[] = [];
     let maxScroll = 0;
     let viewH = 0;
-    let fits = false;
 
     let raf = 0;
     let animating = false;
@@ -148,42 +145,22 @@ export default function LandingPage() {
     /* ease-out：接管时速度最大、后半程减速，避免"先停住再重新起步" */
     const easeOut = (t: number) => 1 - Math.pow(1 - t, 2.6);
 
-    /* 取"参与布局的那一层"：每屏的第一个子元素是绝对定位的极光背景，
-       用它量高度会永远等于整屏，兜底判断形同失效。 */
-    const contentRow = (el: HTMLElement) =>
-      Array.from(el.children).find((child) => {
-        const pos = getComputedStyle(child).position;
-        return pos !== "absolute" && pos !== "fixed";
-      }) as HTMLElement | undefined;
-
-    const contentFits = (els: HTMLElement[]) => {
-      const avail = viewH;
-      return els.every((el) => {
-        const row = contentRow(el);
-        if (!row) return true;
-        const kids = Array.from(row.children).filter((k) => {
-          const pos = getComputedStyle(k).position;
-          return pos !== "absolute" && pos !== "fixed";
-        });
-        /* 用 offsetHeight 而不是 getBoundingClientRect：
-           入场动画的 transform 会改变 rect，但不会改变布局高度，
-           用 rect 会在动画中途误判"这一屏装不下"而关掉整屏翻页。 */
-        const tallest = kids.length
-          ? Math.max(...kids.map((k) => (k as HTMLElement).offsetHeight))
-          : row.offsetHeight;
-        const style = getComputedStyle(row);
-        const padding =
-          parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-        return tallest + padding <= avail + 4;
-      });
-    };
-
     const measure = () => {
       screens = Array.from(document.querySelectorAll<HTMLElement>(".auth-screen"));
-      viewH = window.innerHeight - NAV_H;
+      const headerHeight = headerRef.current?.offsetHeight ?? 0;
+      viewH = Math.max(1, window.innerHeight - headerHeight);
       maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      tops = screens.map((el) => clampY(el.offsetTop - NAV_H));
-      fits = desktop.matches && contentFits(screens);
+      tops = [];
+      for (const section of screens) {
+        const start = clampY(section.offsetTop - headerHeight);
+        tops.push(start);
+        // 长章节保留阅读落点，滚到末段后再翻到下一章。1px 的边框不单独成页。
+        const last = clampY(start + section.offsetHeight - viewH);
+        for (let y = start; y < last - 4;) {
+          y = Math.min(y + viewH, last);
+          tops.push(y);
+        }
+      }
     };
 
     const scheduleMeasure = () => {
@@ -198,11 +175,8 @@ export default function LandingPage() {
       if (typeof ResizeObserver === "undefined") return;
       ro?.disconnect();
       ro = new ResizeObserver(scheduleMeasure);
-      screens.forEach((el) => {
-        ro!.observe(el);
-        const row = contentRow(el);
-        if (row) ro!.observe(row);
-      });
+      for (const section of screens) ro.observe(section);
+      if (headerRef.current) ro.observe(headerRef.current);
     };
 
     const cancelGlide = () => {
@@ -313,7 +287,7 @@ export default function LandingPage() {
     const endGesture = () => {
       if (!gestureActive) return;
       gestureActive = false;
-      if (animating || locked || !desktop.matches || !fits || !tops.length) return;
+      if (animating || locked || !desktop.matches || !tops.length) return;
       if (accDown >= DOWN_MIN_FLIP && gestureTarget != null) {
         triggerDown();
         return;
@@ -327,7 +301,7 @@ export default function LandingPage() {
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (!desktop.matches || !fits || !tops.length) return;
+      if (!desktop.matches || !tops.length) return;
       if (event.ctrlKey) return; // 触控板捏合缩放
       const unit =
         event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
@@ -406,7 +380,7 @@ export default function LandingPage() {
 
     /* 桌面触屏（一体机 / 触控笔记本）：沿用原来的"原生滚 + 停手吸附" */
     const onTouchStart = () => {
-      if (!desktop.matches || !fits) return;
+      if (!desktop.matches) return;
       cancelGlide();
       touchStartY = window.scrollY;
       locked = false;
@@ -418,7 +392,7 @@ export default function LandingPage() {
     };
 
     const onTouchEnd = () => {
-      if (!desktop.matches || !fits || touchStartY < 0 || !tops.length) return;
+      if (!desktop.matches || touchStartY < 0 || !tops.length) return;
       const from = touchStartY;
       touchStartY = -1;
       const delta = window.scrollY - from;
@@ -431,9 +405,7 @@ export default function LandingPage() {
 
     const goBy = (dir: 1 | -1) => {
       if (!tops.length) return;
-      const base = nearestIndex(window.scrollY);
-      const to = Math.min(tops.length - 1, Math.max(0, base + dir));
-      if (to === base) return;
+      const to = stepIndex(window.scrollY, dir);
       locked = false;
       gestureActive = false;
       lastDir = 0;
@@ -450,7 +422,7 @@ export default function LandingPage() {
       const down = event.key === "ArrowDown" || event.key === "PageDown" || isSpace;
       const up = event.key === "ArrowUp" || event.key === "PageUp";
       if (!down && !up) return;
-      if (!desktop.matches || !fits || animating) return;
+      if (!desktop.matches || animating) return;
       event.preventDefault();
       goBy(down ? 1 : -1);
     };
@@ -722,7 +694,7 @@ export default function LandingPage() {
         <div
           aria-hidden="true"
           data-reveal
-          className="pointer-events-none absolute inset-y-0 right-0 z-[1] hidden items-end justify-end lg:flex"
+          className="hero-art pointer-events-none absolute inset-y-0 right-0 z-[1] hidden items-end justify-end lg:flex"
         >
           <img
             src={heroCalmLight}
@@ -735,7 +707,7 @@ export default function LandingPage() {
             className="hidden h-auto max-h-[calc(100%-64px)] w-[48vw] max-w-[760px] object-contain object-right-bottom dark:block"
           />
         </div>
-        <div className="relative z-10 mx-auto grid w-full max-w-[1440px] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-16">
+        <div className="hero-grid relative z-10 mx-auto grid w-full max-w-[1440px] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-16">
           <div data-reveal className="@container">
             <p className="text-base font-semibold tracking-[0.2em] text-primary-500">
               平台概览
@@ -755,16 +727,14 @@ export default function LandingPage() {
                 <strong className="font-medium text-slate-800">RAG</strong>
               结合心理知识库生成可追溯的筛查报告；管理端据此完成分级预警与个案跟踪。
             </p>
-            <p className="mt-4 max-w-[640px] rounded-xl border border-slate-200 bg-white/70 px-4 py-3 text-[14px] leading-7 text-slate-600">
-              实际使用分两种方式：只完成一份 2–4 分钟的标准化量表，就能得到量表分档与基础建议；如果愿意继续补充文本、语音或图像，系统才会启动跨模态检索与 RAG 报告。补充可以随时跳过，结果页会明确标明本次结论用了哪些依据。
-            </p>
+
 
             {/* 特性列表 + 首屏「立即体验」：与右上角「登录」同一个入口（进登录页后再切换身份）。
                 按钮与四条清单同处一行，垂直居中对齐（落在第二、三条之间），并在这行
                 剩余的横向空间里居中 —— 不是整栏居中，仍保持左栏的左对齐关系。
                 左栏达到 510px 后给按钮预留完整宽度，较长的清单文字在剩余空间换行。 */}
             <div className="mt-5 grid grid-cols-1 items-center gap-y-4 border-t border-dashed border-slate-200 pt-4 @[510px]:grid-cols-[minmax(0,max-content)_minmax(max-content,1fr)] @[510px]:gap-x-4">
-              <ul className="grid gap-1">
+              <ul className="auth-check-list grid gap-2">
                 {[
                   "动态跨模态哈希检索：毫秒级匹配相似案例",
                   "RAG 报告生成：以检索样例与心理知识库为依据",

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from app.core.auth import RequestContext
 from app.core.security import create_access_token
@@ -62,9 +63,80 @@ class AdminContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await case_context.load(db.query_one("SELECT * FROM cases WHERE id=?", (self.case,))))["screenings"], [])
         self.assertFalse((await agent_workspace.records_for("live"))[0]["linked"])
 
+    async def test_dashboard_returns_complete_warning_ledger(self):
+        from app.handlers import personal
+        for index in range(7):
+            db.execute(
+                "INSERT INTO alerts(alert_id,user_id,name,level,status,trigger) VALUES(?,?, '同名','orange','pending','测试')",
+                (f"ALT-HOME-{index}", self.other))
+        ctx = RequestContext("GET", "/")
+        ctx.user = {"sub": str(self.other), "role": "user"}
+        result = (await personal.get_personal_dashboard(ctx))["data"]
+        self.assertEqual(len(result["warningEvents"]), 7)
+
     async def test_new_screening_writes_case_link(self):
         await case_service.sync_personal_case(self.uid, db.query_one("SELECT * FROM screenings WHERE id=?", (self.sid,)))
         self.assertEqual(db.query_one("SELECT case_id FROM screenings WHERE id=?", (self.sid,))["case_id"], self.case)
+
+    async def test_orphan_supplement_remains_only_in_unambiguous_case(self):
+        orphan = db.execute(
+            "INSERT INTO screening_supplements(screening_id,user_id,kind,text) VALUES('SCR-DELETED',?,'text','孤儿采集')",
+            (self.uid,))
+        detail = (await admin.get_admin_case_detail(RequestContext("GET", "/"), "CASE-CONTEXT"))["data"]
+        self.assertIn(orphan, [item["id"] for item in detail["supplements"]])
+        db.execute("INSERT INTO cases(case_id,user_id,name) VALUES('CASE-SECOND',?,'同名')", (self.uid,))
+        ambiguous = await case_context.load(db.query_one("SELECT * FROM cases WHERE id=?", (self.case,)))
+        self.assertNotIn(orphan, [item["id"] for item in ambiguous["supplements"]])
+
+    async def test_collection_uses_only_personal_supplement_ledger(self):
+        supplement = db.execute(
+            "INSERT INTO screening_supplements(user_id,kind,description) VALUES(?,'image','个人图像')",
+            (self.other,))
+        db.execute(
+            "INSERT INTO media_files(file_id,file_type,file_name,file_path,uploaded_by) VALUES('legacy-image','images','legacy.png','legacy.png',?)",
+            (self.other,))
+        result = (await admin.get_admin_data_collection(RequestContext("GET", "/")))["data"]
+        rows = result["textSubmissions"] + result["audioSubmissions"] + result["imageSubmissions"]
+        self.assertEqual([row["id"] for row in rows], [f"SUP-{supplement}"])
+
+    async def test_admin_screening_list_is_not_limited_to_one_hundred(self):
+        for index in range(100):
+            db.execute(
+                "INSERT INTO screenings(screening_id,name,questionnaire_id,status) VALUES(?, '批量',?, 'completed')",
+                (f"SCR-BULK-{index}", self.q))
+        result = (await admin.get_admin_screenings(RequestContext("GET", "/")))["data"]
+        self.assertEqual(len(result), 101)
+
+    async def test_media_only_account_gets_one_real_case_idempotently(self):
+        first = await case_service.ensure_personal_case(self.other)
+        second = await case_service.ensure_personal_case(self.other)
+        self.assertEqual(first["id"], second["id"])
+        case = db.query_one("SELECT * FROM cases WHERE user_id=?", (self.other,))
+        self.assertEqual(case["name"], "同名")
+        self.assertEqual(case["screening_count"], 0)
+        self.assertIsNone(case["last_screening_date"])
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM cases WHERE user_id=?", (self.other,))["c"], 1)
+
+    async def test_user_level_multimodal_save_creates_case(self):
+        from app.handlers import personal
+        ctx = RequestContext("POST", "/", body=json.dumps({
+            "kind": "text", "text": "仅多模态建案", "consent": True,
+        }).encode())
+        ctx.user = {"sub": str(self.other), "role": "user"}
+        with patch.object(personal, "_analyze_collection", AsyncMock(return_value={})), \
+             patch.object(personal, "_index_supplement", AsyncMock()):
+            await personal.save_personal_supplement(ctx)
+        case = db.query_one("SELECT * FROM cases WHERE user_id=?", (self.other,))
+        self.assertIsNotNone(case)
+        self.assertEqual(case["screening_count"], 0)
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM screening_supplements WHERE user_id=?", (self.other,))["c"], 1)
+
+    async def test_alert_with_scale_recreates_missing_case(self):
+        from app.services import alert_service
+        db.execute("DELETE FROM cases WHERE id=?", (self.case,))
+        db.execute("UPDATE screenings SET case_id=NULL WHERE id=?", (self.sid,))
+        await alert_service.create_alert({"screening_id": self.sid, "name": "同名", "level": "orange"})
+        self.assertEqual(db.query_one("SELECT COUNT(*) AS c FROM cases WHERE user_id=?", (self.uid,))["c"], 1)
 
     async def test_snapshot_detects_added_edited_removed_evidence_and_preserves_reports(self):
         first = await agent_individual.run("live", "CASE-CONTEXT", "tester")

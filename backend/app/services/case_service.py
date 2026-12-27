@@ -103,6 +103,9 @@ async def create_case(data: dict) -> dict:
     )
     row = await db.query_one_a("SELECT * FROM cases WHERE id = ?", (row_id,))
     await _set_case_tags(row_id, data.get("tags"))
+    # 自动建立的个人案例只承载业务跟进，不把用户资料额外写入公共检索池。
+    if not data.get("index", True):
+        return await get_case_by_id(row_id)
     # 方案 1：新建案例后增量写入哈希索引
     try:
         from app.engines import get_hashing_engine
@@ -124,19 +127,41 @@ async def create_case(data: dict) -> dict:
     return await get_case_by_id(row_id)
 
 
-async def sync_personal_case(user_id: int, screening: dict) -> None:
-    """按账号维护档案统计；不通过姓名匹配旧档案。"""
-    cases = await db.query_a("SELECT id FROM cases WHERE user_id = ?", (user_id,))
+async def ensure_personal_case(user_id: int, profile: dict = None) -> Optional[dict]:
+    """确保启用中的个人账号有且仅有一个明确案例；历史歧义仍需人工处理。"""
+    if user_id is None:
+        return None
+    cases = await db.query_a("SELECT * FROM cases WHERE user_id = ?", (user_id,))
+    if len(cases) == 1:
+        return cases[0]
     if len(cases) > 1:
-        return  # Ambiguous historical ownership must be reviewed, not guessed.
-    case = cases[0] if cases else None
-    if not case:
-        await create_case({
-            "user_id": user_id, "name": screening["name"],
-            "age": screening.get("age"), "gender": screening.get("gender"),
-            "department": screening.get("department"),
-        })
-        case = await db.query_one_a("SELECT id FROM cases WHERE user_id = ?", (user_id,))
+        return None
+    user = await db.query_one_a(
+        "SELECT id, username, name, department, phone FROM users "
+        "WHERE id = ? AND role = 'user' AND is_active = 1", (user_id,))
+    if not user:
+        return None
+    source = profile or {}
+    await create_case({
+        "user_id": user_id,
+        "name": source.get("name") or user["name"] or user["username"],
+        "age": source.get("age"),
+        "gender": source.get("gender"),
+        "department": source.get("department") or user.get("department"),
+        "phone": source.get("phone") or user.get("phone"),
+        "index": False,
+    })
+    return await db.query_one_a(
+        "SELECT * FROM cases WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user_id,))
+
+
+async def refresh_personal_case_stats(user_id: int) -> None:
+    """从当前量表账本刷新缓存；零量表时清空日期并保留现有风险层级。"""
+    if user_id is None:
+        return
+    cases = await db.query_a("SELECT id FROM cases WHERE user_id = ?", (user_id,))
+    if len(cases) != 1:
+        return
     count = await db.query_one_a(
         "SELECT COUNT(*) AS c FROM screenings WHERE user_id = ?", (user_id,))
     latest = await db.query_one_a(
@@ -144,9 +169,17 @@ async def sync_personal_case(user_id: int, screening: dict) -> None:
         "ORDER BY created_at DESC, id DESC LIMIT 1", (user_id,))
     await db.execute_a(
         "UPDATE cases SET screening_count = ?, last_screening_date = ?, "
-        "alert_level = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (count["c"], latest["screening_date"], latest["alert_level"], case["id"]),
-    )
+        "alert_level = COALESCE(?, alert_level), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (count["c"], latest["screening_date"] if latest else None,
+         latest["alert_level"] if latest else None, cases[0]["id"]))
+
+
+async def sync_personal_case(user_id: int, screening: dict) -> None:
+    """量表提交时建案、刷新统计并关联当前记录，不通过姓名匹配旧档案。"""
+    case = await ensure_personal_case(user_id, screening)
+    if not case:
+        return
+    await refresh_personal_case_stats(user_id)
     await db.execute_a(
         "UPDATE screenings SET case_id=? WHERE id=? AND user_id=? AND case_id IS NULL",
         (case["id"], screening["id"], user_id))

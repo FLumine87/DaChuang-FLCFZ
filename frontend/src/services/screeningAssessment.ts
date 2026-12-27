@@ -62,7 +62,7 @@ export async function assessRetrieval(input: AssessmentRequest): Promise<Retriev
       missingFields: [], questions: [], recommendedScales: [],
       nextAction: { type: 'none', label: '连接后端后可分析本人线索与跨模态参考' },
       references: [], trace: [{ step: '演示模式', detail: '演示素材不参与本人风险判断。' }],
-      repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 14 },
+      repeatedNegative: { days: [], count: 0, threshold: 3, windowDays: 30 },
       safetyStatus: 'unknown', ruleVersion: 'demo', updatedAt: new Date().toISOString(),
     };
   }
@@ -73,14 +73,4 @@ export async function assessRetrieval(input: AssessmentRequest): Promise<Retriev
   );
   if (!data?.assessment) throw new Error('本次筛查评估未返回，请重试');
   return data.assessment;
-}
-
-export function assessmentScaleHref(assessment: RetrievalAssessment, code: string | undefined, query: string): string {
-  const params = new URLSearchParams({ tab: 'scale' });
-  if (code) params.set('paper', code);
-  if (assessment.supplementId) {
-    params.set('assessmentSupplementId', String(assessment.supplementId));
-    params.set('assessmentQuery', query);
-  }
-  return `/personal/screening?${params.toString()}`;
 }

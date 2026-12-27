@@ -49,6 +49,11 @@ PERSONAL_NOTICES = """
     JOIN users staff ON staff.id = e.actor_id AND staff.role = 'admin'
     LEFT JOIN screenings s ON s.id = a.screening_id
     WHERE COALESCE(s.user_id, a.user_id) = ? AND e.from_status IN ('pending','processing') AND e.to_status = 'resolved'
+      AND NOT EXISTS (
+          SELECT 1 FROM risk_review_tasks rt
+          JOIN risk_reviews rr ON rr.user_id=rt.user_id AND rr.item_id=rt.subject AND rr.action='resolve_safety'
+          WHERE rt.alert_id=a.alert_id AND rt.track='safety'
+      )
     UNION ALL
     SELECT 'due-plan:' || p.id || ':' || p.due_at, NULL,
            '你设定的一项行动计划已到期。', datetime(p.due_at, '-8 hours'), NULL, 'plan', p.id, 0

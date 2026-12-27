@@ -26,7 +26,7 @@ import {
 /* 预警处置概览用的是分页接口 /api/admin/alerts，返回 { items, total, page, pageSize }
    信封而不是裸数组。以前这里用 mockApi.getAdminAlerts()（按数组返回），
    下面 alerts.filter() 就抛 "alerts.filter is not a function"，整页白屏。 */
-import { listAdminAlerts } from "../../services/adminApi";
+import { listAllAdminAlerts } from "../../services/adminApi";
 import { type AlertRecord } from "../data/adminMockData";
 import {
   ChartRange,
@@ -62,9 +62,9 @@ export default function AdminDashboard() {
       })
       .catch(() => {});
     // 预警处置概览用的原始记录（与管理端预警页同一个接口，不新增后端依赖）
-    listAdminAlerts({})
-      .then((page) => {
-        if (active) setAlerts(page.items);
+    listAllAdminAlerts()
+      .then((items) => {
+        if (active) setAlerts(items);
       })
       .catch(() => {});
     return () => {
@@ -407,7 +407,7 @@ export default function AdminDashboard() {
         <section className="ui-card p-6">
           <PanelHeading
             title="风险等级分布"
-            description="当前筛查结果的风险构成"
+              description="全部预警事件的风险构成（含历史已解决事件）"
           />
           <div className="relative h-48">
             <ResponsiveContainer width="100%" height="100%">
@@ -433,7 +433,7 @@ export default function AdminDashboard() {
               <span className="text-2xl font-semibold text-slate-800">
                 {total}
               </span>
-              <span className="mt-1 text-xs text-slate-400">筛查记录</span>
+              <span className="mt-1 text-xs text-slate-400">预警事件</span>
             </div>
           </div>
           <div className="mt-3 space-y-3">

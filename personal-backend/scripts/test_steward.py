@@ -50,8 +50,51 @@ class StewardTests(unittest.TestCase):
         self.enable();eid=self.seed()
         observation={'observations':[{'text':'近期表达了睡眠困扰','evidence_ids':[eid]}]}
         portrait={'portrait':[{'text':'你愿意表达感受，也在主动寻找照顾自己的方法。','evidence_ids':[eid]}]}
-        with patch.object(service.llm_client,'chat',side_effect=[json.dumps(observation),json.dumps(portrait)]):service.refresh('1')
+        with patch.object(service.settings,'llm_base_url','https://maas-api.cn-huabei-1.xf-yun.com/v1'),patch.object(service.llm_client,'chat',side_effect=[json.dumps(observation),json.dumps(portrait)]) as chat:service.refresh('1')
         self.assertTrue(self.client.get('/steward').json()['snapshot']['portrait'])
+        self.assertEqual(len(chat.call_args_list),2)
+        for call in chat.call_args_list:
+            self.assertEqual(call.kwargs['extra_body'],{'thinking':{'type':'disabled'}})
+
+    def test_mbti_self_report_replaces_previous_type(self):
+        self.enable()
+        for t in ('ISFJ','ESFJ','ESFJ'):
+            self.assertEqual(self.client.post('/steward/memories',json={'content':f'我的 MBTI 是 {t}'}).status_code,200)
+        with store.transaction() as c:
+            ev=store.rows(c,"SELECT body FROM steward_evidence WHERE user_id='1' AND source='manual'")
+            mem=store.rows(c,"SELECT content FROM steward_memories WHERE user_id='1'")
+        self.assertEqual([e['body'] for e in ev],['我的 MBTI 是 ESFJ'])
+        self.assertEqual([m['content'] for m in mem],['我的 MBTI 是 ESFJ'])
+        data=self.client.get('/steward').json()
+        self.assertEqual(data['indicators']['mbti']['type'],'ESFJ')
+        # 再次更正类型时仍然只保留最新报告，旧类型不并存。
+        self.client.post('/steward/memories',json={'content':'我的 MBTI 是 ISFJ'})
+        with store.transaction() as c:
+            ev=store.rows(c,"SELECT body FROM steward_evidence WHERE user_id='1' AND source='manual'")
+        self.assertEqual([e['body'] for e in ev],['我的 MBTI 是 ISFJ'])
+        data=self.client.get('/steward').json()
+        self.assertEqual(data['indicators']['mbti']['type'],'ISFJ')
+
+    def test_portrait_drops_mbti_echo_and_duplicates(self):
+        self.enable();eid=self.seed()
+        raw={'observations':[{'text':'近期有睡眠困扰','evidence_ids':[eid]}],
+             'portrait':[{'text':'我的 MBTI 是 ISFJ','evidence_ids':[eid]},
+                         {'text':'您愿意表达感受，也在寻找适合自己的调整方式。','evidence_ids':[eid]},
+                         {'text':'您愿意表达感受，也在寻找适合自己的调整方式','evidence_ids':[eid]}]}
+        with patch.object(service.llm_client,'chat',return_value=json.dumps(raw,ensure_ascii=False)):service.refresh('1')
+        portrait=self.client.get('/steward').json()['snapshot']['portrait']
+        self.assertEqual([p['text'] for p in portrait],['您愿意表达感受，也在寻找适合自己的调整方式。'])
+
+    def test_mbti_only_portrait_falls_back_to_focused_generation(self):
+        self.enable();eid=self.seed()
+        main={'observations':[{'text':'近期有睡眠困扰','evidence_ids':[eid]}],
+              'portrait':[{'text':'我的 MBTI 是 ISFJ','evidence_ids':[eid]},
+                          {'text':'我是 ISFJ。','evidence_ids':[eid]}]}
+        focused={'portrait':[{'text':'您愿意说出自己的困扰，这是照顾自己的开始。','evidence_ids':[eid]}]}
+        with patch.object(service.llm_client,'chat',side_effect=[json.dumps(main,ensure_ascii=False),json.dumps(focused,ensure_ascii=False)]):service.refresh('1')
+        portrait=self.client.get('/steward').json()['snapshot']['portrait']
+        self.assertEqual([p['text'] for p in portrait],['您愿意说出自己的困扰，这是照顾自己的开始。'])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.engine = create_engine('sqlite:///' + str(Path(self.tmp.name)/'test.db'), connect_args={'check_same_thread':False})

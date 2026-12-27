@@ -316,6 +316,15 @@ RAG 报告、AI 陪伴、推荐语、日常问询共用同一个 OpenAI 兼容�
 - 不配置也能跑通：相关功能自动降级为内置 Mock
 - 还原离线模式：`.\configure_api.ps1 -RestoreOffline`
 
+「我的档案 → 档案摘要」由主后端模型综合近 30 天量表与多模态记录、预警及近 30 天综合风险生成，相同证据会命中缓存。该功能有独立开关，不会开启其他个人端 RAG 外发：
+
+```env
+PERSONAL_ARCHIVE_SUMMARY_ENABLED=True
+PERSONAL_ARCHIVE_SUMMARY_TIMEOUT=90
+```
+
+本地配置已开启；示例与生产模板默认关闭，完成授权和数据处理审查后再开启。模型不可用时会明确显示「规则摘要」，不会伪装成 AI 输出。
+
 ### 哈希引擎参数（`backend/.env`）
 
 | 变量 | 默认值 | 说明 |

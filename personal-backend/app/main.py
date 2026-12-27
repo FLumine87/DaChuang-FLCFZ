@@ -7,6 +7,7 @@ from .api.v1.checkin import router as checkin_router
 from .api.v1.inference import router as inference_router
 from .api.v1.kg import router as kg_router
 from .api.v1.steward import router as steward_router
+from .api.v1.care import router as care_router
 from .config import settings
 from .core.neo4j import neo4j_health
 from .db.database import init_db
@@ -41,6 +42,7 @@ def _startup() -> None:
     # 问询出现的那一刻用户就在系统里，闭环是通的。
 
 
+app.include_router(care_router, prefix="/api/v1")
 app.include_router(kg_router, prefix="/api/v1")
 app.include_router(inference_router, prefix="/api/v1")
 app.include_router(alerts_router, prefix="/api/v1")

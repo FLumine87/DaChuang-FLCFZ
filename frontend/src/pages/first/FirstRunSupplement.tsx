@@ -172,7 +172,7 @@ export default function FirstRunSupplement() {
                 aria-selected={active}
                 disabled={saving}
                 onClick={() => setKind(item.id)}
-                className={`flex flex-col items-center gap-2 rounded-2xl border px-3 py-4 text-[13px] transition-all duration-200 ${
+                className={`q-option flex flex-col items-center gap-2 rounded-2xl border px-3 py-4 text-[13px] transition-all duration-200 ${
                   active
                     ? "border-primary-500 bg-primary-50/70 font-medium text-primary-700"
                     : "border-slate-200 bg-white text-slate-600 hover:border-primary-200 hover:bg-primary-50/40"

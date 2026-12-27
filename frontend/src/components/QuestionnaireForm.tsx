@@ -252,7 +252,7 @@ export default function QuestionnaireForm({
                               );
                             }
                           }}
-                          className={`cursor-pointer rounded-lg border px-3 py-2 text-center text-sm transition-all ${
+                          className={`q-option cursor-pointer rounded-lg border px-3 py-2 text-center text-sm transition-all ${
                             selected
                               ? "border-primary-600 bg-primary-500 font-medium text-white"
                               : "border-slate-200 bg-white text-slate-600 hover:border-primary-400 hover:bg-primary-50"

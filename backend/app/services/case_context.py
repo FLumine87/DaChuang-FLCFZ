@@ -23,9 +23,10 @@ async def load(case):
         "OR (a.screening_id IS NULL AND a.user_id=? AND ?=1) ORDER BY a.created_at DESC,a.id DESC",
         params + [user_id, user_id, user_id, int(unique)])
     supplements = await db.query_a(
-        f"SELECT * FROM screening_supplements WHERE (screening_id IN (SELECT s.screening_id FROM screenings s {selection}) AND (user_id IS NULL OR ? IS NULL OR user_id=?)) "
-        "OR (screening_id IS NULL AND user_id=? AND ?=1) ORDER BY created_at DESC,id DESC",
-        params + [user_id, user_id, user_id, int(unique)])
+        f"SELECT sp.* FROM screening_supplements sp WHERE (sp.screening_id IN (SELECT s.screening_id FROM screenings s {selection}) AND (sp.user_id IS NULL OR ? IS NULL OR sp.user_id=?)) "
+        "OR (sp.screening_id IS NULL AND sp.user_id=? AND ?=1) "
+        "OR (sp.screening_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM screenings missing WHERE missing.screening_id=sp.screening_id) AND sp.user_id=? AND ?=1) ORDER BY sp.created_at DESC,sp.id DESC",
+        params + [user_id, user_id, user_id, int(unique), user_id, int(unique)])
     return {"screenings": screenings, "alerts": alerts, "supplements": supplements,
             "ambiguous": bool(user_id and not unique)}
 

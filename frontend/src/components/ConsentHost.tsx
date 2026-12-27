@@ -31,7 +31,7 @@ export default function ConsentHost() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="consent-title"
-        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+        className="ui-modal-card w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
       >
         <div className="flex items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600">
