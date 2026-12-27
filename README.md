@@ -420,13 +420,6 @@ python scripts/eval_modality_matrix.py  # 九格（文/音/图 × 文/音/图）
 ### 检索效率
 
 单次检索平均 **43.8 ms**（P95 126.6 ms），候选占比 0.714，无全量回退。
-产物：`backend/data/hashing/eval_report.json`。
-
-> ⚠️ **`scripts/eval_retrieval.py` 是早期评测实现**，它直连 `engine.index.search()`
-> 取候选，**不经过引擎当前的时间窗 / 探测桶 / 模态轮转逻辑**，因此它的
-> T1/T2/T3 数字**不代表线上系统的真实检索路径**（实测同一索引下它报 T1 = 0.000，
-> 而走引擎完整路径的 `eval_modality_matrix.py` 测得音搜文 0.5956、文搜音 0.5902）。
-> **当前系统基线以上面的九格检索矩阵为准。**
 
 ## 部署
 

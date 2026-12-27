@@ -1,5 +1,16 @@
 """动态跨模态哈希检索的评测脚本（真实数据集语料）。
 
+⚠️ 口径说明（重要，用之前先读）
+--------------------------------
+本脚本是**早期评测实现**：候选取自 `engine.index.search()` 直连索引，
+**不经过引擎当前的时间窗 / 探测桶 / 模态轮转逻辑**，与线上实际检索路径不一致。
+实测同一份索引下：本脚本报 T1 同源跨模态召回 = 0.000，而走引擎完整路径的
+`scripts/eval_modality_matrix.py` 测得 音搜文 0.5956、文搜音 0.5902。
+
+→ **本脚本的 T1/T2/T3 数字不代表线上系统的真实检索水平**，
+  当前系统基线以 `eval_modality_matrix.py` 的九格矩阵为准。
+→ 需要做当前口径的检索质量评测，请用 `eval_modality_matrix.py`。
+
 语料：backend/data/hashing/real_corpus.db
       由 scripts/build_real_corpus.py 依据仓库外真实数据集（EATD-Corpus +
       CSEMOTIONS）离线构建（文本 + 语音双模态）。
