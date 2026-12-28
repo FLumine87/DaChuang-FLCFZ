@@ -31,6 +31,7 @@ import {
 
 } from "lucide-react";
 import { getCurrentSession, logout } from "../auth/session";
+import { prefetchPage, workspacePrefetchOrder } from "../routes/pageModules";
 import { getMyAccount } from "../services/mockApi";
 import Aurora from "./Aurora";
 import BrandLogo from "./BrandLogo";
@@ -72,20 +73,10 @@ const subscribeToViewport = (callback: () => void) => {
 };
 const getMobileSnapshot = () => window.matchMedia(mobileQuery).matches;
 
-/* 悬停预取：鼠标移到侧栏项上就把对应页面的 chunk 拉下来。
-   不预取的话，点下去才开始下载 —— 那一下就是"卡一下"。
-   这里只在悬停/聚焦时发一次，且失败静默（网络不好不该弹错）。 */
-const PREFETCH: Record<string, () => Promise<unknown>> = {
-  '/me/chat': () => import('../pages/me/ChatPage'),
-  '/me/kg': () => import('../pages/me/KgPage'),
-  '/me/feed': () => import('../pages/me/FeedPage'),
-};
-const prefetched = new Set<string>();
-function prefetch(path: string) {
-  if (prefetched.has(path) || !PREFETCH[path]) return;
-  prefetched.add(path);
-  void PREFETCH[path]().catch(() => prefetched.delete(path));
-}
+/* 预取统一走 routes/pageModules.ts 的 prefetchPage：
+   - 后台静默队列在首屏忙完后逐个预取当前角色的全部工作区页面；
+   - 侧栏悬停/聚焦立即插队预取，已下载的自动跳过。
+   只下代码，不调接口、不渲染页面。 */
 
 /* ── 顶栏下拉的锚定定位（portal 渲染） ───────────────────────────────────────
    顶栏 .nav-blur 上有 mask-image（毛玻璃底部渐隐），mask 作用于整个子树，
@@ -165,6 +156,42 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
   const username =
     getCurrentSession()?.username || (isAdmin ? "管理员" : "个人用户");
   const root = `/${mode}`;
+  /* 后台静默预取：首屏忙完后，利用浏览器空闲时间逐个把当前角色的工作区页面 chunk 下好。
+     每次只下一个，下完再等下一次空闲，不和当前页面抢带宽；鼠标悬停/聚焦侧栏时立即插队，
+     已预取过的自动跳过（pageModules 里按路径去重）。只下代码，不调接口、不渲染页面。 */
+  useEffect(() => {
+    let cancelled = false;
+    let idleId: number | undefined;
+    let timer: number | undefined;
+    const idle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const schedule = (fn: () => void) => {
+      if (typeof idle.requestIdleCallback === "function") {
+        idleId = idle.requestIdleCallback(fn, { timeout: 2000 });
+      } else {
+        timer = window.setTimeout(fn, 600);
+      }
+    };
+
+    const queue = [...workspacePrefetchOrder[isAdmin ? "admin" : "personal"]];
+    const step = () => {
+      if (cancelled) return;
+      const next = queue.shift();
+      if (!next) return;
+      void prefetchPage(next).then(() => {
+        if (!cancelled) schedule(step);
+      });
+    };
+    schedule(step);
+
+    return () => {
+      cancelled = true;
+      if (idleId !== undefined) idle.cancelIdleCallback?.(idleId);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [isAdmin]);
   const chatPage = location.pathname.replace(/\/$/, '') === `${root}/me/chat`;
   const [pageActionsSlot, setPageActionsSlot] = useState<HTMLDivElement | null>(null);
   const items: NavigationItem[] = [
@@ -474,8 +501,8 @@ export default function AppShell({ mode }: { mode: "admin" | "personal" }) {
                       key={item.path}
                       to={item.path}
                       onClick={closeNavigation}
-                      onMouseEnter={() => prefetch(item.path.replace(root, ''))}
-                      onFocus={() => prefetch(item.path.replace(root, ''))}
+                      onMouseEnter={() => prefetchPage(item.path)}
+                      onFocus={() => prefetchPage(item.path)}
                       className="sidebar-link"
                       aria-current={
                         active.path === item.path ? "page" : undefined
