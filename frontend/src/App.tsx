@@ -1,46 +1,44 @@
 import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, type ReactElement } from 'react';
-import Layout from './components/Layout';
 import RetainedWorkspace from './components/RetainedWorkspace';
 import ScrollToTop from './components/ScrollToTop';
 import ScrollHint from './components/ScrollHint';
-import Dashboard from './pages/Dashboard';
 
-import DataCollection from './pages/DataCollection';
-import ScreeningRecords from './pages/ScreeningRecords';
-import AccountSettings from './pages/AccountSettings';
-import PrivacyPolicy from './pages/PrivacyPolicy';
 import ConsentHost from './components/ConsentHost';
-import Alerts from './pages/Alerts';
-import Cases from './pages/Cases';
-import SystemSelector from './pages/SystemSelector';
-import AdminLayout from './admin/components/AdminLayout';
-import AdminDashboard from './admin/pages/AdminDashboard';
-import AdminScreening from './admin/pages/AdminScreening';
-import AdminDataCollection from './admin/pages/AdminDataCollection';
-import AdminReview from './admin/pages/AdminReview';
-import AdminRetrieval from './admin/pages/AdminRetrieval';
-import AdminCases from './admin/pages/AdminCases';
-import AdminAgentWorkspace from './admin/pages/AgentWorkspaceV2';
 import LandingPage from './pages/LandingPage';
 import MobileHome from './mobile/MobileHome';
-import MobileIntroPage from './mobile/MobileIntroPage';
 import { useClientMode } from './mobile/clientMode';
 import LoginPage from './pages/LoginPage';
-import WelcomePage from './pages/WelcomePage';
-import FirstRunQuestionnaire from './pages/first/FirstRunQuestionnaire';
-import FirstRunSupplement from './pages/first/FirstRunSupplement';
-import FirstRunResult from './pages/first/FirstRunResult';
-/* 「智能心理助手」三件套按需加载。
-   它们各自 280–410 行，且挂载时要读 localStorage、组装本机图谱 ——
-   之前是直接 import，全站打成一个 1.22 MB 的 bundle，点进去同步挂载就卡一下。
-   拆出去之后：首屏包变小，这三个页面各自一小块，切换时先出占位再填内容。 */
+import { getCurrentSession } from './auth/session';
+
+// Defer workspaces and charts until their route is visited.
+const Layout = lazy(() => import('./components/Layout'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const DataCollection = lazy(() => import('./pages/DataCollection'));
+const ScreeningRecords = lazy(() => import('./pages/ScreeningRecords'));
+const AccountSettings = lazy(() => import('./pages/AccountSettings'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const Alerts = lazy(() => import('./pages/Alerts'));
+const Cases = lazy(() => import('./pages/Cases'));
+const SystemSelector = lazy(() => import('./pages/SystemSelector'));
+const AdminLayout = lazy(() => import('./admin/components/AdminLayout'));
+const AdminDashboard = lazy(() => import('./admin/pages/AdminDashboard'));
+const AdminScreening = lazy(() => import('./admin/pages/AdminScreening'));
+const AdminDataCollection = lazy(() => import('./admin/pages/AdminDataCollection'));
+const AdminReview = lazy(() => import('./admin/pages/AdminReview'));
+const AdminRetrieval = lazy(() => import('./admin/pages/AdminRetrieval'));
+const AdminCases = lazy(() => import('./admin/pages/AdminCases'));
+const AdminAgentWorkspace = lazy(() => import('./admin/pages/AgentWorkspaceV2'));
+const MobileIntroPage = lazy(() => import('./mobile/MobileIntroPage'));
+const WelcomePage = lazy(() => import('./pages/WelcomePage'));
+const FirstRunQuestionnaire = lazy(() => import('./pages/first/FirstRunQuestionnaire'));
+const FirstRunSupplement = lazy(() => import('./pages/first/FirstRunSupplement'));
+const FirstRunResult = lazy(() => import('./pages/first/FirstRunResult'));
 const ChatPage = lazy(() => import('./pages/me/ChatPage'));
 const KgPage = lazy(() => import('./pages/me/KgPage'));
 const ProfilePage = lazy(() => import('./pages/me/ProfilePage'));
 const FeedPage = lazy(() => import('./pages/me/FeedPage'));
 const ActionsPage = lazy(() => import('./pages/me/ActionsPage'));
-import { getCurrentSession } from './auth/session';
 
 function RequireRole({ role, children }: { role: 'admin' | 'user'; children: ReactElement }) {
   const session = getCurrentSession();

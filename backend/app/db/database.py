@@ -345,6 +345,17 @@ CREATE INDEX IF NOT EXISTS ix_supplement_notes_user ON supplement_notes(user_id)
 """
 
 
+# Apply after legacy ALTERs and table rebuilds. See worker/seed/011_read_indexes.sql.
+READ_INDEXES = """
+CREATE INDEX IF NOT EXISTS ix_alerts_user_id ON alerts(user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_alerts_screening_id ON alerts(screening_id) WHERE screening_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_alerts_created ON alerts(created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_alerts_status_level ON alerts(status, level);
+CREATE INDEX IF NOT EXISTS ix_screenings_created ON screenings(created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_cases_updated ON cases(updated_at DESC, id DESC);
+"""
+
+
 def _get_local_conn() -> sqlite3.Connection:
     global _local_conn
     if _local_conn is None:
@@ -506,6 +517,7 @@ def init_db_sync() -> None:
         from app.services.risk_summary import SCHEMA as risk_schema
         for statement in risk_schema:
             conn.execute(statement)
+        conn.executescript(READ_INDEXES)
         _seed_demo_accounts(conn)
         # 量表模板：个人端提交量表时按 code 查表，表空会报「问卷不存在」。
         # 启动时补齐个人端的量表模板，保留现有模板及记录。
@@ -575,9 +587,10 @@ def execute(sql: str, params=()) -> int:
         raise RuntimeError("sync execute 不可在 Worker 使用，请改用 execute_a")
     with _local_lock:
         conn = _get_local_conn()
-        cur = conn.execute(sql, list(_norm_params(params)))
-        conn.commit()
-        return cur.lastrowid
+        # Roll back failed writes on the shared connection.
+        with conn:
+            cur = conn.execute(sql, list(_norm_params(params)))
+            return cur.lastrowid
 
 
 # ---------------- async（Worker D1 / 本地 sqlite3） ----------------
@@ -589,6 +602,7 @@ async def init_db() -> None:
         if env is None:
             return
         await env.DB.exec(SCHEMA_SQL)
+        await env.DB.exec(READ_INDEXES)
         from app.handlers.steward_bridge import SCHEMA as steward_schema
         await env.DB.exec(steward_schema)
         from app.services.risk_summary import SCHEMA as risk_schema

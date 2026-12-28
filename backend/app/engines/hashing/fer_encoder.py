@@ -17,6 +17,7 @@ except Exception:
 
 try:
     import onnxruntime as ort
+    ort.disable_telemetry_events()
     ort.set_default_logger_severity(3)
 except Exception:
     ort = None

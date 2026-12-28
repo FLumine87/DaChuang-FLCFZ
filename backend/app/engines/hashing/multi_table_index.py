@@ -22,12 +22,28 @@
    若候选不足再线性回退，保证必有结果。
 """
 import itertools
+from functools import lru_cache
 import math
 
 try:
     import numpy as np
 except Exception:  # pragma: no cover
     np = None
+
+
+def _probes(base, radius):
+    keys = [base]
+    for d in range(1, min(len(base), radius) + 1):
+        for comb in itertools.combinations(range(len(base)), d):
+            bits = list(base)
+            for i in comb:
+                bits[i] = "1" if bits[i] == "0" else "0"
+            keys.append("".join(bits))
+    return tuple(keys)
+
+
+# Only cache small combinations, never records or query results.
+_short_probes = lru_cache(maxsize=1024)(_probes)
 
 
 class MultiTableHashIndex:
@@ -49,6 +65,7 @@ class MultiTableHashIndex:
         self.epoch = epoch
         self.window_days = int(window_days)
 
+        self._window_ids = {}
         self.tables = {}        # window -> [band_dict, ...]
         self.records = {}       # unit_id -> meta（含 code / window）
         self.table_stats = {}   # window -> {size, sigma, rho, active}
@@ -90,6 +107,8 @@ class MultiTableHashIndex:
         if window is None:
             window = self.window_of(meta.get("date"))
         window = int(window)
+        if unit_id in self.records:
+            self.remove(unit_id)
         self._ensure_window(window)
         rec = dict(meta)
         bits = [1 if b else 0 for b in code]
@@ -97,6 +116,7 @@ class MultiTableHashIndex:
         rec["_packed"] = self._pack(bits)   # 打包成整数，汉明距离用异或+bit_count（快）
         rec["window"] = window
         self.records[unit_id] = rec
+        self._window_ids.setdefault(window, {})[unit_id] = None
         for b in range(self.num_bands):
             self.tables[window][b].setdefault(self._band_key(bits, b), []).append(unit_id)
         # 新数据插入后该窗口统计失效，待下次 evaluate_tables 重算
@@ -110,6 +130,7 @@ class MultiTableHashIndex:
         if not rec:
             return False
         window = rec.get("window", 0)
+        self._window_ids[window].pop(unit_id, None)
         if window in self.tables:
             for b in range(self.num_bands):
                 key = self._band_key(rec["code"], b)
@@ -123,6 +144,7 @@ class MultiTableHashIndex:
         return True
 
     def clear(self):
+        self._window_ids.clear()
         self.tables = {}
         self.records = {}
         self.table_stats = {}
@@ -144,15 +166,9 @@ class MultiTableHashIndex:
         base = self._band_key(code, band)
         if self.probe_bits <= 0:
             return (base,)
-        keys = [base]
-        idx = list(range(len(base)))
-        for d in range(1, self.probe_bits + 1):
-            for comb in itertools.combinations(idx, d):
-                lst = list(base)
-                for i in comb:
-                    lst[i] = "1" if lst[i] == "0" else "0"
-                keys.append("".join(lst))
-        return keys
+        if len(base) <= 8 and self.probe_bits <= 2:
+            return _short_probes(base, self.probe_bits)
+        return _probes(base, self.probe_bits)
 
     @staticmethod
     def _pack(bits):
@@ -183,7 +199,7 @@ class MultiTableHashIndex:
         """
         stats = []
         for window in sorted(self.tables.keys()):
-            ids = [uid for uid, r in self.records.items() if r.get("window") == window]
+            ids = list(self._window_ids.get(window, ()))
             size = len(ids)
             if size == 0:
                 self.table_stats[window] = {
@@ -234,14 +250,14 @@ class MultiTableHashIndex:
 
     def table_stats_list(self):
         """返回已评估的窗口表统计（未评估则先评估）。"""
-        if not self.table_stats:
+        if len(self.table_stats) != len(self.tables):
             self.evaluate_tables()
         return [self.table_stats[w] for w in sorted(self.table_stats.keys())]
 
     # ------------------------- 读 -------------------------
 
     def _active_windows(self):
-        if not self.table_stats:
+        if len(self.table_stats) != len(self.tables):
             self.evaluate_tables()
         active = [w for w, s in self.table_stats.items() if s.get("active")]
         return active or list(self.tables.keys())  # 全部不活跃时退回全表
@@ -326,8 +342,9 @@ class MultiTableHashIndex:
                 for key in self._probe_keys(query_code, b):
                     keys_probed += 1
                     self.probe_count += 1
-                    for uid in bands[b].get(key, ()):
-                        cand.add(uid)
+                    bucket = bands[b].get(key)
+                    if bucket:
+                        cand.update(bucket)
         cand -= exclude
         if allowed_ids is not None:
             cand &= allowed_ids
@@ -346,7 +363,11 @@ class MultiTableHashIndex:
                 # 否则每个窗口都会拿到全库结果，融合时互相覆盖，
                 # 表现为"所有命中都归属于最后扫描的那个窗口"。
                 probe = set(probe_windows)
-                pool = {uid: r for uid, r in self.records.items() if r.get("window") in probe}
+                if len(probe) == 1:
+                    pool = self._window_ids.get(probe_windows[0], ())
+                else:
+                    # Preserve the original global tie order for multi-window searches.
+                    pool = (uid for uid, row in self.records.items() if row["window"] in probe)
             cand = {uid for uid in pool if uid not in exclude}
             if allowed_ids is not None:
                 cand &= allowed_ids

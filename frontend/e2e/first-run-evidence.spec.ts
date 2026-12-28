@@ -15,7 +15,9 @@ async function mockServices(page: Page, failSync = false) {
   let searches = 0;
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/v1/health') {
+    if (path === '/api/v1/steward') {
+      await route.fulfill({ json: { settings: { enabled: false } } });
+    } else if (path === '/api/v1/health') {
       await route.fulfill({ json: { status: 'ok', mock_mode: false, neo4j_connected: true } });
     } else if (path === '/api/v1/kg/scale') {
       graphCalls.push('scale');
@@ -47,11 +49,11 @@ async function seedUser(page: Page, recordId?: string) {
 }
 
 test('首次结果分别展示哈希与图谱来源，并在同步和抽取完成后推理', async ({ page }) => {
-  const token = `${Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')}.${Buffer.from(JSON.stringify({ username: 'first-run-audit', role: 'user', exp: 9999999999 })).toString('base64url')}.sig`;
+  const token = `${Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url')}.${Buffer.from(JSON.stringify({ username: 'first-run-audit', role: 'user', exp: 9999999999 })).toString('base64url')}.sig`;
   await page.addInitScript(value => {
     localStorage.setItem('psych_token_persistent', value);
     localStorage.setItem('psych_first_run:v1:first-run-audit', JSON.stringify({ status: 'done', guideSeen: true }));
-    sessionStorage.setItem('psych_first_run:draft', JSON.stringify({
+    sessionStorage.setItem('psych_first_run:draft:first-run-audit', JSON.stringify({
       scaleId: 'PHQ-9', recordId: 'SCR-FIRST-1', score: 5, maxScore: 27, level: 'yellow',
       questionnaireVersion: '2026-11-standard-v1', answers: { '9': 0 },
       supplement: { kind: 'text', text: '最近睡不好，影响上课' },

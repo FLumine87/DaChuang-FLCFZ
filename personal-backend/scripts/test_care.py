@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import sys
 from unittest.mock import patch
@@ -193,7 +193,10 @@ class CareTests(unittest.TestCase):
             db.execute(c, "DELETE FROM care_preferences")
             service.put_evidence(c,'1','chat','x',db.now(),'我今天很开心',{})
             care.schedule(c,'1','old','care','每周回顾','过往通知',time.time()-2,time.time()+1000,[])
-        self.create(request_id='preserve_explicit')
+        # Resetting preferences restores quiet hours. Set this fixture to local noon.
+        tomorrow = datetime.now(ZoneInfo("Asia/Shanghai")) + timedelta(days=1)
+        due = tomorrow.replace(hour=12, minute=0, second=0).timestamp()
+        self.create(request_id='preserve_explicit', due=due, expires=due+3600)
         db.init()
         with db.transaction() as c:
             self.assertFalse(db.one(c,"SELECT 1 FROM care_tasks WHERE topic='每周回顾'"))

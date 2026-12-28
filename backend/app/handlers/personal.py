@@ -116,12 +116,12 @@ async def _attach_supplements(items: list) -> None:
         return
     placeholders = ",".join("?" for _ in ids)
     rows = await db.query_a(
-        f"SELECT * FROM screening_supplements WHERE screening_id IN ({placeholders}) ORDER BY id DESC",
+        "SELECT * FROM screening_supplements WHERE id IN ("
+        f"SELECT MAX(id) FROM screening_supplements WHERE screening_id IN ({placeholders}) "
+        "GROUP BY screening_id)",
         ids,
     )
-    latest: dict = {}
-    for r in rows:
-        latest.setdefault(r["screening_id"], r)  # DESC 排序 → 首见即最新
+    latest = {r["screening_id"]: r for r in rows}
     for it in items:
         sup = latest.get(it.get("id"))
         if not sup:
@@ -144,9 +144,19 @@ async def _attach_supplements(items: list) -> None:
         }
 
 
-async def _qn_name(questionnaire_id):
-    q = await db.query_one_a("SELECT name FROM questionnaires WHERE id = ?", (questionnaire_id,))
-    return q["name"] if q else "未知"
+# Direct and screening-based ownership may overlap.
+_OWN_ALERT = (
+    "a.id IN (SELECT id FROM alerts WHERE user_id=? UNION "
+    "SELECT linked.id FROM screenings own JOIN alerts linked ON linked.screening_id=own.id "
+    "WHERE own.user_id=?)"
+)
+
+
+async def _recent_screenings(user_id: int, limit: int):
+    return await db.query_a(
+        "SELECT s.*, COALESCE(q.name, '未知') AS questionnaire_name FROM screenings s "
+        "LEFT JOIN questionnaires q ON q.id=s.questionnaire_id WHERE s.user_id=? "
+        "ORDER BY s.screening_date DESC, s.id DESC LIMIT ?", (user_id, limit))
 
 
 async def _current_user_name(ctx: RequestContext):
@@ -167,12 +177,10 @@ async def _current_user_name(ctx: RequestContext):
 
 async def get_personal_screenings(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
-    rows = await db.query_a(
-        "SELECT * FROM screenings WHERE user_id = ? ORDER BY screening_date DESC, id DESC LIMIT 100",
-        (user_id,))
+    rows = await _recent_screenings(user_id, 100)
     items = []
     for s in rows:
-        qn = await _qn_name(s["questionnaire_id"])
+        qn = s["questionnaire_name"]
         items.append(_screening_item(s, qn))
     await _attach_supplements(items)
     return success_response(data=items)
@@ -518,12 +526,16 @@ async def _notes_by_supplement(user_id: int, supplement_ids: list) -> dict:
     ids = [int(i) for i in supplement_ids if i is not None]
     if not ids:
         return {}
-    marks = ",".join("?" for _ in ids)
-    rows = await db.query_a(
-        f"SELECT supplement_id, content, updated_at FROM supplement_notes "
-        f"WHERE user_id = ? AND supplement_id IN ({marks})",
-        (user_id, *ids))
-    return {r["supplement_id"]: r for r in rows}
+    notes = {}
+    for start in range(0, len(ids), 99):
+        batch = ids[start:start+99]
+        marks = ",".join("?" for _ in batch)
+        rows = await db.query_a(
+            "SELECT supplement_id, content, updated_at FROM supplement_notes "
+            f"WHERE user_id = ? AND supplement_id IN ({marks})",
+            (user_id, *batch))
+        notes.update((r["supplement_id"], r) for r in rows)
+    return notes
 
 
 async def get_personal_supplements(ctx: RequestContext):
@@ -775,29 +787,25 @@ async def get_personal_dashboard(ctx: RequestContext):
         for q in questionnaires
     ]
 
-    screenings = await db.query_a(
-        "SELECT * FROM screenings WHERE user_id = ? ORDER BY screening_date DESC, id DESC LIMIT 10",
-        (user_id,))
+    screenings = await _recent_screenings(user_id, 10)
     screening_records = []
     for s in screenings:
-        qn = await _qn_name(s["questionnaire_id"])
+        qn = s["questionnaire_name"]
         screening_records.append(_screening_item(s, qn))
     await _attach_supplements(screening_records)
 
     alerts = await db.query_a(
-        "SELECT a.* FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC, a.id DESC",
+        "SELECT a.* FROM alerts a "
+        f"WHERE {_OWN_ALERT} ORDER BY a.created_at DESC, a.id DESC",
         (user_id, user_id))
     warning_events = [_warning_dict(a) for a in alerts]
 
     mood_trend = []
 
     dist = {}
-    for level in ("green", "yellow", "orange", "red"):
-        row = await db.query_one_a(
-            "SELECT COUNT(*) AS c FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-            "WHERE (s.user_id = ? OR a.user_id = ?) AND a.level = ?", (user_id, user_id, level))
-        dist[level] = row["c"] if row else 0
+    for alert in alerts:
+        level = alert.get("level")
+        dist[level] = dist.get(level, 0) + 1
     warning_distribution = [
         {"name": "正常", "value": dist.get("green", 0), "color": "#22c55e"},
         {"name": "关注", "value": dist.get("yellow", 0), "color": "#f59e0b"},
@@ -808,7 +816,7 @@ async def get_personal_dashboard(ctx: RequestContext):
     timeline_query = screenings[:5]
     personal_timeline = []
     for s in timeline_query:
-        qn = await _qn_name(s["questionnaire_id"])
+        qn = s["questionnaire_name"]
         # 量表名本身可能已含「筛查」（如"PHQ-9 抑郁筛查"），避免拼成"…筛查筛查"
         qn_label = qn if str(qn).endswith("筛查") else f"{qn}筛查"
         personal_timeline.append({
@@ -862,8 +870,7 @@ async def get_personal_warnings(ctx: RequestContext):
     requested = str(ctx.query.get('alert') or '')
     alerts = await db.query_a(
         f"SELECT a.*, t.track AS review_track, {CURRENT_LEVEL} AS current_level, {STALE_EVIDENCE} AS stale_evidence "
-        "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id WHERE (s.user_id=? OR a.user_id=?) "
+        f"FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id WHERE {_OWN_ALERT} "
         "ORDER BY (a.alert_id=?) DESC, (t.track='safety' AND a.status IN ('pending','processing')) DESC, "
         "a.created_at DESC, a.id DESC LIMIT 100",
         (uid, uid, requested))
@@ -895,19 +902,17 @@ async def generate_personal_archive_summary(ctx: RequestContext):
 
 async def get_personal_profile(ctx: RequestContext):
     user_id = int(ctx.user["sub"])
-    screenings = await db.query_a(
-        "SELECT * FROM screenings WHERE user_id = ? ORDER BY screening_date DESC, id DESC LIMIT 40",
-        (user_id,))
+    screenings = await _recent_screenings(user_id, 40)
     screening_records = []
     for s in screenings:
-        qn = await _qn_name(s["questionnaire_id"])
+        qn = s["questionnaire_name"]
         screening_records.append(_screening_item(s, qn))
     await _attach_supplements(screening_records)
 
     alerts = await db.query_a(
         "SELECT a.*, s.screening_id AS linked_screening_id FROM alerts a "
         "LEFT JOIN screenings s ON a.screening_id = s.id "
-        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC, a.id DESC LIMIT 40",
+        f"WHERE {_OWN_ALERT} ORDER BY a.created_at DESC, a.id DESC LIMIT 40",
         (user_id, user_id))
     warning_events = [_warning_dict(a) for a in alerts]
 
@@ -923,7 +928,7 @@ async def get_personal_profile(ctx: RequestContext):
 
     scr_events = []
     for s in screenings[:_SCR_LIMIT]:
-        qn = await _qn_name(s["questionnaire_id"])
+        qn = s["questionnaire_name"]
         # 量表名本身可能已含「筛查」（如"PHQ-9 抑郁筛查"），避免拼成"…筛查筛查"
         qn_label = qn if str(qn).endswith("筛查") else f"{qn}筛查"
         scr_events.append({
@@ -1240,8 +1245,8 @@ async def _ensure_auto_plans(user_id: int) -> None:
         "SELECT * FROM screening_supplements WHERE user_id = ? ORDER BY id DESC LIMIT 5",
         (user_id,))
     alerts = await db.query_a(
-        "SELECT a.* FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "WHERE (s.user_id = ? OR a.user_id = ?) ORDER BY a.created_at DESC LIMIT 20",
+        "SELECT a.* FROM alerts a "
+        f"WHERE {_OWN_ALERT} ORDER BY a.created_at DESC LIMIT 20",
         (user_id, user_id))
 
     now = datetime.now()

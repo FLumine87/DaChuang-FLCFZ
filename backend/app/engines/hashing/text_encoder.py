@@ -11,6 +11,7 @@
 """
 import os
 import sys
+import threading
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -22,6 +23,7 @@ except Exception:
 
 try:
     import onnxruntime as ort
+    ort.disable_telemetry_events()
     ort.set_default_logger_severity(3)
 except Exception:
     ort = None
@@ -70,7 +72,13 @@ class TextEncoder:
             self.reason = f"分词器文件不存在: {self.tokenizer_path}"
             return
         try:
-            self.session = ort.InferenceSession(self.model_path)
+            options = ort.SessionOptions()
+            try:
+                threads = int(os.getenv("HASHING_ORT_THREADS", "2"))
+            except ValueError:
+                threads = 2
+            options.intra_op_num_threads = min(max(1, threads), os.cpu_count() or 1)
+            self.session = ort.InferenceSession(self.model_path, sess_options=options)
             self.tokenizer = Tokenizer.from_file(self.tokenizer_path)
             self.tokenizer.enable_truncation(max_length=MAX_LEN)
             self.tokenizer.enable_padding(length=None)
@@ -128,18 +136,21 @@ def _warn_unavailable(reason: str) -> None:
     print("=" * 72, file=sys.stderr)
 
 
+_LOAD_LOCK = threading.Lock()
+
+
 def get_text_encoder() -> Optional[TextEncoder]:
     global _ENCODER, _TRIED
     if _TRIED:
         return _ENCODER
-    _TRIED = True
-    enc = TextEncoder()
-    if enc.available:
-        _ENCODER = enc
-    else:
-        _ENCODER = None
-        _warn_unavailable(enc.reason)
-    return _ENCODER
+    with _LOAD_LOCK:
+        if not _TRIED:
+            enc = TextEncoder()
+            _ENCODER = enc if enc.available else None
+            if not enc.available:
+                _warn_unavailable(enc.reason)
+            _TRIED = True
+        return _ENCODER
 
 
 def status() -> Dict:

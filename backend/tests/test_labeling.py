@@ -46,10 +46,14 @@ class TagWriteTest(unittest.TestCase):
         cls.workdir = tempfile.mkdtemp(prefix="label_test_")
         cls.engine = _new_engine(cls.workdir)
         import app.engines as engines_pkg
+        cls.previous_engine = engines_pkg._HASHING_ENGINE
         engines_pkg._HASHING_ENGINE = cls.engine
 
     @classmethod
     def tearDownClass(cls):
+        import app.engines as engines_pkg
+        engines_pkg._HASHING_ENGINE = cls.previous_engine
+        cls.engine._store.close()
         shutil.rmtree(cls.workdir, ignore_errors=True)
 
     def test_set_tags_updates_index(self):

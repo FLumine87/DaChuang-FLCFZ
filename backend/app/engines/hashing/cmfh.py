@@ -253,6 +253,7 @@ class OnlineSupervisedCMFH:
         self.K = code_length
         self.lambda_s = lambda_s
         self.modalities = []
+        self._projections = {}
         self.W = {}          # modality -> (d_m × K) 投影矩阵
         self.B = None        # 训练样本符号码 (n×K)，取值 ±1
         self.continuous = None   # 训练样本符号化之前的连续码 (n×K)
@@ -272,6 +273,7 @@ class OnlineSupervisedCMFH:
         similarity : n×n 监督相似度矩阵（对称，元素∈[0,1] 或含负）
         返回训练样本二值码 B (n×K)
         """
+        self._projections.clear()
         mods = list(features.keys())
         self.modalities = mods
         n = len(similarity)
@@ -437,6 +439,13 @@ class OnlineSupervisedCMFH:
             if Wm is None or len(vec) != len(Wm[0]):
                 missed.append(m)
                 continue
+            # A fit or a model restore replaces Wm. Keep the JSON form for storage.
+            if linalg._NP:
+                cached = self._projections.get(m)
+                if cached is None or cached[0] is not Wm:
+                    cached = (Wm, np.asarray(Wm, dtype=np.float64))
+                    self._projections[m] = cached
+                Wm = cached[1]
             s = linalg.matvec(Wm, linalg.normalize_row(vec))   # 长度 K
             for k in range(self.K):
                 acc[k] += s[k]

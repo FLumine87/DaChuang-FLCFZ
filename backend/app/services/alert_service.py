@@ -56,25 +56,17 @@ async def delete_rule(rule_id: int) -> bool:
 
 
 async def get_stats() -> dict:
-    async def count(where="", params=()):
-        row = await db.query_one_a(
-            "SELECT COUNT(*) AS c FROM alerts" + (" WHERE " + where if where else ""), params
-        )
-        return row["c"] if row else 0
-
-    return {
-        "total": await count(),
-        "pending": await count("status = 'pending'"),
-        "processing": await count("status = 'processing'"),
-        "resolved": await count("status = 'resolved'"),
-        "closed": await count("status = 'closed'"),
-        "by_level": {
-            "green": await count("level = 'green'"),
-            "yellow": await count("level = 'yellow'"),
-            "orange": await count("level = 'orange'"),
-            "red": await count("level = 'red'"),
-        },
-    }
+    counts = dict.fromkeys(("pending", "processing", "resolved", "closed"), 0)
+    levels = dict.fromkeys(("green", "yellow", "orange", "red"), 0)
+    total = 0
+    for row in await db.query_a("SELECT status, level, COUNT(*) AS n FROM alerts GROUP BY status, level"):
+        n = row["n"]
+        total += n
+        if row["status"] in counts:
+            counts[row["status"]] += n
+        if row["level"] in levels:
+            levels[row["level"]] += n
+    return {"total": total, **counts, "by_level": levels}
 
 
 async def get_alerts(page: int = 1, page_size: int = 10, level: Optional[str] = None,
@@ -88,9 +80,9 @@ async def get_alerts(page: int = 1, page_size: int = 10, level: Optional[str] = 
         params.append(status)
 
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
-    total = await db.query_one_a(
+    total = (await db.query_one_a(
         "SELECT COUNT(*) AS c FROM alerts a" + where_sql, params
-    )["c"]
+    ))["c"]
 
     offset = (page - 1) * page_size
     rows = await db.query_a(

@@ -175,11 +175,12 @@ def compile_subjects(records):
 async def current_subjects(subjects,scope):
     if scope!='live':return subjects
     from app.services import risk_summary
+    risks = {uid: result async for uid, result in risk_summary.summaries(
+        (s.get('user_id') for s in subjects if s.get('linked')), unique_cases=True)}
     for subject in subjects:
         subject['recorded_level']=subject.get('recorded_level',subject.get('alert_level'))
         uid=subject.get('user_id')
-        count=await db.query_one_a('SELECT COUNT(*) AS n FROM cases WHERE user_id=?',(uid,)) if uid is not None else None
-        current=await risk_summary.summary(uid) if uid is not None and subject.get('linked') and count['n']==1 else None
+        current = risks.get(uid) if subject.get('linked') else None
         subject['alert_level']=current['level'] if current else 'unknown'
         subject['risk_summary']=current
         subject['reasons']=[r['text'] for r in current['reasons']] if current else ['缺少唯一账号关联，当前综合风险待评估']

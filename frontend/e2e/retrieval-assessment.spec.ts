@@ -55,6 +55,12 @@ async function setup(page: Page, history = false, ragResponse: (body: Record<str
   return { requests, saved:()=>saved };
 }
 
+async function openAnalysisPreferences(page: Page) {
+  const summary = page.locator('summary').filter({ hasText: '检索与分析偏好' });
+  await expect(summary).toBeVisible();
+  if (!(await summary.evaluate(el => el.closest('details')?.open))) await summary.click();
+}
+
 test('设置开启后检索直接存档，关闭后恢复询问，关闭归档时仅检索', async ({page}) => {
   const calls = await setup(page);
   const settings = '/#/personal/settings';
@@ -77,12 +83,14 @@ test('设置开启后检索直接存档，关闭后恢复询问，关闭归档�
 
   await page.goto(settings);
   await expect(preference).toBeChecked();
+  await openAnalysisPreferences(page);
   await page.getByRole('checkbox',{name:/送入检索数据/}).uncheck();
   await search('只做检索');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(calls.saved()).toBe(1);
 
   await page.goto(settings);
+  await openAnalysisPreferences(page);
   await page.getByRole('checkbox',{name:/送入检索数据/}).check();
   await preference.uncheck();
   await expect(page.getByText('已恢复每次提交前确认。')).toBeVisible();
@@ -233,6 +241,7 @@ test('在设置关闭原文和归档后，已打开的检索页下一次请求�
     await expect(card.getByRole('status')).toContainText('大模型思考中');
     expect(calls.requests.find(r=>r.path==='/api/personal/rag-report')?.body).toMatchObject({includeOriginalInput:true,query:'开心'});
     await page.goto('/#/personal/settings');
+    await openAnalysisPreferences(page);
     await page.getByRole('checkbox',{name:/结合本次原始输入分析/}).uncheck();
     await page.getByRole('checkbox',{name:/送入检索数据/}).uncheck();
     await page.goto('/#/personal/screening?tab=retrieval');
