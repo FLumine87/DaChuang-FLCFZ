@@ -723,6 +723,16 @@ export async function createPersonalPlan(input: {
   return data?.plan ?? null;
 }
 
+/** 给待进行的计划设置（或修改）提醒/截止时间；dueAt 传空串表示清空。 */
+export async function updatePersonalPlan(
+  id: number,
+  input: { dueAt: string },
+): Promise<ActionPlanItem | null> {
+  if (USE_MOCK) return null;
+  const data = await request.put<{ plan: ActionPlanItem | null }>(`/api/personal/plans/${id}`, input);
+  return data?.plan ?? null;
+}
+
 export async function completePersonalPlan(id: number): Promise<ActionPlanItem | null> {
   if (USE_MOCK) return null;
   const data = await request.post<{ plan: ActionPlanItem | null }>(

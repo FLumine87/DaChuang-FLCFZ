@@ -114,6 +114,26 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call('POST', '/api/personal/plans/1/complete', self.student))[0], 200)
         self.assertEqual((await self.inbox(self.student))['items'], [])
 
+    async def test_undated_plan_can_set_a_reminder_time(self):
+        pid = db.execute("INSERT INTO action_plans(user_id,title,source,status) VALUES (?,?,?,'pending')",
+                         (self.student, '补设提醒', 'user'))
+        self.assertEqual((await self.inbox(self.student))['items'], [])
+        code, response = await self.call('PUT', f'/api/personal/plans/{pid}', self.student,
+                                         {'dueAt': '2000-01-01T09:30'})
+        self.assertEqual(code, 200, response)
+        self.assertEqual(response['data']['plan']['dueAt'], '2000-01-01 09:30')
+        notices = (await self.inbox(self.student))['items']
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0]['path'], f'/personal/dashboard?plan={pid}')
+        # 格式不对、别人的计划、已归档计划都不能改
+        self.assertEqual((await self.call('PUT', f'/api/personal/plans/{pid}', self.student,
+                                          {'dueAt': 'not-a-date'}))[0], 400)
+        self.assertEqual((await self.call('PUT', f'/api/personal/plans/{pid}', self.other,
+                                          {'dueAt': '2099-01-01 09:00'}))[0], 404)
+        self.assertEqual((await self.call('POST', f'/api/personal/plans/{pid}/complete', self.student))[0], 200)
+        self.assertEqual((await self.call('PUT', f'/api/personal/plans/{pid}', self.student,
+                                          {'dueAt': '2099-01-01 09:00'}))[0], 400)
+
     async def test_case_review_links_to_the_exact_collection(self):
         media = db.execute("INSERT INTO screening_supplements(user_id,kind,text,created_at) "
                            "VALUES (?,'text','私密素材。我去年想过自杀，现在没有这种想法。',datetime('now','-20 days'))", (self.student,))

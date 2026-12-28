@@ -9,6 +9,7 @@ import {
   deletePersonalPlan,
   getPersonalPlans,
   restorePersonalPlan,
+  updatePersonalPlan,
   type ActionPlanItem,
   type PersonalPlansResponse,
 } from '../services/mockApi';
@@ -82,6 +83,14 @@ function defaultDue(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/** 默认提醒时间：明天上午 9 点（datetime-local 只吃 YYYY-MM-DDTHH:MM） */
+function defaultRemind(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T09:00`;
+}
+
 export default function ActionPlanCard() {
   const pageActive=usePageActive();
   const [params] = useSearchParams();
@@ -101,6 +110,10 @@ export default function ActionPlanCard() {
   const [due, setDue] = useState(defaultDue);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  /** 正在为哪条待进行计划补设提醒时间（null = 没有）；配合 remindAt 使用 */
+  const [remindEditingId, setRemindEditingId] = useState<number | null>(null);
+  const [remindAt, setRemindAt] = useState(defaultRemind);
 
   const [archiveOpen, setArchiveOpen] = useState(false);
   /** 正在等待二次确认永久删除的那条（null = 没有）。
@@ -271,6 +284,26 @@ export default function ActionPlanCard() {
     }
   };
 
+  /** 给没有截止时间的待进行计划补设提醒时间 */
+  const handleSetRemind = async (item: ActionPlanItem) => {
+    if (busyId !== null) return;
+    if (!remindAt) {
+      setError('请选择提醒时间');
+      return;
+    }
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await updatePersonalPlan(item.id, { dueAt: remindAt });
+      setRemindEditingId(null);
+      await reload();
+    } catch (e) {
+      await settleFailure(e, '提醒时间未保存，请重试');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <section ref={card} className="action-plan-card ui-card self-start p-4 sm:p-5">
       <p className="sr-only" role="status" aria-live="polite">{completionNotice}</p>
@@ -417,14 +450,67 @@ export default function ActionPlanCard() {
                     </p>
                   )}
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]">
-                    <span className={`inline-flex items-center gap-1 ${d.tone}`}>
-                      <Clock className="h-3 w-3" />
-                      截止 {d.text}
-                    </span>
-                    {plan.source === 'auto' && (
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">
-                        系统提醒
-                      </span>
+                    {remindEditingId === plan.id ? (
+                      <div className="flex w-full flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-1 text-slate-500">
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          提醒时间
+                        </label>
+                        <input
+                          type="datetime-local"
+                          autoFocus
+                          aria-label={`为「${plan.title}」设置提醒时间`}
+                          value={remindAt}
+                          onChange={(e) => setRemindAt(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSetRemind(plan);
+                            if (e.key === 'Escape') setRemindEditingId(null);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[12px] text-slate-600 outline-none focus:border-primary-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSetRemind(plan)}
+                          disabled={busyId !== null}
+                          className="rounded-lg bg-primary-500 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-primary-600 disabled:opacity-60"
+                        >
+                          {busyId === plan.id ? '保存中…' : '保存'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRemindEditingId(null)}
+                          disabled={busyId !== null}
+                          className="rounded-lg px-2 py-1 text-[11.5px] text-slate-500 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className={`inline-flex items-center gap-1 ${d.tone}`}>
+                          <Clock className="h-3 w-3" />
+                          截止 {d.text}
+                        </span>
+                        {!parsePlanTime(plan.dueAt) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRemindEditingId(plan.id);
+                              setRemindAt(defaultRemind());
+                            }}
+                            disabled={busyId !== null}
+                            className="inline-flex items-center gap-1 font-medium text-primary-600 transition-colors hover:text-primary-700 disabled:opacity-50"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            设置提醒时间
+                          </button>
+                        )}
+                        {plan.source === 'auto' && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">
+                            系统提醒
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

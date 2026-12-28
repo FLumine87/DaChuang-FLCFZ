@@ -70,6 +70,8 @@ ROUTES = [
     # GET 时会顺带按规则补生成"该提醒的事"（如两周没做量表），因此是幂等的 GET。
     ("GET", "/api/personal/plans", personal.get_personal_plans, "user"),
     ("POST", "/api/personal/plans", personal.create_personal_plan, "user"),
+    # 给没设截止时间的计划补设（或修改）提醒时间
+    ("PUT", "/api/personal/plans/{plan_id}", personal.update_personal_plan, "user"),
     ("POST", "/api/personal/plans/{plan_id}/complete", personal.complete_personal_plan, "user"),
     # 归档里的「回归」：误标完成时把计划退回待进行
     ("POST", "/api/personal/plans/{plan_id}/restore", personal.restore_personal_plan, "user"),

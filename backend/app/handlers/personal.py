@@ -1166,6 +1166,24 @@ def _plan_row(r: dict) -> dict:
     }
 
 
+def _normalize_plan_due(due: str) -> str | None:
+    """把前端传来的截止/提醒时间规整成 `YYYY-MM-DD HH:MM:SS`；空串表示不设。"""
+    due = (due or "").strip()
+    if not due:
+        return None
+    raw = due.replace("T", " ")
+    # 日期控件只给到 YYYY-MM-DD，补成当天 23:59，符合"截止"的语义
+    if len(raw) == 10:
+        raw = f"{raw} 23:59:00"
+    elif len(raw) == 16:
+        raw = f"{raw}:00"
+    try:
+        datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        raise HttpError(400, "截止时间格式不正确")
+    return raw[:19]
+
+
 def _days_since(ts) -> int | None:
     """把库里那串时间解析成"距今天数"，解析不出来返回 None。"""
     if not ts:
@@ -1306,21 +1324,7 @@ async def create_personal_plan(ctx: RequestContext):
     if len(title) > 200:
         raise HttpError(400, "计划内容过长（最多 200 字）")
 
-    due = (data.get("dueAt") or "").strip()
-    if due:
-        raw = due.replace("T", " ")
-        # 日期控件只给到 YYYY-MM-DD，补成当天 23:59，符合"截止"的语义
-        if len(raw) == 10:
-            raw = f"{raw} 23:59:00"
-        elif len(raw) == 16:
-            raw = f"{raw}:00"
-        try:
-            datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
-        except Exception:
-            raise HttpError(400, "截止时间格式不正确")
-        due = raw[:19]
-    else:
-        due = None
+    due = _normalize_plan_due(data.get("dueAt") or "")
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     await db.execute_a(
@@ -1330,6 +1334,30 @@ async def create_personal_plan(ctx: RequestContext):
          "pending", due, now))
     row = await db.query_one_a(
         "SELECT * FROM action_plans WHERE user_id = ? ORDER BY id DESC LIMIT 1", (user_id,))
+    return success_response(data={"plan": _plan_row(row) if row else None})
+
+
+async def update_personal_plan(ctx: RequestContext, plan_id: str):
+    """给待进行的计划设置（或修改）提醒/截止时间。"""
+    user_id = int(ctx.user["sub"])
+    try:
+        pid = int(plan_id)
+    except Exception:
+        raise HttpError(400, "计划 ID 不正确")
+
+    row = await db.query_one_a(
+        "SELECT * FROM action_plans WHERE id = ? AND user_id = ?", (pid, user_id))
+    if not row:
+        raise HttpError(404, "计划不存在")
+    if (row.get("status") or "pending") != "pending":
+        raise HttpError(400, "只有待进行的计划可以设置提醒时间")
+
+    data = ctx.body or {}
+    if "dueAt" not in data:
+        raise HttpError(400, "缺少提醒时间")
+    due = _normalize_plan_due(data.get("dueAt") or "")
+    await db.execute_a("UPDATE action_plans SET due_at = ? WHERE id = ?", (due, pid))
+    row = await db.query_one_a("SELECT * FROM action_plans WHERE id = ?", (pid,))
     return success_response(data={"plan": _plan_row(row) if row else None})
 
 
