@@ -8,6 +8,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
@@ -25,6 +26,8 @@ UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 
 class ApiHandler(BaseHTTPRequestHandler):
     server_version = "MentalScreening/1.0"
+    timeout = 60  # idle socket timeout, not an application/model deadline
+    max_body = 60 * 1024 * 1024  # match the reverse proxy
 
     def log_message(self, fmt, *args):  # 静默访问日志
         pass
@@ -41,13 +44,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             return False
         ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
         with open(target, "rb") as fh:
-            data = fh.read()
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=3600")
-        self.end_headers()
-        self.wfile.write(data)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            size = os.fstat(fh.fileno()).st_size
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.end_headers()
+            self.wfile.flush()
+            if size and hasattr(os, "sendfile") and hasattr(self.connection, "sendfile"):
+                self.connection.sendfile(fh, count=size)
+            elif size:
+                shutil.copyfileobj(fh, self.wfile, length=1024 * 1024)
         return True
 
     def _handle(self):
@@ -56,8 +63,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         if self.command == "GET" and parsed.path.startswith("/uploads/"):
             if self._serve_upload(parsed.path):
                 return
-        length = int(self.headers.get("Content-Length") or 0)
+        lengths = self.headers.get_all("Content-Length", [])
+        value = lengths[0].strip() if lengths else "0"
+        # HTTP/1.0 with buffered fixed-length bodies from the reverse proxy.
+        if (len(lengths) > 1 or "Transfer-Encoding" in self.headers or
+                not value.isascii() or not value.isdecimal()):
+            return self._json(400, {"code": 400, "message": "请求长度无效", "data": None})
+        value = value.lstrip("0") or "0"
+        if len(value) > len(str(self.max_body)) or int(value) > self.max_body:
+            return self._json(413, {"code": 413, "message": "请求内容过大", "data": None})
+        length = int(value)
         body = self.rfile.read(length) if length else b""
+        if len(body) != length:
+            return self._json(400, {"code": 400, "message": "请求内容不完整", "data": None})
         headers = {k: v for k, v in self.headers.items()}
 
         try:
@@ -68,7 +86,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             status = 500
             payload = {"code": 500, "message": f"服务器内部错误: {e}", "data": None}
 
-        resp_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._json(status, payload)
+
+    def _json(self, status, payload):
+        resp_body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         for k, v in CORS_HEADERS.items():
             self.send_header(k, v)
@@ -90,29 +111,33 @@ class ApiHandler(BaseHTTPRequestHandler):
     do_DELETE = _handle
 
 
+def _warmup_search():
+    """Use the same thread-safe initialization as the first real request."""
+    from app.config import settings
+    from app.engines import get_hashing_engine
+    from app.engines.hashing.mock_engine import MockHashingEngine
+
+    try:
+        engine = get_hashing_engine()
+        asyncio.run(engine.initialize())
+        if isinstance(engine, MockHashingEngine):
+            if not settings.HASHING_USE_MOCK:
+                print("[warn] 真实检索引擎不可用，当前已降级为模拟检索。")
+            return
+        from app.engines.hashing.text_encoder import get_text_encoder
+        if get_text_encoder() is None:
+            print("[warn] 未找到 bge 文本模型，当前使用 TF 275 维特征，检索精度会低于设计值。")
+            print("       python scripts/fetch_bge_model.py")
+    except Exception as exc:
+        print(f"[warn] 哈希引擎预热失败，首次检索将现场初始化: {type(exc).__name__}")
+
+
 def run_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     # 启动前初始化数据库（幂等，本地同步建表）
     from app.db.database import init_db_sync
     os.makedirs(UPLOAD_ROOT, exist_ok=True)
     init_db_sync()
-    # 预热哈希引擎：否则首个检索请求要现场加载 bge 模型（91MB）并构建
-    # 13938 个单元的位带索引，实测首屏等待 1.74 秒，后续只要 0.05 秒。
-    try:
-        from app.engines import get_hashing_engine
-        get_hashing_engine()._do_initialize()
-    except Exception as exc:
-        print(f"[warn] 哈希引擎预热失败，首次检索将现场初始化: {exc}")
-
-    # 模型缺失会静默退回 TF 275 维，检索精度明显下降但不报错。
-    # 这里显式告警，避免用户把"效果差"误判成别的原因。
-    try:
-        from app.engines.hashing.text_encoder import get_text_encoder
-        if get_text_encoder() is None:
-            print("[warn] 未找到 bge 文本模型，当前使用 TF 275 维特征，")
-            print("       检索精度会低于设计值。获取方式：")
-            print("       python scripts/fetch_bge_model.py")
-    except Exception:
-        pass
+    _warmup_search()
 
     httpd = ThreadingHTTPServer((host, port), ApiHandler)
     print(f"轻量后端已启动: http://{host}:{port}")

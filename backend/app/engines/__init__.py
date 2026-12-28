@@ -1,3 +1,8 @@
+import threading
+
+_ENGINE_LOCK = threading.RLock()
+
+
 def get_rag_engine():
     """
     获取RAG引擎实例
@@ -41,6 +46,14 @@ def get_image_index():
     global _IMAGE_INDEX
     if _IMAGE_INDEX is not None:
         return _IMAGE_INDEX
+    with _ENGINE_LOCK:
+        if _IMAGE_INDEX is None:
+            return _load_image_index()
+        return _IMAGE_INDEX
+
+
+def _load_image_index():
+    global _IMAGE_INDEX
     from app.core import runtime
     if runtime.is_worker():
         return None
@@ -79,6 +92,14 @@ def get_hashing_engine():
     #     Worker 磁盘为临时内存文件系统，重启即失，无法冷启动复用。
     # （预留改进方向：付费计划 / 独立计算 Worker / 接入 Vectorize 承载检索后，
     #   可在此放开真实引擎；本地开发不受影响。）
+    with _ENGINE_LOCK:
+        if _HASHING_ENGINE is None:
+            return _load_hashing_engine()
+        return _HASHING_ENGINE
+
+
+def _load_hashing_engine():
+    global _HASHING_ENGINE
     from app.core import runtime
     if runtime.is_worker():
         from app.engines.hashing.mock_engine import MockHashingEngine

@@ -40,10 +40,21 @@ async def get_cases(page: int = 1, page_size: int = 10, alert_level: Optional[st
 
     offset = (page - 1) * page_size
     rows = await db.query_a(
-        "SELECT * FROM cases c" + where_sql + " ORDER BY c.updated_at DESC" + ('' if alert_level else ' LIMIT ? OFFSET ?'),
+        "SELECT * FROM cases c" + where_sql + " ORDER BY c.updated_at DESC, c.id ASC" + ('' if alert_level else ' LIMIT ? OFFSET ?'),
         params if alert_level else params + [page_size, offset],
     )
-    items = [await _case_to_dict(r) for r in rows]
+    from app.services import risk_summary
+    risks = {uid: result async for uid, result in risk_summary.summaries(
+        (r["user_id"] for r in rows), unique_cases=True)}
+    tags = {r["id"]: [] for r in rows}
+    for start in range(0, len(rows), 100):
+        ids = [r["id"] for r in rows[start:start+100]]
+        marks = ",".join("?" for _ in ids)
+        for tag in await db.query_a(
+            "SELECT a.case_id, t.name FROM case_tags_association a JOIN case_tag_master t ON a.tag_id=t.id "
+            f"WHERE a.case_id IN ({marks}) ORDER BY a.case_id, a.tag_id", ids):
+            tags[tag["case_id"]].append(tag["name"])
+    items = [_case_fields(r, tags[r["id"]], risks.get(r["user_id"])) for r in rows]
     if alert_level:
         items=[r for r in items if r['alert_level']==alert_level];total=len(items)
         items=items[offset:offset+page_size]
@@ -64,6 +75,10 @@ async def _case_to_dict(r: dict) -> dict:
     if r.get('user_id') is not None:
         count=await db.query_one_a('SELECT COUNT(*) AS n FROM cases WHERE user_id=?',(r['user_id'],))
         if count['n']==1:current=await risk_summary.summary(r['user_id'])
+    return _case_fields(r, tags, current)
+
+
+def _case_fields(r, tags, current):
     return {
         "id": r.get("id"),
         "case_id": r.get("case_id"),

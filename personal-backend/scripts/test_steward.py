@@ -128,6 +128,47 @@ class StewardTests(unittest.TestCase):
         with patch.object(service.llm_client,'chat',side_effect=call):service.refresh('1')
         return self.client.get('/steward').json()
 
+    def test_worker_runs_full_sync_then_dirty_cleanup_and_care(self):
+        from queue import Queue
+        from threading import Event
+
+        self.enable()
+        store.account({'sub': '2', 'role': 'user'})
+        with store.transaction() as c:
+            store.execute(c, 'UPDATE steward_accounts SET dirty=0,lease=0,retry_at=0')
+        dispatched = Queue()
+        care_ran = Event()
+        with patch.object(service, 'process_user', side_effect=lambda uid: dispatched.put(('sync', uid))), \
+             patch.object(service, 'cleanup_user', side_effect=lambda uid: dispatched.put(('cleanup', uid))), \
+             patch.object(service.care, 'tick', side_effect=lambda submit: care_ran.set()):
+            close = service.start_worker()
+            try:
+                # The first tick includes clean enabled accounts, after which only
+                # dirty rows should be dispatched until the next full sync.
+                self.assertTrue(care_ran.wait(5), 'dispatcher did not complete its first tick')
+                self.assertEqual(dispatched.get(timeout=4), ('sync', '1'))
+                with store.transaction() as c:
+                    store.execute(c, "UPDATE steward_accounts SET lease=0 WHERE user_id='1'")
+                    store.dirty('2', c)
+                self.assertEqual(dispatched.get(timeout=5), ('cleanup', '2'))
+            finally:
+                close()
+
+    def test_evidence_by_id_preserves_scope_order_duplicates_and_input_cap(self):
+        def fetch(*ids):
+            response = self.client.get('/steward/evidence', params={'ids': ','.join(ids)})
+            self.assertEqual(response.status_code, 200)
+            return [record['id'] for record in response.json()]
+        first = self.seed(key='first', at='2026-04-01')
+        self.assertEqual(fetch(first), [])
+        self.enable()
+        other = self.seed(key='later', at='2026-04-02')
+        self.assertEqual(fetch(other, 'missing', first, first), [first, other])
+        self.assertEqual(fetch(*([first]*30+[other])), [first])
+        self.user = {'sub':'2', 'username':'bob', 'role':'user'}
+        self.enable()
+        self.assertEqual(fetch(first, other), [])
+
     def test_no_consent_no_context_and_account_isolation(self):
         self.seed();self.assertEqual(service.context('1'),'')
         self.enable();eid=self.seed();self.analyze(eid)

@@ -144,10 +144,17 @@ def evidence(offset: int=0, ids: str='', a=Depends(current)):
     with db.transaction() as c:
         if not db.enabled(a):
             return []
-        items = db.rows(c,'SELECT * FROM steward_evidence WHERE user_id=:u ORDER BY occurred_at DESC,id LIMIT 50 OFFSET :o',{'u':a['user_id'],'o':max(0,offset)})
         if ids:
-            requested=set(ids.split(',')[:30])
-            items=[r for r in db.rows(c,'SELECT * FROM steward_evidence WHERE user_id=:u',{'u':a['user_id']}) if r['id'] in requested]
+            # Keep the 30-position cap before deduplication and bind every ID.
+            params = {f"id{i}": value for i, value in enumerate(ids.split(",")[:30])}
+            marks = ",".join(f":{name}" for name in params)
+            items = db.rows(c, f"SELECT * FROM steward_evidence WHERE user_id=:u AND id IN ({marks})",
+                            {**params, "u": a["user_id"]})
+            items.sort(key=lambda row: row["occurred_at"])
+        else:
+            items = db.rows(c, "SELECT * FROM steward_evidence WHERE user_id=:u "
+                            "ORDER BY occurred_at DESC,id LIMIT 50 OFFSET :o",
+                            {"u": a["user_id"], "o": max(0, offset)})
         for item in items:
             item['payload'] = db.load(item['payload'])
         return items

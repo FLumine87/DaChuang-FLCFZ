@@ -10,6 +10,7 @@
 """
 import asyncio
 import json
+from functools import lru_cache
 import urllib.request
 from datetime import datetime
 from typing import Dict, List
@@ -86,6 +87,16 @@ class _TFIDFRetriever:
 
 
 # ----------------------------- 引擎本体 -----------------------------
+@lru_cache(maxsize=1)
+def _document_index(documents):
+    # Only cache shared knowledge, never a user's query or generated report.
+    return _TFIDFRetriever([{"title": title, "content": content} for title, content in documents])
+
+
+def _knowledge_index():
+    return _document_index(tuple((d["title"], d["content"]) for d in KNOWLEDGE_BASE))
+
+
 class DeepSeekRAGEngine(RAGEngineInterface):
     """
     基于 DeepSeek 的 RAG 分析引擎。
@@ -100,15 +111,14 @@ class DeepSeekRAGEngine(RAGEngineInterface):
 
     async def initialize(self) -> None:
         if self._retriever is None:
-            self._retriever = _TFIDFRetriever(KNOWLEDGE_BASE)
+            self._retriever = _knowledge_index()
         self._initialized = True
 
     async def health_check(self) -> bool:
         return self._initialized and bool(settings.DEEPSEEK_API_KEY)
 
     async def retrieve(self, query: str, top_k: int = 5) -> List[Dict]:
-        if self._retriever is None:
-            self._retriever = _TFIDFRetriever(KNOWLEDGE_BASE)
+        self._retriever = _knowledge_index()
         return self._retriever.search(query, top_k)
 
     async def generate_report(self, screening_data: Dict) -> Dict:
@@ -153,7 +163,7 @@ class DeepSeekRAGEngine(RAGEngineInterface):
 
     async def add_to_knowledge_base(self, documents: List[Dict]) -> bool:
         KNOWLEDGE_BASE.extend(documents)
-        self._retriever = _TFIDFRetriever(KNOWLEDGE_BASE)
+        self._retriever = _knowledge_index()
         return True
 
     # ----------------------------- 内部方法 -----------------------------

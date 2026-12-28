@@ -258,7 +258,7 @@ class ImageTextBridge:
         u = self.encode_query(feature, modality)
         if not u:
             return []
-        code = self.model.encode({modality: list(feature)})
+        code = [1 if value >= 0 else 0 for value in u]
         # 非对称距离：库端码需要按 ±1 约定，索引内部用 0/1 位串，
         # 这里传入 query_vec 让索引走 u·s 分支。
         ids, sims, _info = self.index.search(

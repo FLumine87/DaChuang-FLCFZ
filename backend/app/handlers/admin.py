@@ -16,13 +16,6 @@ from app.handlers.retrieval import perform_search, to_frontend_hit, viewer_of
 from app.handlers.upload import resolve_index_media
 
 
-async def _counselor_name(counselor_id):
-    if not counselor_id:
-        return None
-    row = await db.query_one_a("SELECT name FROM users WHERE id = ?", (counselor_id,))
-    return row["name"] if row else None
-
-
 async def test_admin(ctx: RequestContext):
     return success_response(data={"message": "Hello, admin!"})
 
@@ -159,40 +152,41 @@ async def get_admin_dashboard(ctx: RequestContext):
 
 async def get_admin_screenings(ctx: RequestContext):
     from app.services.screening_assessment import build_symptom_query
-    rows = await db.query_a("SELECT * FROM screenings ORDER BY screening_date DESC, id DESC")
+    rows = await db.query_a(
+        "SELECT s.screening_id, s.name, s.age, s.gender, s.score, s.max_score, s.status, "
+        "s.alert_level, s.screening_date, s.created_at, s.notes, s.answers, "
+        "q.name AS questionnaire_name, u.name AS counselor_name "
+        "FROM screenings s LEFT JOIN questionnaires q ON q.id=s.questionnaire_id "
+        "LEFT JOIN users u ON u.id=s.counselor_id AND s.counselor_id<>0 "
+        "ORDER BY s.screening_date DESC, s.id DESC")
     # 检索与分析页的「筛查记录」列表要用真实记录作为检索样例：
     # 一次取回这批筛查的文本采集，再按 build_symptom_query 的同一口径
     # 生成自述 + 量表作答的检索式（不含姓名、分数与预警等级）。
     supplements: dict[str, list] = {}
-    codes = [s.get("screening_id") for s in rows if s.get("screening_id")]
-    if codes:
-        placeholders = ",".join("?" for _ in codes)
+    if rows:
         for sup in await db.query_a(
-            f"SELECT screening_id, kind, text FROM screening_supplements "
-            f"WHERE screening_id IN ({placeholders}) ORDER BY id DESC", codes):
+            "SELECT t.screening_id, t.kind, t.text FROM screening_supplements t "
+            "JOIN screenings s ON s.screening_id=t.screening_id "
+            "WHERE t.kind='text' AND t.screening_id<>'' ORDER BY t.id DESC"):
             supplements.setdefault(sup["screening_id"], []).append(sup)
     items = []
     # build_symptom_query 在没有可用症状信息时返回这句固定占位话；
     # 管理端样例列表里把它置空，避免管理员拿一句占位话当检索式。
     no_text = "心理近况相关参考（本人症状信息尚未提供）"
     for s in rows:
-        qn = await db.query_one_a("SELECT name FROM questionnaires WHERE id = ?", (s.get("questionnaire_id"),))
-        counselor = await _counselor_name(s.get("counselor_id"))
-        screening = dict(s)
-        screening["questionnaire_name"] = qn["name"] if qn else ""
-        symptom_query = build_symptom_query(screening, supplements.get(s.get("screening_id"), []))
+        symptom_query = build_symptom_query(s, supplements.get(s.get("screening_id"), []))
         items.append({
             "id": s.get("screening_id"),
             "name": s.get("name"),
             "age": s.get("age") or 0,
             "gender": s.get("gender") or "",
-            "questionnaire": qn["name"] if qn else "未知",
+            "questionnaire": s["questionnaire_name"] if s["questionnaire_name"] is not None else "未知",
             "score": s.get("score"),
             "maxScore": s.get("max_score"),
             "status": s.get("status"),
             "alertLevel": s.get("alert_level"),
             "date": format_dt(s.get("screening_date") or s.get("created_at")),
-            "counselor": counselor or "未分配",
+            "counselor": s["counselor_name"] or "未分配",
             "symptomQuery": "" if symptom_query == no_text else symptom_query,
         })
     return success_response(data=items)
@@ -310,16 +304,23 @@ async def get_admin_alerts(ctx: RequestContext):
     except (ValueError, TypeError):
         page_size = 50
     page_size = max(1, min(100, page_size))
-    total_row = await db.query_one_a("SELECT COUNT(*) AS c FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause, params)
+    # Rank first using the original safety and freshness rules. Fetch wide fields only for this page.
+    source = " FROM alerts a LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id"
+    count_source = source if where else " FROM alerts a"
+    total_row = await db.query_one_a("SELECT COUNT(*) AS c" + count_source + clause, params)
     rows = await db.query_a(
-        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name, t.track, "
-        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level "
-        "FROM alerts a LEFT JOIN screenings s ON a.screening_id = s.id "
-        "LEFT JOIN users u ON a.assignee_id = u.id LEFT JOIN risk_review_tasks t ON t.alert_id=a.alert_id" + clause +
-        " ORDER BY (COALESCE(t.track,'')='safety' AND a.status IN ('pending','processing')) DESC, "
-        "(COALESCE(t.track,'')='safety' AND a.level='red') DESC, "
-        f"({OPEN_TASK} AND {CURRENT_EVIDENCE} AND ({CURRENT_LEVEL})='red') DESC, "
-        "a.created_at DESC, a.id DESC LIMIT ? OFFSET ?",
+        "WITH ranked AS (SELECT a.id, a.created_at, t.track, "
+        f"{STALE_EVIDENCE} AS stale_evidence, {CURRENT_LEVEL} AS current_level, "
+        "(COALESCE(t.track,'')='safety' AND a.status IN ('pending','processing')) AS safety_open, "
+        "(COALESCE(t.track,'')='safety' AND a.level='red') AS safety_red, "
+        f"({OPEN_TASK} AND {CURRENT_EVIDENCE} AND ({CURRENT_LEVEL})='red') AS priority_red"
+        + source + clause +
+        " ORDER BY safety_open DESC, safety_red DESC, priority_red DESC, a.created_at DESC, a.id DESC "
+        "LIMIT ? OFFSET ?) "
+        "SELECT a.*, s.screening_id AS public_screening_id, u.name AS assignee_name, "
+        "r.track, r.stale_evidence, r.current_level FROM ranked r JOIN alerts a ON a.id=r.id "
+        "LEFT JOIN screenings s ON a.screening_id=s.id LEFT JOIN users u ON a.assignee_id=u.id "
+        "ORDER BY r.safety_open DESC, r.safety_red DESC, r.priority_red DESC, r.created_at DESC, r.id DESC",
         params + [page_size, (page - 1) * page_size])
     return success_response(data={
         "items": [_admin_alert_dict(a) for a in rows],
@@ -412,8 +413,8 @@ async def get_admin_cases(ctx: RequestContext):
              "OR (s.case_id IS NULL AND s.user_id=c.user_id AND (SELECT COUNT(*) FROM cases x WHERE x.user_id=c.user_id)=1)")
     rows = await db.query_a(
         f"SELECT c.*, (SELECT COUNT(*) {owned}) AS actual_count, "
-        f"(SELECT COALESCE(s.screening_date,s.created_at) {owned} ORDER BY s.created_at DESC,s.id DESC LIMIT 1) AS actual_latest, "
-        f"(SELECT s.alert_level {owned} ORDER BY s.created_at DESC,s.id DESC LIMIT 1) AS actual_level FROM cases c" + clause +
+        f"(SELECT COALESCE(s.screening_date,s.created_at) {owned} ORDER BY s.created_at DESC,s.id DESC LIMIT 1) AS actual_latest "
+        "FROM cases c" + clause +
         " ORDER BY c.updated_at DESC, c.id DESC LIMIT 50 OFFSET ?", params + [(page - 1) * 50])
     tags_by_case = {case["id"]: [] for case in rows}
     if rows:
@@ -425,24 +426,27 @@ async def get_admin_cases(ctx: RequestContext):
             [case["id"] for case in rows])
         for tag in tags:
             tags_by_case[tag["case_id"]].append(tag["name"])
+    from app.services import risk_summary
+    risks = {uid: result async for uid, result in risk_summary.summaries(
+        (c["user_id"] for c in rows), unique_cases=True)}
     return success_response(data={
-        "items": [await _admin_case_dict(c, tags_by_case[c["id"]]) for c in rows],
+        "items": [await _admin_case_dict(c, tags_by_case[c["id"]], risks=risks) for c in rows],
         "total": total_row["c"] if total_row else 0, "page": page, "pageSize": 50,
     })
 
 
-async def _admin_case_dict(c: dict, tags: list = None) -> dict:
+async def _admin_case_dict(c: dict, tags: list = None, *, risks=None) -> dict:
     if tags is None:
         tag_rows = await db.query_a(
             "SELECT t.name FROM case_tags_association a "
             "JOIN case_tag_master t ON a.tag_id = t.id WHERE a.case_id = ? ORDER BY t.name",
             (c["id"],))
         tags = [tag["name"] for tag in tag_rows]
-    from app.services import risk_summary
-    current_risk=None
-    if c.get('user_id') is not None:
-        count=await db.query_one_a('SELECT COUNT(*) AS n FROM cases WHERE user_id=?',(c['user_id'],))
-        if count['n']==1:current_risk=await risk_summary.summary(c['user_id'])
+    if risks is None:
+        from app.services import risk_summary
+        risks = {uid: result async for uid, result in risk_summary.summaries(
+            [c.get("user_id")], unique_cases=True)}
+    current_risk = risks.get(c.get("user_id"))
     return {
         "id": c["case_id"], "userId": c.get("user_id"),
         "name": c.get("name") or "", "age": c.get("age"),

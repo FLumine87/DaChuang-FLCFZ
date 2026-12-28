@@ -123,7 +123,7 @@ def _merged_score(main_score, bridge_score, weight):
 
 
 def _merge_dataset_hits(engine, hits, query, modality, result_modality,
-                        tmp_path, top_k):
+                        tmp_path, top_k, viewer):
     """把后加入的数据集（AVDD-TCMI）按全局模型补进现有结果。
 
     AVDD 没有参与主引擎的时间窗训练，直接走窗口排序会排到很后面；
@@ -133,11 +133,7 @@ def _merge_dataset_hits(engine, hits, query, modality, result_modality,
     if result_modality not in ("image", "audio"):
         return hits
     try:
-        feat = engine._extract_query_features(query, modality, tmp_path)
-        extra = engine.dataset_hits(
-            "AVDD-TCMI", feat, modality, result_modality,
-            top_k=2, query=query, min_sim=0.30,
-        )
+        extra = engine.supplemental_hits("AVDD-TCMI", query, modality, result_modality, tmp_path, viewer)
     except Exception:
         return hits
     if not isinstance(extra, list) or not extra:
@@ -293,7 +289,7 @@ async def perform_search(data: dict, default_top_k: int = 5, viewer: dict = None
             result_mod = filter_ or ("audio" if mod == "image" else "image")
             results = _merge_dataset_hits(
                 engine, results, data.get("query", ""), mod,
-                result_mod, tmp_path, top_k,
+                result_mod, tmp_path, top_k, viewer,
             )
             return results, info, mod, filter_
 
@@ -341,6 +337,8 @@ async def perform_search(data: dict, default_top_k: int = 5, viewer: dict = None
         result = finalize(results, info, modality, modality_filter)
     finally:
         remove_media_query(tmp_path)
+        if tmp_path and hasattr(engine, "forget_query_media"):
+            engine.forget_query_media(modality, tmp_path)
     return result
 
 

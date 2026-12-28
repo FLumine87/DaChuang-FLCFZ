@@ -34,7 +34,8 @@
 状态（模型 W + 单元码 + 元数据）持久化为本地 JSON，重启后直接复用；
 新数据走 index_case 增量插入，无需全量重训。
 """
-import asyncio
+from array import array
+from functools import lru_cache
 import datetime
 import json
 import logging
@@ -177,7 +178,6 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         self.state_path = os.path.join(settings.HASHING_DATA_DIR, "hashing_state.json")
         self.index_db_path = os.path.join(settings.HASHING_DATA_DIR, "index.db")
         self._store = HashingStore(self.index_db_path)
-        self._init_lock = asyncio.Lock()
         self._train_cap = int(getattr(settings, "HASHING_TRAIN_MAX", 300))
         self._source = ""          # corpus-real | corpus | db | seedfile | demo | store
         self._source_count = 0
@@ -186,6 +186,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         self._corpus_meta: Dict[str, str] = {}
         self._media_cache: Dict[str, Optional[str]] = {}
         self._feat_cache: Dict[Tuple, List[float]] = {}
+        self._seed_vectors = None
         self._scope_epoch = 0      # 可见性缓存版本，审核变更时递增
         self._visible_cache: Dict[Tuple, set] = {}
         self._weight_cache: Tuple[float, Dict[int, float]] = (0.0, {})
@@ -208,11 +209,9 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
 
     async def _ensure_initialized(self):
         """惰性初始化（并发安全）：首次使用前自动训练 / 加载，避免每次请求重训。"""
-        if self._initialized:
-            return
-        async with self._init_lock:
-            if self._initialized:
-                return
+        # HTTP requests run on different event loops. initialize() rechecks
+        # the state under the same cross-thread lock as synchronous writers.
+        if not self._initialized:
             await self.initialize()
 
     async def initialize(self) -> None:
@@ -554,6 +553,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             if f:
                 self._remember_feature(key, f)
                 return {"audio": f}
+        if self._seed_vectors is not None:
+            return {"text": self._seed_vectors(text).tolist()}
         return {"text": F.semantic_feature(text)}
 
     def _cnn_image_feature(self, path: str) -> Optional[List[float]]:
@@ -995,6 +996,21 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
     # ------------------------- 语料播种（真实 / 合成多模态数据）-------------------------
 
     def _seed_from_corpus(self, path: str) -> bool:
+        # Training and insertion revisit the same corpus. Keep double precision,
+        # drop the entire cache on exit, and never cache user search text.
+        @lru_cache(maxsize=1024)
+        def vectors(text):
+            return array("d", F.semantic_feature(text))
+
+        with self._train_lock:
+            self._seed_vectors = vectors
+            try:
+                return self._load_corpus(path)
+            finally:
+                self._seed_vectors = None
+                vectors.cache_clear()
+
+    def _load_corpus(self, path: str) -> bool:
         """从语料库播种索引。
 
         语料 schema 见 scripts/generate_retrieval_corpus.py（合成）与
@@ -1437,8 +1453,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             projected = self._features_for_encoder(feat, encoder)
             if not projected:
                 continue
-            code = encoder.encode(projected)
             qvec = encoder.encode_continuous(projected)
+            code = [1 if value >= 0 else 0 for value in qvec]
             ids, sims, winfo = self.index.search(
                 code, top_k=max(int(top_k) * 4, 40), modality_filter=modality_filter,
                 exclude_ids=exclude_ids, windows=[w], query_vec=qvec,
@@ -1618,8 +1634,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
             info = {"candidates": 0, "scoring": "no-compatible-projection"}
         else:
             window_items = None
-            code = self.model.encode(projected)
             qvec = self.model.encode_continuous(projected)
+            code = [1 if value >= 0 else 0 for value in qvec]
             if balance:
                 info = None
                 pool_ids: List[str] = []
@@ -1756,9 +1772,25 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         )
         return hits
 
+    def supplemental_hits(self, dataset, query, modality, result_modality, media_path, viewer):
+        """Avoid a second inference when there are no visible matching units."""
+        with self._train_lock:
+            allowed = self._allowed_ids(viewer)
+            if not any(meta.get("dataset") == dataset and meta.get("modality") == result_modality
+                       and meta.get("feature") and (allowed is None or uid in allowed)
+                       for uid, meta in self.units.items()):
+                return []
+            feat = self._extract_query_features(query, modality, media_path)
+            return self.dataset_hits(dataset, feat, modality, result_modality, top_k=2, query=query,
+                                     min_sim=0.30, allowed_ids=allowed)
+
+    def forget_query_media(self, modality, path):
+        with self._train_lock:
+            self._feat_cache.pop((modality, path), None)
+
     def dataset_hits(self, dataset: str, feature_by_modality: Dict[str, List[float]],
                      query_modality: str, result_modality: str, top_k: int = 3,
-                     query: str = "", min_sim: float = 0.30) -> List[Dict]:
+                     query: str = "", min_sim: float = 0.30, *, allowed_ids=None) -> List[Dict]:
         """用全局模型给指定数据集的单元重新打分。
 
         新数据集（如 AVDD-TCMI）是后加的，没有参与各时间窗模型训练；
@@ -1784,6 +1816,8 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
         q_themes = F.extract_themes(query) if isinstance(query, str) else []
         scored = []
         for uid, meta in self.units.items():
+            if allowed_ids is not None and uid not in allowed_ids:
+                continue
             if (meta.get("dataset") or "") != dataset:
                 continue
             if (meta.get("modality") or "") != result_modality:
@@ -2030,6 +2064,7 @@ class DynamicCrossModalHashingEngine(HashingEngineInterface):
                 self._scope_epoch += 1
                 self._visible_cache.clear()
                 self._media_cache.clear()
+                self._feat_cache.clear()
                 self._weight_cache = (0.0, {})
             get_bridge_manager().delete_record(record_id)
 

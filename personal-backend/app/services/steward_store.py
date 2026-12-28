@@ -56,6 +56,8 @@ def init():
             execute(c, 'ALTER TABLE steward_chat_runs ADD COLUMN checkin_id INTEGER')
         # Retire the old scheduled digests without disturbing user appointments.
         execute(c, "DELETE FROM care_tasks WHERE kind='care' AND topic IN ('每周回顾','每月回顾') AND status IN ('scheduled','delivered')")
+        execute(c, "CREATE INDEX IF NOT EXISTS ix_steward_runs_pending ON steward_chat_runs(status,lease)")
+        execute(c, "CREATE INDEX IF NOT EXISTS ix_steward_suggestions_user ON steward_suggestions(user_id)")
         execute(c, 'CREATE INDEX IF NOT EXISTS ix_steward_runs_thread ON steward_chat_runs(user_id,thread_id,created_at)')
         execute(c, """INSERT INTO steward_chat_threads(user_id,id,title,created_at,updated_at)
                    SELECT user_id,'legacy','历史对话',MIN(created_at),MAX(created_at)
@@ -89,8 +91,8 @@ def rows(c, sql, params=None):
 
 
 def one(c, sql, params=None):
-    result = rows(c, sql, params)
-    return result[0] if result else None
+    row = execute(c, sql, params).mappings().first()
+    return dict(row) if row is not None else None
 
 
 def now():
@@ -107,6 +109,9 @@ def account(user):
         from fastapi import HTTPException
         raise HTTPException(403, '心理管家仅供本人个人账号使用')
     with transaction() as c:
+        existing = one(c, 'SELECT * FROM steward_accounts WHERE user_id=:u', {'u': uid})
+        if existing is not None:
+            return existing
         execute(c, 'INSERT INTO steward_accounts(user_id,username,settings,since) VALUES (:u,:n,:s,:t) ON CONFLICT(user_id) DO NOTHING',
                 {'u': uid, 'n': user.get('username', ''), 's': dump(DEFAULTS), 't': now()})
         return one(c, 'SELECT * FROM steward_accounts WHERE user_id=:u', {'u': uid})

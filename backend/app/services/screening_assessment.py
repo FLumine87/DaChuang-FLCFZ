@@ -63,9 +63,11 @@ UNKNOWN_ANSWERS = {"", "unknown", "不确定", "不知道", "未知"}
 
 def _asserted(text: str, term: str) -> bool:
     """Reject negation, quoted examples and statements explicitly about others."""
+    # Literal terms require no regex scan when missing.
+    if term not in text:
+        return False
     for match in re.finditer(re.escape(term), text):
-        clause = re.split(r"[。！？!?；;，,\n]", text[:match.start()])[-1]
-        prefix = clause[-14:]
+        prefix = re.split(r"[。！？!?；;，,\n]", text[max(0, match.start()-14):match.start()])[-1]
         if re.search(r"(?:没有|并不|并非|不是|不再|从未|不会|不觉得|不想|没|不)(?:任何|明显|感到|觉得|有|很|太|再|会|真的|过)?$", prefix):
             continue
         if re.search(r"(?:朋友|同学|室友|家人|他|她|别人|患者|新闻|文章|电影|故事|小说|示例|例子|检索|搜索|搜一下|搜)(?:说|觉得|感到|很|有|的|是|到|关于|中|里|想|正在|了|过|：|:|\s)*$", prefix):

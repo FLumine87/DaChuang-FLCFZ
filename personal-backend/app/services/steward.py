@@ -609,8 +609,11 @@ def start_worker():
                 with db.transaction() as c:
                     for row in db.rows(c, "SELECT id FROM steward_chat_runs WHERE status='queued' OR (status='running' AND lease<:t)", {'t':time.time()}):
                         submit('chat:'+row['id'], process_chat, row['id'])
-                    accounts = db.rows(c, 'SELECT * FROM steward_accounts WHERE lease<:t AND retry_at<:t', {'t':time.time()})
-                    tick = time.time()-last_sync >= 15
+                    tick = time.time() - last_sync >= 15
+                    # Only dirty accounts can run between full syncs.
+                    accounts = db.rows(c, 'SELECT user_id,settings,dirty FROM steward_accounts '
+                                       'WHERE lease<:t AND retry_at<:t' + ('' if tick else ' AND dirty<>0'),
+                                       {'t': time.time()})
                     for a in accounts:
                         if (db.enabled(a) and (a['dirty'] or tick)) or (not db.enabled(a) and a['dirty']):
                             with guard:

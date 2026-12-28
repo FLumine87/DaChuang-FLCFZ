@@ -206,10 +206,16 @@ class AdminWorkflowTest(unittest.IsolatedAsyncioTestCase):
                                            payload={"questionnaire": "PHQ-9", "answers": risky_answers,
                                                     "consent": True, "score": 0, "level": "green"})
         self.assertEqual(status, 200, response)
-        self.assertEqual(response["data"]["riskLevel"], "orange")
+        # The scale result and safety review are independent in the current policy.
+        self.assertEqual(response["data"]["score"], 18)
+        self.assertEqual(response["data"]["riskLevel"], "yellow")
+        self.assertTrue(response["data"]["requiresHumanReview"])
         self.assertEqual(response["data"]["safetyStatus"], "needs_review")
         status, response = await self.call("GET", "/api/personal/warnings", role="user")
         self.assertEqual(status, 200)
+        self.assertEqual(response["data"][0]["reviewTrack"], "safety")
+        self.assertEqual(response["data"][0]["level"], "orange")
+        self.assertEqual(response["data"][0]["status"], "new")
         self.assertEqual(len(response["data"]), 2)
 
         status, _ = await self.call("POST", "/api/personal/screenings", role="user",

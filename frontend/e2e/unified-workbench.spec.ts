@@ -44,14 +44,15 @@ test('合成个案显示 DeepSeek 草案和证据，重新打开档案可回看'
     const pathname = new URL(route.request().url()).pathname;
     const isCase = pathname.includes('/cases/');
     if (isCase && route.request().method() === 'POST') {
-      expect(route.request().postDataJSON()).toEqual({ scope: 'demo' });
+      // Intercept the business scope with synthetic records.
+      expect(route.request().postDataJSON()).toEqual({ scope: 'live' });
       generated = true;
     }
     const assessment = generated ? {
       id: 'test-assessment', created_at: '2026-11-12T00:00:00Z', summary: '规则研判',
       recommendation: '等待人工复核', limits: [], trace: [], evidence_ids: ['demo-1'],
-      model_status: 'generated', model_draft: {
-        summary: '同量表分数较上次增加 2 分。', review_points: ['核对原始作答。'],
+      model_status: 'generated', ai_model: 'DeepSeek', model_draft: {
+        summary: '同量表分数较上次增加 2 分。', risk_points: ['核对原始作答。'],
         evidence_refs: ['demo-1'], model: 'deepseek-flash',
       },
     } : null;
@@ -67,8 +68,10 @@ test('合成个案显示 DeepSeek 草案和证据，重新打开档案可回看'
   await page.getByRole('button', { name: '查看档案' }).click();
   const drawer = page.getByRole('dialog', { name: '个人研判档案' });
   await drawer.getByRole('button', { name: '运行个案研判' }).click();
-  await expect(drawer.getByRole('heading', { name: 'DeepSeek 复核草案' })).toBeVisible();
-  await expect(drawer.getByText(/引用筛查：demo-1/)).toBeVisible();
+  await expect(drawer.getByRole('heading', { name: 'AI 个案研判 · 多模态 + 量表' })).toBeVisible();
+  await expect(drawer.getByText(/DeepSeek.*仅供参考/)).toBeVisible();
+  await expect(drawer.getByText('同量表分数较上次增加 2 分。')).toBeVisible();
+  await expect(drawer.getByText('demo-1', { exact: true })).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: '查看档案' }).click();
   await expect(drawer.getByText('核对原始作答。')).toBeVisible();

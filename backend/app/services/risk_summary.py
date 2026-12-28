@@ -61,11 +61,36 @@ async def ensure_schema():
         await db.execute_a(sql)
 
 
+BATCH_SIZE = 80
+
+
+async def _by_owner(sql, uids):
+    marks = ",".join("?" for _ in uids)
+    grouped = {uid: [] for uid in uids}
+    for row in await db.query_a(sql.format(ids=marks), uids):
+        grouped[row["user_id"]].append(row)
+    return grouped
+
+
+async def _source_rows(uids):
+    scales = await _by_owner(
+        "SELECT s.*, q.code AS questionnaire_code, q.name AS questionnaire_name FROM screenings s "
+        "LEFT JOIN questionnaires q ON s.questionnaire_id=q.id "
+        "WHERE s.user_id IN ({ids}) AND s.status='completed'", uids)
+    media = await _by_owner(
+        "SELECT s.*, f.digest AS media_digest FROM screening_supplements s "
+        "LEFT JOIN risk_media_fingerprints f ON f.user_id=s.user_id AND f.file_path=s.url "
+        "WHERE s.user_id IN ({ids})", uids)
+    return scales, media
+
+
 async def sources(uid):
-    scales=await db.query_a("SELECT s.*,q.code AS questionnaire_code,q.name AS questionnaire_name FROM screenings s LEFT JOIN questionnaires q ON s.questionnaire_id=q.id WHERE s.user_id=? AND s.status='completed'",(uid,))
-    media = await db.query_a('SELECT s.*, f.digest AS media_digest FROM screening_supplements s '
-                             'LEFT JOIN risk_media_fingerprints f ON f.user_id=s.user_id AND f.file_path=s.url '
-                             'WHERE s.user_id=?', (uid,))
+    uid = int(uid)
+    scales, media = await _source_rows([uid])
+    return _ledger(scales[uid], media[uid])
+
+
+def _ledger(scales, media):
     result=[]
     for kind,rows in (('scale',scales),('multimodal',media)):
         for row in rows:
@@ -229,15 +254,58 @@ async def set_consent(uid,data):
     return {'saved':True}
 
 
-async def summary(uid, *, now=None):
+async def summaries(user_ids, *, now=None, unique_cases=False):
+    """Stream (owner, summary) with the same full ledger and rules as a single read."""
+    uids = list(dict.fromkeys(int(uid) for uid in user_ids if uid is not None))
+    if not uids:
+        return
     await ensure_schema()
-    now=(now or datetime.now(CHINA)).astimezone(CHINA);today=now.date()
-    ledger=await sources(uid)
-    recent=[s for s in ledger if in_window(s,today)]
-    reviews=await db.query_a('SELECT * FROM risk_reviews WHERE user_id=? ORDER BY id',(uid,))
-    review_map={r['item_id']:r for r in reviews}
-    consent=active_consent(await db.query_one_a('SELECT * FROM risk_ai_consent WHERE user_id=?',(uid,)))
-    cache=await db.query_a('SELECT * FROM risk_extractions WHERE user_id=? AND extractor_version=?',(uid,consent.get('extractor_version',''))) if consent.get('enabled') else []
+    for start in range(0, len(uids), BATCH_SIZE):
+        batch = uids[start:start+BATCH_SIZE]
+        if unique_cases:
+            # Count across all cases, including those outside the current page or filter.
+            marks = ",".join("?" for _ in batch)
+            rows = await db.query_a(
+                f"SELECT user_id FROM cases WHERE user_id IN ({marks}) GROUP BY user_id HAVING COUNT(*)=1",
+                batch)
+            unique = {r["user_id"] for r in rows}
+            batch = [uid for uid in batch if uid in unique]
+            if not batch:
+                continue
+        scales, media = await _source_rows(batch)
+        reviews = await _by_owner("SELECT * FROM risk_reviews WHERE user_id IN ({ids}) ORDER BY id", batch)
+        # SQLite may otherwise scan all open alerts for each batch. Probe a
+        # unique alert ID only after selecting safety tasks for these owners.
+        queued = await _by_owner(
+            "SELECT t.user_id, t.evidence FROM risk_review_tasks t CROSS JOIN alerts a "
+            "WHERE t.user_id IN ({ids}) AND t.track='safety' AND a.alert_id=t.alert_id "
+            "AND a.status IN ('pending','processing')", batch)
+        consent_rows = await db.query_a(
+            "SELECT * FROM risk_ai_consent WHERE user_id IN (" + ",".join("?" for _ in batch) + ")", batch)
+        consents = {r["user_id"]: r for r in consent_rows}
+        active = [uid for uid in batch if active_consent(consents.get(uid)).get("enabled")]
+        extractions = await _by_owner(
+            "SELECT e.* FROM risk_extractions e JOIN risk_ai_consent c "
+            "ON c.user_id=e.user_id AND c.extractor_version=e.extractor_version "
+            "WHERE c.enabled=1 AND e.user_id IN ({ids})", active) if active else {}
+        for uid in batch:
+            ledger = _ledger(scales[uid], media[uid])
+            consent = active_consent(consents.get(uid))
+            cache = [r for r in extractions.get(uid, ()) if r["extractor_version"] == consent.get("extractor_version")] \
+                if consent.get("enabled") else []
+            yield uid, _summarize(ledger, reviews[uid], queued[uid], consent, cache, now)
+
+
+async def summary(uid, *, now=None):
+    async for _, result in summaries([uid], now=now):
+        return result
+
+
+def _summarize(ledger, reviews, queued, consent, cache, now):
+    now = (now or datetime.now(CHINA)).astimezone(CHINA)
+    today = now.date()
+    recent = [s for s in ledger if in_window(s, today)]
+    review_map = {r["item_id"]: r for r in reviews}
     cache={(r['source_id'],r['source_hash']):r for r in cache}
     reasons, flags, findings, dimensions = [], [], [], []
     scales, records, media_sources = {}, {}, set()
@@ -336,8 +404,6 @@ async def summary(uid, *, now=None):
                                      'at': source['at'], 'status': status})
 
     current_ids = {flag['id'] for flag in flags}
-    queued = await db.query_a("SELECT t.evidence FROM risk_review_tasks t JOIN alerts a ON a.alert_id=t.alert_id "
-                              "WHERE t.user_id=? AND t.track='safety' AND a.status IN ('pending','processing')", (uid,))
     for row in queued:
         flag = json.loads(row['evidence'])
         if flag['id'] not in current_ids:
@@ -430,8 +496,8 @@ async def review(uid,data,actor):
 async def population():
     users=await db.query_a("SELECT DISTINCT u.id FROM users u JOIN (SELECT user_id FROM screenings WHERE status='completed' UNION SELECT user_id FROM screening_supplements) r ON r.user_id=u.id WHERE u.role='user'")
     counts={level:0 for level in LABELS};safety=0
-    for user in users:
-        value=await summary(user['id']);counts[value['level']]+=1
+    async for _, value in summaries(user['id'] for user in users):
+        counts[value['level']]+=1
         safety+=value['safety']['status']=='needs_review'
     return {'people':len(users),'distribution':counts,'safety_pending_people':safety,'window_days':risk_policy.WINDOW_DAYS,
             'rule_version':VERSION,'computed_at':datetime.now(CHINA).isoformat(),
