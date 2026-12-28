@@ -1,8 +1,7 @@
 import { Activity, ArrowRight, Moon, Sun } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Aurora from '../components/Aurora';
-import heroCalmLight from '../assets/hero-calm-light.webp';
-import heroCalmDark from '../assets/hero-calm-dark.webp';
+import MultimodalWave from '../components/MultimodalWave';
 import { useTheme } from '../hooks/useTheme';
 import './mobile-landing.css';
 
@@ -10,7 +9,7 @@ import './mobile-landing.css';
  * 移动端首页（登录前）—— 一屏，不需要滚动就能点到两个入口。
  *
  * 版式按最新渲染图：品牌块 / 标题 / 定位说明整体靠上（距顶栏 40px），
- * 中间放项目现成的 hero-calm 插画（轻量、四边渐隐），两个按钮压到底部。
+ * 桌面和手机共用三模态示意图，两个按钮压到底部。
  * 「立即体验」接真实 /login，「了解平台」进 /intro 并打开第一章。
  */
 export default function MobileHome() {
@@ -51,8 +50,8 @@ export default function MobileHome() {
           </p>
         </div>
 
-        <div className="mi-hero-art" aria-hidden="true">
-          <img src={dark ? heroCalmDark : heroCalmLight} alt="" />
+        <div className="mi-hero-art">
+          <MultimodalWave />
         </div>
 
         <div className="mi-home-actions">

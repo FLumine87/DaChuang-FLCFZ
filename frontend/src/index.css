@@ -1009,14 +1009,28 @@ h3.text-2xl {
   padding-bottom: 0;
 }
 
+/* 宽屏让光带伸进两栏间的留白。矮屏由可用高度限制宽度，保持一次翻一屏。 */
+#top .hero-wave-slot {
+  min-width: 0;
+  margin-inline: -1.25rem;
+}
+@media (min-width: 1024px) {
+  #top .hero-wave-slot {
+    margin-inline: -2.25rem;
+  }
+  #top .hero-wave-slot .modal-wave {
+    max-width: calc((100svh - 7rem) * 1.16);
+  }
+}
+
 /* 矮窗口把更多横向空间留给正文和按钮，让首屏仍然一次翻到核心技术。 */
 @media (min-width: 1024px) and (max-height: 650px) {
   #top .hero-grid {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     gap: 1.5rem;
   }
-  #top .hero-art img {
-    width: 40vw;
+  #top .hero-wave-slot {
+    margin-inline: -0.75rem;
   }
   #top .hero-body,
   #top .hero-badges {
@@ -1624,9 +1638,9 @@ html:not(.app-booted) .page-enter {
    —— 主页首屏、登录、首次筛查共用同一套蓝白 / 蓝紫语言，只调整"装饰的量"：
       rich    内容屏 / 工作台：三团光 + 三片玻璃（原样）
       calm    登录、首次选择：一片大曲面 + 两团淡光，去掉青色光团
-      minimal 主页首屏：人物插画已经承担弧面，背景只留一层淡雾
+      minimal 主页首屏：三模态光带自带水面，背景只留一层淡雾
       still   正式答题：形状与颜色不变，只停漂移，阅读区保持稳定
-   —— 视觉方向统一为"左白右蓝紫"，与首屏人物插画的弧面方向一致。
+   —— 视觉方向统一为"左白右蓝紫"。
    -------------------------------------------------------------------------- */
 .aurora--calm .glass-1,
 .aurora--calm .glass-3,
@@ -1678,7 +1692,7 @@ html:not(.app-booted) .page-enter {
   animation-duration: 70s;
 }
 
-/* minimal：首屏只保留很淡的蓝雾，把装饰让给人物插画 */
+/* minimal：首屏只保留很淡的蓝雾，把装饰让给三模态光带 */
 .aurora--minimal span:nth-child(1) {
   width: 62vw;
   height: 62vw;

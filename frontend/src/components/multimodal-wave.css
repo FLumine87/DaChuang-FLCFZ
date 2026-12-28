@@ -1,0 +1,242 @@
+/* 静止时只显示原型里的光带和倒影。所有热区与底图共用一块正方形画布。 */
+.modal-wave {
+  --artwork: url('../assets/hero-wave-light.webp');
+  --glass: rgb(249 252 255 / 88%);
+  --rim: rgb(255 255 255 / 96%);
+  --ink: #2749bb;
+  --ice: #075894;
+  --iris: #6752bb;
+  --fade-start: 5%;
+  --fade-end: 91%;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  width: 100%;
+  max-width: 780px;
+  aspect-ratio: 1254 / 1080;
+  margin: auto;
+  overflow: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dark .modal-wave {
+  --artwork: url('../assets/hero-wave-dark.webp');
+  --glass: rgb(20 36 72 / 90%);
+  --rim: rgb(188 218 255 / 58%);
+  --ink: #c0d5ff;
+  --ice: #d3f6ff;
+  --iris: #e0d5ff;
+}
+
+.wave-square {
+  position: absolute;
+  inset: -5.5556% 0 auto;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+
+/* 手机首屏压缩倒影下方的留白，保留两处原有操作入口。 */
+.mi-hero-art .modal-wave {
+  aspect-ratio: 1254 / 900;
+  --fade-start: 12%;
+  --fade-end: 83.5%;
+}
+.mi-hero-art .wave-square { top: -16.6667%; }
+
+.wave-square::before, .modal-wave .wave-drawing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.wave-square::before {
+  content: '';
+  background: var(--artwork) center / contain no-repeat;
+  mask-image: linear-gradient(90deg, transparent, #000 12% 89%, transparent),
+    linear-gradient(transparent var(--fade-start), #000 17% 71%, transparent var(--fade-end));
+  mask-composite: intersect;
+}
+
+/* 动画层不接收指针，出现的图形不会抢走光带的悬停事件。 */
+.wave-drawing {
+  mask-image: linear-gradient(90deg, transparent, #000 12% 89%, transparent);
+}
+.wave-target {
+  pointer-events: fill;
+  fill: transparent;
+  cursor: pointer;
+  transition: fill 170ms;
+}
+.modal-wave[data-active="voice"] .wave-target[data-signal="voice"] { fill: #5266ee21; }
+.modal-wave[data-active="text"] .wave-target[data-signal="text"] { fill: #71cfff38; }
+.modal-wave[data-active="image"] .wave-target[data-signal="image"] { fill: #b297ff2b; }
+
+.wave-voice {
+  stroke: #fff;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 3px #3657dd8c);
+}
+
+.wave-quote {
+  fill: var(--ice);
+  font-size: 25px;
+  font-weight: 600;
+}
+
+.wave-portrait {
+  fill: var(--rim);
+  filter: drop-shadow(0 6px 12px #3946b936);
+}
+.wave-portrait image { clip-path: inset(0 round 25px); }
+
+.wave-converge {
+  fill: none;
+  stroke: white;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: .2 2 .4 2 .6 94.8;
+  filter: drop-shadow(0 0 4px #eead3c);
+}
+
+.wave-ripple {
+  position: absolute;
+  left: 20%;
+  top: 65.4%;
+  width: 60%;
+  height: 4.8%;
+  border-radius: 50%;
+  border: 1px solid #ffffffdf;
+  box-shadow: 0 0 5px #9cafffab, inset 0 0 7px #ffffffa8;
+  opacity: 0;
+}
+
+/* 锚点尺寸固定。图标出现、放大时不挪动键盘焦点或触摸区域。 */
+.modal-wave .wave-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.modal-wave .wave-pin[data-signal="text"] { color: var(--ice); }
+.modal-wave .wave-pin[data-signal="image"] { color: var(--iris); }
+.wave-pin span {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .42em;
+  width: max-content;
+  padding: 0 .86em;
+  height: clamp(32px, 5.3cqw, 39px);
+  border-radius: 32px;
+  font-size: clamp(13px, 2cqw, 15px);
+  background: var(--glass);
+  border: 1px solid var(--rim);
+  box-shadow: inset 0 1px 4px #ffffff68, 0 5px 18px #3455bc26, 0 0 0 3px #ffffff29;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.wave-pin b { font-weight: 600; }
+.modal-wave .wave-pin svg { width: 1.22em; height: 1.22em; }
+.wave-pin:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.wave-pin[data-signal="fusion"] span {
+  aspect-ratio: 1;
+  width: auto;
+  border-radius: 50%;
+  padding: 0;
+  color: #7e5925;
+  background: radial-gradient(circle at 32% 25%, white, #ffefd2 58%, #fff5e4);
+  border-color: white;
+  box-shadow: 0 0 18px #ffda82c9, 0 0 38px #ffe7b9;
+}
+
+.wave-detail:not([hidden]) {
+  position: absolute;
+  bottom: 6%;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(92%, 36rem);
+  padding: 11px 18px;
+  border: 1px solid var(--rim);
+  border-radius: 16px;
+  background: var(--glass);
+  box-shadow: 0 4px 14px #344aa00c;
+  backdrop-filter: blur(14px);
+  color: var(--color-slate-700);
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+.wave-detail strong { color: var(--ink); margin-right: .75em; }
+.mi-hero-art .wave-detail:not([hidden]) { bottom: 1.5%; }
+
+@container (max-width: 560px) {
+  .wave-pin span { padding-inline: .7em; }
+  .wave-detail:not([hidden]) { font-size: 13px; padding: 7px 10px; line-height: 1.5; }
+}
+@container (max-width: 480px) {
+  .wave-pin span { width: auto; padding: 0; aspect-ratio: 1; }
+  .wave-pin b { display: none; }
+  .wave-quote { font-size: 30px; }
+}
+@container (max-width: 340px) {
+  .wave-detail:not([hidden]) { font-size: 12px; padding: 5px 9px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wave-ripple { animation: wave-ripple 3.4s ease-out; }
+  .wave-pin span, .wave-detail:not([hidden]) { animation: wave-reveal .28s ease-out; }
+  .wave-voice { animation: wave-reveal .24s ease-out; }
+  .wave-voice line {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: wave-sound 1.2s ease-in-out infinite alternate;
+  }
+  .wave-text { animation: wave-write .68s ease-out; transform-box: fill-box; }
+  .wave-portrait { animation: wave-reveal .32s ease-out; }
+  .wave-converge path { animation: wave-stream 2.5s ease-in-out infinite; }
+  .auth-screen:not(.is-inview) .modal-wave * { animation-play-state: paused; }
+}
+@keyframes wave-reveal {
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes wave-write {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+@keyframes wave-ripple {
+  0% { transform: scale(.18); opacity: 0; }
+  22% { opacity: .78; }
+  100% { transform: scale(1.58); opacity: 0; }
+}
+@keyframes wave-stream {
+  0% { stroke-dashoffset: 0; opacity: 0; }
+  14%, 80% { opacity: .95; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
+}
+@keyframes wave-sound {
+  0% { transform: scaleY(.38); }
+  45% { transform: scaleY(1.25); }
+  100% { transform: scaleY(.68); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-wave * { transition: none; }
+}

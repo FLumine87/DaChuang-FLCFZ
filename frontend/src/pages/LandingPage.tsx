@@ -4,8 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { navigateWithTransition } from "../utils/viewTransition";
 import { ArrowRight, Check, Moon, Sun } from "lucide-react";
 import BrandLogo from "../components/BrandLogo";
-import heroCalmLight from "../assets/hero-calm-light.webp";
-import heroCalmDark from "../assets/hero-calm-dark.webp";
+import MultimodalWave from "../components/MultimodalWave";
 import {
   AlertVisual,
   AssessVisual,
@@ -422,8 +421,10 @@ export default function LandingPage() {
       const down = event.key === "ArrowDown" || event.key === "PageDown" || isSpace;
       const up = event.key === "ArrowUp" || event.key === "PageUp";
       if (!down && !up) return;
-      if (!desktop.matches || animating) return;
+      if (!desktop.matches) return;
       event.preventDefault();
+      // 动画中途拦住原生翻页。位置已经取整到目标时，即使还剩一帧也能继续翻。
+      if (animating && Math.abs(window.scrollY - animTarget) > 1) return;
       goBy(down ? 1 : -1);
     };
 
@@ -564,7 +565,7 @@ export default function LandingPage() {
             {/* 品牌 ｜ 当前页名：与腾讯云顶栏同一做法，让人一眼知道在哪一页 */}
             {/* whitespace-nowrap 必须加：否则窄屏下 flex 会把中文逐字换行，
                 顶栏会出现"健/康/管/理/平/台"竖排的破版。产品线与页名在窄屏隐藏。 */}
-            <span className="hidden whitespace-nowrap text-[15px] font-medium text-primary-600 sm:inline">
+            <span className="hidden whitespace-nowrap text-[15px] font-medium text-primary-600 sm:max-lg:inline min-[1120px]:inline">
               健康管理平台
             </span>
             <span aria-hidden="true" className="hidden h-5 w-px bg-slate-300/80 sm:block" />
@@ -681,32 +682,12 @@ export default function LandingPage() {
         </nav>
       </header>
 
-      {/* ============ 第 2 屏：平台简介 ============ */}
+      {/* ============ 第 1 屏：平台简介 ============ */}
       <section
         id="top"
-        className="auth-screen relative flex items-center overflow-hidden px-6 py-16 sm:px-10 lg:px-12 xl:px-16 lg:min-h-[calc(100svh-4rem)] lg:py-12"
+        className="auth-screen relative flex items-center overflow-hidden px-6 py-16 sm:px-10 lg:px-6 min-[1120px]:px-12 xl:px-16 lg:min-h-[calc(100svh-4rem)] lg:py-12"
       >
         <Aurora variant="minimal" />
-        {/* 首屏右侧插画：人物和蓝紫弧面来自同一张参考图，只把背景的左侧、顶部做了
-            渐隐（人物本身保持不透明），所以不用 CSS 遮罩也能直接贴在页面背景上。
-            绝对定位到 section 右下角，向右、向下贴边出血，不占左栏的排版宽度；
-            窄屏（<lg）隐藏，改在左栏内容下面出一张通栏图。 */}
-        <div
-          aria-hidden="true"
-          data-reveal
-          className="hero-art pointer-events-none absolute inset-y-0 right-0 z-[1] hidden items-end justify-end lg:flex"
-        >
-          <img
-            src={heroCalmLight}
-            alt=""
-            className="block h-auto max-h-[calc(100%-64px)] w-[48vw] max-w-[760px] object-contain object-right-bottom dark:hidden"
-          />
-          <img
-            src={heroCalmDark}
-            alt=""
-            className="hidden h-auto max-h-[calc(100%-64px)] w-[48vw] max-w-[760px] object-contain object-right-bottom dark:block"
-          />
-        </div>
         <div className="hero-grid relative z-10 mx-auto grid w-full max-w-[1440px] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-16">
           <div data-reveal className="@container">
             <p className="text-base font-semibold tracking-[0.2em] text-primary-500">
@@ -768,23 +749,10 @@ export default function LandingPage() {
                 金种子重点课题
               </span>
             </div>
-
-            {/* 手机 / 平板：右侧插画改为通栏放在内容下面，底部做一点渐隐，
-                避免图片下缘在页面中间切出一条硬边。桌面端由上面那张绝对定位图承担。 */}
-            <div className="mt-10 -mx-6 sm:-mx-10 lg:hidden">
-              <img
-                src={heroCalmLight}
-                alt=""
-                className="block w-full [mask-image:linear-gradient(to_bottom,#000_86%,transparent)] [-webkit-mask-image:linear-gradient(to_bottom,#000_86%,transparent)] dark:hidden"
-              />
-              <img
-                src={heroCalmDark}
-                alt=""
-                className="hidden w-full [mask-image:linear-gradient(to_bottom,#000_86%,transparent)] [-webkit-mask-image:linear-gradient(to_bottom,#000_86%,transparent)] dark:block"
-              />
-            </div>
           </div>
-
+          <div className="hero-wave-slot">
+            <MultimodalWave />
+          </div>
         </div>
       </section>
 
@@ -811,7 +779,7 @@ export default function LandingPage() {
         points={[
           "文本通道：认知模式与语言逻辑",
           "音频通道：语音语调、情绪波动与情感强度",
-          "视觉通道：面部表情、绘画笔迹与情绪外露",
+          "视觉通道：从面部图像中提取表情特征",
           "标准化量表：PHQ-9 / GAD-7 / ISI / PSS-10 可单独完成，也可与线索合并解读",
         ]}
         visual={<AssessVisual />}
