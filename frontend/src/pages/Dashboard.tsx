@@ -485,7 +485,8 @@ export default function Dashboard() {
             <span className="shrink-0 font-medium">继续作答 →</span>
           </Link>
         )}
-        <CareCard/>
+        {/* 首页不弹「行动建议」关怀卡（建议仍可在「建议与行动」页和通知里查看）。 */}
+        <CareCard excludeTopics={['行动建议']} />
       </div>
 
       {/* ============ ③ 今日行动计划（右栏） ============

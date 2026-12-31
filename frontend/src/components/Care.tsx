@@ -253,13 +253,18 @@ export function CareCard({
   chat = false,
   id,
   onDraft,
+  excludeTopics,
 }: {
   chat?: boolean;
   id?: string;
   onDraft?: (text: string) => void;
+  /** 不展示的话题（例如首页不弹「行动建议」）。指定 id 时不受影响。 */
+  excludeTopics?: string[];
 }) {
   const data = useCare();
-  const item = id ? data?.messages.find((m) => m.id === id) : data?.messages[0];
+  const item = id
+    ? data?.messages.find((m) => m.id === id)
+    : data?.messages.find((m) => !excludeTopics?.includes(m.topic));
   const ref = useRef<HTMLDivElement>(null);
   const { busy, notice, run } = useOperation();
   useEffect(() => {
